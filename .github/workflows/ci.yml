@@ -40,10 +40,9 @@ jobs:
         run: npm install --global npm@10.9.9
 
       - name: Test pinned Node/npm toolchain
-        run: |
-          test "$(node --version)" = "v$(cat "$GITHUB_WORKSPACE/.node-version")"
-          test "$(node -p 'require(process.env.GITHUB_WORKSPACE + "/package.json").engines.node')" = "$(cat "$GITHUB_WORKSPACE/.node-version")"
-          test "$(npm --version)" = "10.9.9"
+        env:
+          EXPECTED_NPM_VERSION: "10.9.9"
+        run: bash scripts/verify-toolchain.sh
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
@@ -101,10 +100,9 @@ jobs:
         run: npm install --global npm@10.9.9
 
       - name: Test pinned Node/npm toolchain
-        run: |
-          test "$(node --version)" = "v$(cat "$GITHUB_WORKSPACE/.node-version")"
-          test "$(node -p 'require(process.env.GITHUB_WORKSPACE + "/package.json").engines.node')" = "$(cat "$GITHUB_WORKSPACE/.node-version")"
-          test "$(npm --version)" = "10.9.9"
+        env:
+          EXPECTED_NPM_VERSION: "10.9.9"
+        run: bash scripts/verify-toolchain.sh
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
