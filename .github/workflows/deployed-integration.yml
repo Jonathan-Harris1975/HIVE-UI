@@ -46,15 +46,15 @@ jobs:
           ref: ${{ env.EXPECTED_DEPLOYMENT_SHA }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24.21.0
+          node-version-file: '.node-version'
           cache: npm
       - name: Install repository-pinned npm
         run: npm install --global npm@10.9.9
 
-      - name: Verify pinned Node/npm toolchain
-        run: |
-          test "$(node --version)" = "v24.21.0"
-          test "$(npm --version)" = "10.9.9"
+      - name: Test pinned Node/npm toolchain
+        env:
+          EXPECTED_NPM_VERSION: "10.9.9"
+        run: bash scripts/verify-toolchain.sh
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
       - name: Install Playwright Chromium
