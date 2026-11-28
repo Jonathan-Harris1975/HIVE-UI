@@ -40,16 +40,26 @@ try {
 } catch (registryError) {
   // GitHub's public advisory database supports the exact npm package@version
   // affects filter. Never accept an empty, malformed or truncated result.
-  const response = await fetch(githubEndpoint, {
+  const fetchAdvisories = (token) => fetch(githubEndpoint, {
     headers: {
       accept: 'application/vnd.github+json',
       'user-agent': 'hive-ui-vendored-audit',
-      ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
     },
     signal: AbortSignal.timeout(30_000),
-  }).catch((cause) => {
-    throw new Error('Both npm and GitHub advisory verification failed', { cause: new AggregateError([registryError, cause]) })
   })
+  let response
+  try {
+    const token = process.env.GITHUB_TOKEN
+    response = await fetchAdvisories(token)
+    // The public endpoint may reject a repository-scoped token. Try exactly
+    // once without it, but never treat local patch metadata as external evidence.
+    if (token && response.status === 403) {
+      response = await fetchAdvisories(null)
+    }
+  } catch (cause) {
+    throw new Error('Both npm and GitHub advisory verification failed', { cause: new AggregateError([registryError, cause]) })
+  }
   if (!response.ok) throw new Error(`GitHub advisory verification failed closed with HTTP ${response.status}`)
   const payload = await response.json()
   if (!Array.isArray(payload) || payload.length === 0 || payload.length >= 100) {
