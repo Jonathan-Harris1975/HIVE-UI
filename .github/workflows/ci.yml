@@ -12,6 +12,9 @@ permissions:
 concurrency:
   group: hive-ui-${{ github.ref }}
   cancel-in-progress: true
+env:
+  NPM_VERSION: "10.9.9"
+
 
 jobs:
   verify:
@@ -37,11 +40,11 @@ jobs:
         run: python3 -B -m unittest discover -s scripts -p 'test_ops_notify.py' -v
 
       - name: Install repository-pinned npm
-        run: npm install --global npm@10.9.9
+        run: npm install --global "npm@${NPM_VERSION}"
 
       - name: Test pinned Node/npm toolchain
         env:
-          EXPECTED_NPM_VERSION: "10.9.9"
+          EXPECTED_NPM_VERSION: ${{ env.NPM_VERSION }}
         run: bash scripts/verify-toolchain.sh
 
       - name: Install locked dependencies
@@ -97,11 +100,11 @@ jobs:
           cache: npm
 
       - name: Install repository-pinned npm
-        run: npm install --global npm@10.9.9
+        run: npm install --global "npm@${NPM_VERSION}"
 
       - name: Test pinned Node/npm toolchain
         env:
-          EXPECTED_NPM_VERSION: "10.9.9"
+          EXPECTED_NPM_VERSION: ${{ env.NPM_VERSION }}
         run: bash scripts/verify-toolchain.sh
 
       - name: Install locked dependencies
