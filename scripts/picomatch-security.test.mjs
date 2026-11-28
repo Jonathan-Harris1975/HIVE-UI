@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
 import picomatch from 'picomatch'
 
 const vulnerablePatterns = new Map([
@@ -40,4 +41,43 @@ test('unescaping handles repeated unmatched brackets promptly', () => {
   assert.equal(result.glob, 'file*.js')
   assert.equal(picomatch.scan('foo\\[bar\\]/*.js', { unescape: true }).base, 'foo[bar]')
   assert.ok(performance.now() - startedAt < 1000, 'unescaping exceeded 1000 ms')
+})
+
+function runAdvisoryCheck(mode) {
+  const preload = `
+    globalThis.fetch = async (url, options) => {
+      if (String(url).startsWith('https://registry.npmjs.org/')) {
+        return Response.json({})
+      }
+      if (!String(url).startsWith('https://api.github.com/advisories?')) {
+        throw new Error('Unexpected URL')
+      }
+      if (options.headers.authorization) {
+        if (options.headers.authorization !== 'Bearer test-scoped-token') throw new Error('Unexpected token')
+        return new Response(null, { status: 403 })
+      }
+      if (${JSON.stringify(mode)} === 'unavailable') return new Response(null, { status: 429 })
+      const known = { ghsa_id: 'GHSA-FC5Q-39XC-VJPF', html_url: 'https://github.com/advisories/GHSA-FC5Q-39XC-VJPF' }
+      const unknown = { ghsa_id: 'GHSA-AAAA-BBBB-CCCC', html_url: 'https://github.com/advisories/GHSA-AAAA-BBBB-CCCC' }
+      return Response.json(${JSON.stringify(mode)} === 'unknown' ? [known, unknown] : ${JSON.stringify(mode)} === 'empty' ? [] : [known])
+    }
+  `
+  return spawnSync(process.execPath, [
+    '--import', 'data:text/javascript,' + encodeURIComponent(preload),
+    'scripts/verify-vendored-advisories.mjs',
+  ], { encoding: 'utf8', timeout: 10000, env: { ...process.env, GITHUB_TOKEN: 'test-scoped-token' } })
+}
+
+test('advisory verification retries an authenticated 403 anonymously and requires independent evidence', () => {
+  const result = runAdvisoryCheck('known')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /GitHub advisory fallback/)
+})
+
+test('advisory verification fails closed on unavailable, incomplete or unknown evidence', () => {
+  for (const mode of ['unavailable', 'empty', 'unknown']) {
+    const result = runAdvisoryCheck(mode)
+    assert.equal(result.status, 1, result.stderr)
+    assert.doesNotMatch(result.stdout, /advisory check passed/)
+  }
 })
