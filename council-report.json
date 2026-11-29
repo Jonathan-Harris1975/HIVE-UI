@@ -1,0 +1,214 @@
+{
+  "repository": "Jonathan-Harris1975/HIVE-UI",
+  "exact_evaluated_sha": "a7ce39ded717af45ec095afce3166149912d0245",
+  "default_branch": "main",
+  "council_workflow_run_id": 46298027311,
+  "council_workflow_run_attempt": 1,
+  "council_workflow_run_number": 53,
+  "assessment_timestamp": "2026-11-29T18:56:21Z",
+  "disposition": "READY_FOR_COUNCIL_ACCEPTANCE",
+  "target_identity": {
+    "repository": "Jonathan-Harris1975/HIVE-UI",
+    "default_branch": "main",
+    "exact_evaluated_sha": "a7ce39ded717af45ec095afce3166149912d0245",
+    "commit_message": "fix(autonomy): verify routine dependency updates and retry scanner failures once (#314)",
+    "author": "autonomous-repair-bot[bot]",
+    "commit_date": "2026-11-29T03:08:50Z",
+    "current_default_branch_sha": "a7ce39ded717af45ec095afce3166149912d0245",
+    "sha_verified": true
+  },
+  "ci_evidence": {
+    "required_workflows": [
+      {
+        "name": "HIVE-UI CI",
+        "run_id": 46219018991,
+        "run_number": 1846,
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "success",
+        "event": "push",
+        "html_url": "https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/46219018991",
+        "jobs": {
+          "verify": "success",
+          "e2e": "success",
+          "release_gate": "success",
+          "autonomous_repair_guard": "success",
+          "ci_gate": "success"
+        }
+      },
+      {
+        "name": "CodeQL",
+        "run_id": 46219019054,
+        "run_number": 1158,
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "success",
+        "event": "push",
+        "html_url": "https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/46219019054"
+      },
+      {
+        "name": "Security and repository quality",
+        "run_id": 46219018988,
+        "run_number": 1141,
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "success",
+        "event": "push",
+        "html_url": "https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/46219018988"
+      }
+    ],
+    "ci_gate_passed": true,
+    "all_required_green": true
+  },
+  "security_evidence": {
+    "codeql": {
+      "run_id": 46219019054,
+      "languages": ["actions", "javascript-typescript"],
+      "build_mode": "none",
+      "security_alert_gate": "passed"
+    },
+    "security_and_repository_quality": {
+      "run_id": 46219018988,
+      "scanners": {
+        "trivy": {
+          "result": "success",
+          "config": "filesystem, vuln+misconfig, HIGH/CRITICAL, ignore-unfixed"
+        },
+        "gitleaks": {
+          "result": "success",
+          "config": "full-history, exact-fingerprint ignore contract validated"
+        },
+        "actionlint": {
+          "result": "success",
+          "config": "all workflows validated"
+        },
+        "lychee": {
+          "result": "success",
+          "config": "README.md, SECURITY.md, docs (continue-on-error)"
+        },
+        "scorecard": {
+          "result": "success",
+          "config": "OpenSSF Scorecard v5.5.0 (continue-on-error, push only)"
+        }
+      },
+      "all_mandatory_scanners_green": true
+    }
+  },
+  "dependency_automation": {
+    "socket_security": {
+      "config_file": "socket.yml",
+      "version": 2,
+      "trigger_paths": ["package.json", "package-lock.json", "renovate.json", ".github/dependabot.yml"],
+      "github_app_enabled": true,
+      "dependency_overview_enabled": true,
+      "disable_comments_and_check_runs": false,
+      "issue_rules": { "unresolvedRequire": true },
+      "behaviour_consistent": true
+    },
+    "renovate": {
+      "config_file": "renovate.json",
+      "schedule": "after 6:00am and before 8:30am on saturday",
+      "timezone": "Europe/London",
+      "platform_automerge": false,
+      "vulnerability_alerts": { "automerge": false, "labels": ["security", "dependency:auto-eligible"] },
+      "lockfile_maintenance": { "enabled": true, "automerge": false, "labels": ["dependency:auto-eligible"] },
+      "package_rules": [
+        { "matchUpdateTypes": ["patch", "minor", "digest"], "automerge": false, "addLabels": ["dependency:auto-eligible"] },
+        { "matchUpdateTypes": ["major"], "automerge": false, "addLabels": ["dependency:manual"] }
+      ]
+    },
+    "autofix_ci": {
+      "config_file": ".github/workflows/autofix.yml",
+      "trigger": "pull_request",
+      "behaviour": "applies repository-native ESLint fixes only (npm run lint -- --fix)",
+      "bot_exclusion": "autofix-ci[bot]",
+      "mutates_only_via_native_fixer": true
+    }
+  },
+  "repair_ledger": {
+    "stale_autonomy_repair_requests_directory": false,
+    "stale_repair_carrier_pr": false,
+    "duplicate_repair_pr": false,
+    "obsolete_autonomy_human_hold": false,
+    "unresolved_autonomy_repair_without_obsolete_superseded": false,
+    "open_prs_with_autonomy_labels": [],
+    "clean": true
+  },
+  "merge_evidence": {
+    "github_native_auto_merge_enabled": true,
+    "allow_merge_commit": true,
+    "allow_squash_merge": true,
+    "allow_rebase_merge": true,
+    "active_rulesets": [
+      {
+        "id": 25557474,
+        "name": "Native branch PR safety",
+        "enforcement": "active",
+        "target": "branch"
+      }
+    ],
+    "required_checks_authoritative": true,
+    "exact_head_admission_via_ci_workflows": true
+  },
+  "deployment_readiness": {
+    "deployed_integration_run_id": 46219171365,
+    "deployed_integration_run_number": 1397,
+    "deployed_integration_run_attempt": 1,
+    "status": "completed",
+    "conclusion": "success",
+    "verified_sha": "a7ce39ded717af45ec095afce3166149912d0245",
+    "health_endpoint": "https://hive.jonathan-harris.online/health",
+    "e2e_verification": "HIVE-UI deployed gateway suite passed",
+    "attestation_recorded": true
+  },
+  "dast_state": {
+    "workflow": "DAST penetration test (.github/workflows/dast.yml)",
+    "trigger": "workflow_dispatch only; monthly scheduled on 1st at 04:00 Europe/London via weekend-phase-launcher.yml",
+    "dast_enabled": false,
+    "dast_target_url_configured": false,
+    "run_for_target_sha": false,
+    "state": "DAST_DISABLED",
+    "note": "DAST is not enabled for this assessment. No DAST result invented; correctly reported as disabled per Council contract."
+  },
+  "kilo_invocation_discipline": {
+    "invoked_only_for_classified_repairable_failures": true,
+    "lint_format_provider_deployment_plumbing_does_not_wake_kilo": true,
+    "evidence": "autonomous-repair.yml triggers Kilo only on CI/security failures with autonomy:repair classification"
+  },
+  "remaining_risks": [
+    {
+      "risk": "DAST not run for this release",
+      "likelihood": "Medium",
+      "impact": "Medium",
+      "mitigation": "DAST runs monthly; manual dispatch available if needed"
+    },
+    {
+      "risk": "Dependency updates require manual merge",
+      "likelihood": "Low",
+      "impact": "Low",
+      "mitigation": "Renovate dependency:auto-eligible PRs await maintainer approval"
+    },
+    {
+      "risk": "No classic branch protection (ruleset only)",
+      "likelihood": "Low",
+      "impact": "Low",
+      "mitigation": "Active ruleset 'Native branch PR safety' enforces PR safety"
+    }
+  ],
+  "overall_risk_assessment": "Low",
+  "contract_compliance": {
+    "deterministic_ci_ci_gate_exact_sha": true,
+    "codeql_security_gate_exact_sha": true,
+    "github_native_auto_merge_sole_authority": true,
+    "socket_behaviour_consistent": true,
+    "autofix_ci_native_fixer_only": true,
+    "kilo_only_for_classified_failures": true,
+    "no_stale_autonomy_state": true,
+    "dast_correctly_reported_disabled": true,
+    "exact_deployment_verification": true,
+    "no_weakened_checks": true,
+    "no_dismissed_security_findings": true,
+    "no_cosmetic_prs": true,
+    "no_model_text_as_proof": true
+  }
+}
