@@ -47,7 +47,7 @@ CI TOOLS ADDED
 
 PRE-EMPTIVE TOOLCHAIN CORRECTION
 --------------------------------
-The repository pins Node.js 24.21.0 while GitHub workflows explicitly install and assert npm 10.9.9 before npm ci. npm is intentionally workflow-pinned rather than declared as packageManager/engines metadata so Cloudflare does not attempt a separate incompatible npm tool installation.
+The repository pins Node.js 24.22.1 while GitHub workflows explicitly install and assert npm 10.9.9 before npm ci. npm is intentionally workflow-pinned rather than declared as packageManager/engines metadata so Cloudflare does not attempt a separate incompatible npm tool installation.
 
 GITLEAKS DIAGNOSTICS
 --------------------
@@ -59,7 +59,7 @@ ZAP remains an ecosystem-level monthly DAST control rather than a per-PR HIVE-UI
 
 Cloudflare production build toolchain
 - Cloudflare's build environment must not infer/install npm from package.json. The production build log on 2026-09-26 detected npm 12.1.0 and failed during tool installation before dependency installation or the application build began.
-- Node remains repository-pinned to 24.21.0 via .node-version and package.json engines.node.
+- Node remains repository-pinned to 24.22.1 via .node-version, package.json engines.node and the lockfile root. Keep Renovate on Node 24 until a staging Workers build validates a major upgrade.
 - The npm packageManager and engines.npm declarations are intentionally omitted from package.json so Cloudflare uses the npm bundled with the pinned Node runtime instead of attempting a separate npm tool installation.
 - GitHub CI remains deterministic: its workflows explicitly install and assert npm 10.9.9 before npm ci. Do not re-add packageManager or engines.npm without first validating Cloudflare's build-tool detection.
 
