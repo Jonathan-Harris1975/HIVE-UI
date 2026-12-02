@@ -49,10 +49,20 @@ function shortSha(value: string): string {
 function safeGitHubUrl(value: string): string | null {
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' && url.hostname === 'github.com' ? url.toString() : null
+    const segments = url.pathname.split('/').filter(Boolean)
+    const isPullRequestPath = segments.length === 4
+      && Boolean(segments[0])
+      && Boolean(segments[1])
+      && segments[2] === 'pull'
+      && /^\d+$/.test(segments[3])
+    return url.protocol === 'https:' && url.hostname === 'github.com' && isPullRequestPath ? url.toString() : null
   } catch {
     return null
   }
+}
+
+function reviewNoteKey(item: GitHubReviewItem): string {
+  return `${item.repository}#${item.number}@${item.head_sha}`
 }
 
 function pendingIdempotencyKey(item: GitHubReviewItem, decision: 'approve' | 'request_changes', fallback: Record<string, string>): string {
@@ -147,7 +157,8 @@ export function GitHubApprovalsPage() {
 
   async function decide(item: GitHubReviewItem, decision: 'approve' | 'request_changes') {
     const key = `${item.repository}#${item.number}`
-    const note = notes[key]?.trim() || ''
+    const noteKey = reviewNoteKey(item)
+    const note = notes[noteKey]?.trim() || ''
     if (!note) {
       setError(`Add a review note for ${key} before submitting the GitHub review.`)
       return
@@ -174,7 +185,7 @@ export function GitHubApprovalsPage() {
       }
       clearPendingIdempotencyKey(item, decision, fallbackIdempotencyKeys.current)
       setNotice(`${decision === 'approve' ? 'Approved' : 'Requested changes'} on ${key} at ${shortSha(item.head_sha)}.`)
-      setNotes((current) => ({ ...current, [key]: '' }))
+      setNotes((current) => ({ ...current, [noteKey]: '' }))
       await refresh()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The owner review could not be submitted.')
@@ -268,6 +279,7 @@ export function GitHubApprovalsPage() {
         <div className="space-y-4">
           {items.map((item) => {
             const key = `${item.repository}#${item.number}`
+            const noteKey = reviewNoteKey(item)
             const href = safeGitHubUrl(item.url)
             return (
               <article key={key} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
@@ -287,11 +299,11 @@ export function GitHubApprovalsPage() {
                     <p className="mt-1 text-xs text-slate-500">Author: {item.author || 'unknown'} · Current head is rechecked before submission.</p>
                   </div>
                 </div>
-                <label className="mt-5 block text-sm font-medium text-slate-200" htmlFor={`note-${key}`}>Review note</label>
+                <label className="mt-5 block text-sm font-medium text-slate-200" htmlFor={`note-${noteKey}`}>Review note</label>
                 <textarea
-                  id={`note-${key}`}
-                  value={notes[key] || ''}
-                  onChange={(event) => setNotes((current) => ({ ...current, [key]: event.target.value }))}
+                  id={`note-${noteKey}`}
+                  value={notes[noteKey] || ''}
+                  onChange={(event) => setNotes((current) => ({ ...current, [noteKey]: event.target.value }))}
                   maxLength={1000}
                   rows={3}
                   className="mt-2 w-full rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none ring-cyan-300/30 placeholder:text-slate-600 focus:ring-2"

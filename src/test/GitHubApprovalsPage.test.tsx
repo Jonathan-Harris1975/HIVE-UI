@@ -63,6 +63,40 @@ describe('GitHub high-risk review page', () => {
     await waitFor(() => expect(screen.getByText(/connected as/i)).toBeInTheDocument())
   })
 
+  it('clears a review note when the queue refresh shows a different head SHA', async () => {
+    const original = {
+      repository: 'owner/HIVE', number: 8, title: 'Refreshing change',
+      url: 'https://github.com/owner/HIVE/pull/8', head_sha: 'a'.repeat(40),
+      head_branch: 'change', base_branch: 'main', author: 'contributor', labels: ['high-risk'], risk: 'high' as const,
+    }
+    const updated = { ...original, head_sha: 'c'.repeat(40) }
+    apiFetch.mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
+      .mockResolvedValueOnce({ ok: true, items: [original] })
+      .mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
+      .mockResolvedValueOnce({ ok: true, items: [updated] })
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+
+    expect(await screen.findByText('Refreshing change')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Review note'), 'Reviewed the old exact head.')
+    await user.click(screen.getByRole('button', { name: /refresh live state/i }))
+    expect(await screen.findByText(/Head c{12}/i)).toBeInTheDocument()
+    expect(screen.getByLabelText('Review note')).toHaveValue('')
+  })
+
+  it('does not turn a non-PR GitHub URL into an outbound PR link', async () => {
+    apiFetch.mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
+      .mockResolvedValueOnce({ ok: true, items: [{
+        repository: 'owner/HIVE', number: 10, title: 'Untrusted link',
+        url: 'https://github.com/login', head_sha: 'd'.repeat(40),
+        head_branch: 'change', base_branch: 'main', author: 'contributor', labels: ['high-risk'], risk: 'high',
+      }] })
+    render(<GitHubApprovalsPage />)
+
+    expect(await screen.findByText('Untrusted link')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /open pr/i })).not.toBeInTheDocument()
+  })
+
   it('reuses the same idempotency key when retrying an uncertain review submission', async () => {
     const item = {
       repository: 'owner/HIVE', number: 9, title: 'Retry-safe change',
