@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, ExternalLink, GitPullRequest, LoaderCircle, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { apiFetch } from '../lib/api'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 
 interface GitHubReviewItem {
   repository: string
@@ -37,9 +38,25 @@ interface GitHubOwnerStatus {
 interface ReviewResult {
   ok: boolean
   decision?: string
+  audit_id?: string
+  review_id?: number | null
   review_url?: string | null
+  replayed?: boolean
+  error_code?: string
   message?: string
   detail?: string
+}
+
+type Decision = 'approve' | 'request_changes'
+
+const DEFAULT_REVIEW_NOTE: Record<Decision, string> = {
+  approve: 'Approved by the owner through HIVE for this exact commit.',
+  request_changes: 'Changes requested by the owner through HIVE for this exact commit.',
+}
+
+interface PendingReview {
+  item: GitHubReviewItem
+  decision: Decision
 }
 
 function shortSha(value: string): string {
@@ -61,11 +78,11 @@ function safeGitHubUrl(value: string): string | null {
   }
 }
 
-function reviewNoteKey(item: GitHubReviewItem): string {
+function exactReviewKey(item: GitHubReviewItem): string {
   return `${item.repository}#${item.number}@${item.head_sha}`
 }
 
-function pendingIdempotencyKey(item: GitHubReviewItem, decision: 'approve' | 'request_changes', fallback: Record<string, string>): string {
+function pendingIdempotencyKey(item: GitHubReviewItem, decision: Decision, fallback: Record<string, string>): string {
   const intent = `${item.repository}#${item.number}:${item.head_sha}:${decision}`
   const storageKey = `hive.github-review.pending:${intent}`
   try {
@@ -79,14 +96,9 @@ function pendingIdempotencyKey(item: GitHubReviewItem, decision: 'approve' | 're
   }
 }
 
-function clearPendingIdempotencyKey(item: GitHubReviewItem, decision: 'approve' | 'request_changes', fallback: Record<string, string>): void {
-  const intent = `${item.repository}#${item.number}:${item.head_sha}:${decision}`
-  delete fallback[intent]
-  try {
-    window.sessionStorage.removeItem(`hive.github-review.pending:${intent}`)
-  } catch {
-    // The in-memory fallback is already cleared; storage may be unavailable in restricted browsers.
-  }
+function staleReview(message: string, code?: string): boolean {
+  return /stale|head_changed|no_longer|base_changed/i.test(code ?? '')
+    || /head changed|no longer (open|labelled)|targeting main|do not retry|reconcile.*before retrying/i.test(message)
 }
 
 export function GitHubApprovalsPage() {
@@ -97,31 +109,44 @@ export function GitHubApprovalsPage() {
   const [error, setError] = useState<string | null>(null)
   const [finishPending, setFinishPending] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [notes, setNotes] = useState<Record<string, string>>({})
+  const [pending, setPending] = useState<PendingReview | null>(null)
+  const [reason, setReason] = useState('')
+  const [reviewError, setReviewError] = useState<string | null>(null)
+  const [reviewStale, setReviewStale] = useState(false)
+  const [submitted, setSubmitted] = useState<Record<string, Decision | undefined>>({})
+  const [checkedAt, setCheckedAt] = useState<string | null>(null)
+  const reviewInFlight = useRef(false)
+  const refreshSequence = useRef(0)
   const fallbackIdempotencyKeys = useRef<Record<string, string>>({})
 
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current
     setLoading(true)
+    setCheckedAt(null)
     setError(null)
     try {
       const status = await apiFetch<GitHubOwnerStatus>('/auth/github/status')
+      if (sequence !== refreshSequence.current) return
       setOwner(status)
       if (!status.connected) {
         setItems([])
         return
       }
       const queue = await apiFetch<GitHubQueueResponse>('/v1/github-approvals')
-      if (!queue.ok) {
+      if (sequence !== refreshSequence.current) return
+      if (!queue.ok || !Array.isArray(queue.items)) {
         setError(queue.message || 'The live GitHub review queue is unavailable.')
         setItems([])
       } else {
-        setItems(queue.items || [])
+        setItems(queue.items)
+        setCheckedAt(queue.checked_at && Number.isFinite(Date.parse(queue.checked_at)) ? queue.checked_at : null)
       }
     } catch (caught) {
+      if (sequence !== refreshSequence.current) return
       setError(caught instanceof Error ? caught.message : 'GitHub review state could not be refreshed.')
       setItems([])
     } finally {
-      setLoading(false)
+      if (sequence === refreshSequence.current) setLoading(false)
     }
   }, [])
 
@@ -171,16 +196,24 @@ export function GitHubApprovalsPage() {
     }
   }
 
-  async function decide(item: GitHubReviewItem, decision: 'approve' | 'request_changes') {
+  function openReview(item: GitHubReviewItem, decision: Decision) {
+    setPending({ item, decision })
+    setReason('')
+    setReviewError(null)
+    setReviewStale(false)
+  }
+
+  const pendingStillCurrent = pending !== null && items.some((item) => exactReviewKey(item) === exactReviewKey(pending.item))
+  const canConfirm = pendingStillCurrent && !reviewStale && !loading && owner?.connected === true && owner.enabled !== false
+
+  async function decide() {
+    if (!pending || !canConfirm || reviewInFlight.current) return
+    const { item, decision } = pending
     const key = `${item.repository}#${item.number}`
-    const noteKey = reviewNoteKey(item)
-    const note = notes[noteKey]?.trim() || ''
-    if (!note) {
-      setError(`Add a review note for ${key} before submitting the GitHub review.`)
-      return
-    }
+    const note = reason.trim() || DEFAULT_REVIEW_NOTE[decision]
+    reviewInFlight.current = true
     setBusy(`${key}:${decision}`)
-    setError(null)
+    setReviewError(null)
     setNotice(null)
     const idempotencyKey = pendingIdempotencyKey(item, decision, fallbackIdempotencyKeys.current)
     try {
@@ -196,16 +229,29 @@ export function GitHubApprovalsPage() {
         }),
       })
       if (!result.ok) {
-        setError(result.message || result.detail || 'GitHub did not accept the owner review.')
+        const message = result.message || result.detail || 'GitHub did not accept the owner review.'
+        setReviewError(message)
+        setReviewStale(staleReview(message, result.error_code))
         return
       }
-      clearPendingIdempotencyKey(item, decision, fallbackIdempotencyKeys.current)
-      setNotice(`${decision === 'approve' ? 'Approved' : 'Requested changes'} on ${key} at ${shortSha(item.head_sha)}.`)
-      setNotes((current) => ({ ...current, [noteKey]: '' }))
+      const hasReviewEvidence = (typeof result.review_id === 'number' && result.review_id > 0)
+        || (typeof result.review_url === 'string' && safeGitHubUrl(result.review_url) !== null)
+      if (result.decision !== decision || !result.audit_id || !hasReviewEvidence) {
+        setReviewError('HIVE could not verify a recorded GitHub review. Check GitHub and the audit history before submitting again.')
+        setReviewStale(true)
+        return
+      }
+      setSubmitted((current) => ({ ...current, [exactReviewKey(item)]: decision }))
+      setNotice(`${decision === 'approve' ? 'Approved' : 'Requested changes'} on ${key} at ${shortSha(item.head_sha)}. GitHub review recorded; this does not merge the PR.`)
+      setPending(null)
       await refresh()
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'The owner review could not be submitted.')
+      const message = caught instanceof Error ? caught.message : 'The owner review could not be submitted.'
+      const code = caught && typeof caught === 'object' && 'code' in caught && typeof caught.code === 'string' ? caught.code : undefined
+      setReviewError(message)
+      setReviewStale(staleReview(message, code))
     } finally {
+      reviewInFlight.current = false
       setBusy(null)
     }
   }
@@ -221,11 +267,17 @@ export function GitHubApprovalsPage() {
             HIVE refreshes the PR, confirms the exact head SHA and checks CI immediately
             before it submits an owner review.
           </p>
+          {owner?.connected && !loading && !error && (
+            <p className="mt-3 text-sm text-slate-400" role="status">
+              {items.length} high-risk {items.length === 1 ? 'PR' : 'PRs'} in the review queue
+              {checkedAt && <> · Checked <time dateTime={checkedAt}>{new Date(checkedAt).toLocaleString()}</time></>}
+            </p>
+          )}
         </div>
         <button
           type="button"
           onClick={() => void refresh()}
-          disabled={loading}
+          disabled={loading || busy !== null}
           className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-200 hover:bg-white/10 disabled:opacity-50"
         >
           {loading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Refresh live state
@@ -260,7 +312,7 @@ export function GitHubApprovalsPage() {
                 <button
                   type="button"
                   onClick={() => void disconnect()}
-                  disabled={busy === 'disconnect'}
+                  disabled={busy !== null}
                   className="text-cyan-200 underline decoration-cyan-200/40 underline-offset-4 hover:text-white"
                 >
                   Disconnect this session
@@ -307,7 +359,8 @@ export function GitHubApprovalsPage() {
         <div className="space-y-4">
           {items.map((item) => {
             const key = `${item.repository}#${item.number}`
-            const noteKey = reviewNoteKey(item)
+            const recordedDecision = submitted[exactReviewKey(item)]
+            const hasExactHead = /^[0-9a-f]{40}$/i.test(item.head_sha)
             const href = safeGitHubUrl(item.url)
             return (
               <article key={key} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
@@ -323,33 +376,30 @@ export function GitHubApprovalsPage() {
                       )}
                     </div>
                     <h2 className="mt-3 break-words text-lg font-medium text-white">{item.title}</h2>
-                    <p className="mt-2 break-all font-mono text-xs text-slate-300">Head {shortSha(item.head_sha)} · {item.head_branch} → {item.base_branch}</p>
+                    <p className="mt-2 break-all font-mono text-xs text-slate-300">Head {item.head_sha} · {item.head_branch} → {item.base_branch}</p>
                     <p className="mt-1 text-xs text-slate-500">Author: {item.author || 'unknown'} · Current head is rechecked before submission.</p>
                   </div>
                 </div>
-                <label className="mt-5 block text-sm font-medium text-slate-200" htmlFor={`note-${noteKey}`}>Review note</label>
-                <textarea
-                  id={`note-${noteKey}`}
-                  value={notes[noteKey] || ''}
-                  onChange={(event) => setNotes((current) => ({ ...current, [noteKey]: event.target.value }))}
-                  maxLength={1000}
-                  rows={3}
-                  className="mt-2 w-full rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none ring-cyan-300/30 placeholder:text-slate-600 focus:ring-2"
-                  placeholder="Record why this exact high-risk change is approved or what must change."
-                />
-                <div className="mt-3 flex flex-wrap gap-2">
+                {item.labels.length > 0 && <p className="mt-2 break-words text-xs text-slate-400">GitHub labels: {item.labels.join(', ')}</p>}
+                {recordedDecision && (
+                  <p className="mt-3 text-sm text-slate-300">
+                    {recordedDecision === 'approve' ? 'Approval' : 'Changes requested'} recorded for this head in this session.
+                  </p>
+                )}
+                {!hasExactHead && <p className="mt-3 text-sm text-slate-400">The full commit SHA is unavailable. Refresh before reviewing.</p>}
+                <div className="mt-4 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => void decide(item, 'approve')}
-                    disabled={busy !== null}
+                    onClick={() => openReview(item, 'approve')}
+                    disabled={!hasExactHead || busy !== null || recordedDecision === 'approve'}
                     className="inline-flex items-center gap-2 rounded-lg bg-emerald-300 px-3 py-2 text-sm font-medium text-slate-950 hover:bg-emerald-200 disabled:opacity-50"
                   >
-                    <Check className="h-4 w-4" /> Approve exact SHA
+                    <Check className="h-4 w-4" /> Approve
                   </button>
                   <button
                     type="button"
-                    onClick={() => void decide(item, 'request_changes')}
-                    disabled={busy !== null}
+                    onClick={() => openReview(item, 'request_changes')}
+                    disabled={!hasExactHead || busy !== null || recordedDecision === 'request_changes'}
                     className="inline-flex items-center gap-2 rounded-lg border border-rose-300/20 bg-rose-300/[0.06] px-3 py-2 text-sm text-rose-100 hover:bg-rose-300/10 disabled:opacity-50"
                   >
                     <X className="h-4 w-4" /> Request changes
@@ -364,6 +414,44 @@ export function GitHubApprovalsPage() {
             )
           })}
         </div>
+      )}
+
+      {pending && (
+        <ConfirmDialog
+          open
+          title={pending.decision === 'approve' ? 'Approve this exact commit?' : 'Request changes on this commit?'}
+          summary={pending.decision === 'approve'
+            ? 'Post an owner approval to GitHub for this commit only. This does not merge the PR.'
+            : 'Post a changes-requested review as the connected GitHub owner for this commit only.'}
+          objectName={`${pending.item.repository}#${pending.item.number} · ${pending.item.title}`}
+          systems={['GitHub', 'HIVE audit history']}
+          confirmLabel={busy ? 'Submitting…' : pending.decision === 'approve' ? 'Confirm approval' : 'Confirm request changes'}
+          tone={pending.decision === 'request_changes' ? 'destructive' : 'default'}
+          busy={busy !== null}
+          confirmDisabled={!canConfirm}
+          error={reviewError}
+          onCancel={() => setPending(null)}
+          onConfirm={() => void decide()}
+          textInput={pending.decision === 'request_changes' ? {
+            label: 'Reason (optional)',
+            value: reason,
+            onChange: (value) => setReason(value.slice(0, 1000)),
+            placeholder: 'Tell the author what needs to change.',
+            multiline: true,
+          } : undefined}
+        >
+          <p><span className="font-semibold text-slate-100">Exact commit:</span> <code className="break-all">{pending.item.head_sha}</code></p>
+          <p><span className="font-semibold text-slate-100">GitHub review note:</span> {reason.trim() || DEFAULT_REVIEW_NOTE[pending.decision]}</p>
+          {(!pendingStillCurrent || reviewStale) && (
+            <button
+              type="button"
+              className="text-cyan-200 underline underline-offset-4 hover:text-white"
+              onClick={() => { setPending(null); void refresh() }}
+            >
+              Refresh queue before reviewing again
+            </button>
+          )}
+        </ConfirmDialog>
       )}
 
       <p className="flex items-start gap-2 text-xs leading-5 text-slate-500">

@@ -154,6 +154,52 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await expect(navigation.getByRole('link', { name: 'Communications' })).toBeVisible()
   })
 
+  test('synthetic high-risk approval confirms the exact commit in the existing dialog at desktop, tablet and phone widths', async ({ page }) => {
+    const sha = 'a'.repeat(40)
+    await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/auth/activity', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/health', (route) => route.fulfill({ json: { ok: true, env: 'synthetic' } }))
+    await page.route('**/api/v1/chat/conversations*', (route) => route.fulfill({ json: { ok: true, conversations: [] } }))
+    await page.route('**/api/auth/github/status', (route) => route.fulfill({ json: { ok: true, enabled: true, connected: true, actor: 'fixture-owner' } }))
+    await page.route('**/api/v1/github-approvals', (route) => route.fulfill({ json: {
+      ok: true,
+      items: [{
+        repository: 'fixture-owner/Example', number: 42, title: 'Synthetic review for a deployment change', head_sha: sha,
+        head_branch: 'fixture-change', base_branch: 'main', author: 'fixture-author', labels: ['risk:high'], risk: 'high',
+        url: 'https://github.com/fixture-owner/Example/pull/42',
+      }],
+    } }))
+    const submissions: unknown[] = []
+    await page.route('**/api/v1/github-approvals/decision', (route) => {
+      submissions.push(route.request().postDataJSON())
+      return route.fulfill({ json: { ok: true, decision: 'approve', audit_id: 'fixture-audit', review_id: 1 } })
+    })
+    for (const [width, height] of [[320, 700], [768, 1024], [1440, 900]]) {
+      await page.setViewportSize({ width, height })
+      await page.goto('/github-approvals')
+      await expect(page.getByRole('heading', { name: 'GitHub risk reviews' })).toBeVisible()
+      const approve = page.getByRole('button', { name: 'Approve', exact: true })
+      await approve.click()
+      const dialog = page.getByRole('dialog', { name: 'Approve this exact commit?' })
+      await expect(dialog.getByText(sha, { exact: true })).toBeVisible()
+      await expect(dialog.getByRole('textbox')).toHaveCount(0)
+      await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+      await checkViewport(page, 'Synthetic high-risk approval ' + width)
+      await checkControlNames(page, 'Synthetic high-risk approval ' + width)
+      const screenshot = test.info().outputPath('synthetic-github-approval-' + width + '.png')
+      await page.screenshot({ path: screenshot, animations: 'disabled' })
+      await test.info().attach('synthetic-github-approval-' + width, { path: screenshot, contentType: 'image/png' })
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(approve).toBeFocused()
+    }
+    expect(submissions).toHaveLength(0)
+    await page.getByRole('button', { name: 'Approve', exact: true }).click()
+    await page.getByRole('button', { name: 'Confirm approval' }).click()
+    await expect(page.getByText(/GitHub review recorded; this does not merge the PR/)).toBeVisible()
+    expect(submissions).toEqual([expect.objectContaining({ expected_head_sha: sha, decision: 'approve' })])
+  })
+
   test('public login renders at desktop, tablet and narrow phone widths', async ({ page }) => {
     await page.route('**/api/auth/session', (route) =>
       route.fulfill({ status: 401, json: { detail: 'no session' } }),

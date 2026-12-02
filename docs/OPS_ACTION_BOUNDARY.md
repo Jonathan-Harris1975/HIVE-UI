@@ -18,6 +18,8 @@ Before enabling any GitHub PR review action from HIVE-UI, the HIVE service owner
 - A server-side idempotency key bound to the exact repository, PR, SHA, actor and final result. Repeated submissions must return the stored result and must not submit another review.
 - Independent post-decision verification against GitHub's review API and audit store. A GitHub error, timeout, stale head, missing check evidence, or identity mismatch must fail closed.
 
+In the review queue, choose **Approve**, inspect the full commit SHA in the confirmation dialog, then choose **Confirm approval**. HIVE sends the displayed standard audit note; no typing is required. **Request changes** uses the same exact-head confirmation with an optional custom reason. A recorded GitHub review does not merge the PR; GitHub admission still decides. If the head changes, refresh and confirm the new commit rather than retrying the old one.
+
 The existing generic approval routes remain blocked in `workers/gateway/proxy-policy.ts`. The dedicated GitHub review route stays disabled until every check below passes in a non-production environment. Do not broaden the HIVE admin token or expose any owner credential to browser JavaScript.
 
 ## Cloudflare owner verification
