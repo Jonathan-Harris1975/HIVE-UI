@@ -353,6 +353,16 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
         { 'set-cookie': clearGitHubOAuthStateCookie() },
       )
     }
+    const session = await readSession(request, sessionSecret)
+    if (!session || session.sid !== verified.sid) {
+      return errorResponse(
+        'github_oauth_session_invalid',
+        'The HIVE session used to start GitHub authorisation has expired. Sign in and start again.',
+        401,
+        requestId,
+        { 'set-cookie': clearGitHubOAuthStateCookie() },
+      )
+    }
     const returnedError = url.searchParams.get('error')
     const code = url.searchParams.get('code') ?? ''
     if (returnedError || !/^[A-Za-z0-9_-]{1,200}$/.test(code)) {
@@ -387,10 +397,12 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       if (typeof ownerPayload.login !== 'string' || ownerPayload.login.toLowerCase() !== env.HIVE_GITHUB_OWNER_LOGIN.trim().toLowerCase()) {
         throw new Error('Connected GitHub account is not the configured repository owner')
       }
-      const encryptedToken = await encryptGitHubOwnerToken(ownerToken, sessionSecret, verified.sid)
+      const encryptedToken = await encryptGitHubOwnerToken(ownerToken, sessionSecret, session.sid)
       const target = new URL('/github-approvals?github_auth=connected', url.origin)
+      const nowSeconds = Math.floor(Date.now() / 1000)
+      const ownerCookieTtl = Math.min(43_200, session.exp, session.idle_exp) - nowSeconds
       return redirectWithCookies(target.toString(), requestId, [
-        githubOwnerTokenCookie(encryptedToken, Math.min(43_200, verified.exp - Math.floor(Date.now() / 1000))),
+        githubOwnerTokenCookie(encryptedToken, ownerCookieTtl),
         clearGitHubOAuthStateCookie(),
       ])
     } catch (error) {
