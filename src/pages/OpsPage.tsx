@@ -590,7 +590,7 @@ export function OpsPage() {
   }, [currentReportHtmlHref])
 
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 lg:p-8">
+    <div className="relative h-full min-w-0 overflow-y-auto p-4 [overflow-wrap:anywhere] sm:p-6 lg:p-8">
       <div className="mx-auto max-w-7xl">
         <section className="flex items-start justify-between gap-3 rounded-2xl border border-[#31536b] bg-gradient-to-r from-[#102b43] to-hive-panel px-4 py-5 sm:px-6">
           <div className="min-w-0">
