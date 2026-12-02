@@ -176,3 +176,5 @@ Cache-Control: no-store, max-age=0
 ## 7. Rollback
 
 Cloudflare Worker retains previous deployments. Roll back to the last known-good deployment if the function or browser build fails post-deployment, then inspect the request ID in the API response and Cloudflare Worker logs.
+
+For the GitHub approval feature, verify that successful, denied and failed OAuth callbacks return to `/github-approvals` and display the outcome there. Confirm retries of an uncertain review reuse the same idempotency key, and refresh the queue after a head change to ensure old review notes are not carried forward.
