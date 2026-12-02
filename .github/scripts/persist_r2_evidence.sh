@@ -14,6 +14,16 @@ source_dir="${3:?source directory required}"
 
 R2_BUCKET="${R2_BUCKET:-hive-repositories}"
 
+# GitHub variables/secrets may include a copied trailing CR/LF. Trim only
+# surrounding ASCII whitespace on the endpoint, never the credentials.
+endpoint="$R2_ENDPOINT_URL"
+endpoint="${endpoint#"${endpoint%%[!$' \t\r\n']*}"}"
+endpoint="${endpoint%"${endpoint##*[!$' \t\r\n']}"}"
+if [[ -z "$endpoint" || "$endpoint" == *[[:space:][:cntrl:]]* ]]; then
+  echo "::error::R2 endpoint is empty or contains whitespace or control characters."
+  exit 1
+fi
+
 case "$kind" in
   dast|council) ;;
   *) echo "::error::Unsupported evidence kind: $kind"; exit 1 ;;
@@ -41,7 +51,7 @@ export AWS_DEFAULT_REGION=auto
 
 aws s3 cp "$source_dir/" "s3://${R2_BUCKET}/${prefix}/" \
   --recursive \
-  --endpoint-url "$R2_ENDPOINT_URL" \
+  --endpoint-url "$endpoint" \
   --only-show-errors
 
 verified=0
@@ -50,7 +60,7 @@ while IFS= read -r -d '' file; do
   aws s3api head-object \
     --bucket "$R2_BUCKET" \
     --key "$prefix/$relative" \
-    --endpoint-url "$R2_ENDPOINT_URL" >/dev/null
+    --endpoint-url "$endpoint" >/dev/null
   verified=$((verified + 1))
 done < <(find "$source_dir" -type f -print0)
 
