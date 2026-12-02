@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, ExternalLink, GitPullRequest, LoaderCircle, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { apiFetch } from '../lib/api'
 
@@ -55,6 +55,30 @@ function safeGitHubUrl(value: string): string | null {
   }
 }
 
+function pendingIdempotencyKey(item: GitHubReviewItem, decision: 'approve' | 'request_changes', fallback: Record<string, string>): string {
+  const intent = `${item.repository}#${item.number}:${item.head_sha}:${decision}`
+  const storageKey = `hive.github-review.pending:${intent}`
+  try {
+    const existing = window.sessionStorage.getItem(storageKey)
+    if (existing) return existing
+    const created = crypto.randomUUID()
+    window.sessionStorage.setItem(storageKey, created)
+    return created
+  } catch {
+    return fallback[intent] || (fallback[intent] = crypto.randomUUID())
+  }
+}
+
+function clearPendingIdempotencyKey(item: GitHubReviewItem, decision: 'approve' | 'request_changes', fallback: Record<string, string>): void {
+  const intent = `${item.repository}#${item.number}:${item.head_sha}:${decision}`
+  delete fallback[intent]
+  try {
+    window.sessionStorage.removeItem(`hive.github-review.pending:${intent}`)
+  } catch {
+    // The in-memory fallback is already cleared; storage may be unavailable in restricted browsers.
+  }
+}
+
 export function GitHubApprovalsPage() {
   const [owner, setOwner] = useState<GitHubOwnerStatus | null>(null)
   const [items, setItems] = useState<GitHubReviewItem[]>([])
@@ -63,6 +87,7 @@ export function GitHubApprovalsPage() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [notes, setNotes] = useState<Record<string, string>>({})
+  const fallbackIdempotencyKeys = useRef<Record<string, string>>({})
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -91,6 +116,22 @@ export function GitHubApprovalsPage() {
 
   useEffect(() => { void refresh() }, [refresh])
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const outcome = params.get('github_auth')
+    if (!outcome) return
+    if (outcome === 'connected') {
+      setNotice('GitHub returned to HIVE. The owner session is being verified.')
+    } else if (outcome === 'denied') {
+      setError('GitHub owner authorisation was declined. No review was submitted.')
+    } else {
+      setError('HIVE could not verify the GitHub owner session. Check the OAuth configuration and permission, then reconnect.')
+    }
+    params.delete('github_auth')
+    const query = params.toString()
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`)
+  }, [])
+
   async function disconnect() {
     setBusy('disconnect')
     try {
@@ -114,6 +155,7 @@ export function GitHubApprovalsPage() {
     setBusy(`${key}:${decision}`)
     setError(null)
     setNotice(null)
+    const idempotencyKey = pendingIdempotencyKey(item, decision, fallbackIdempotencyKeys.current)
     try {
       const result = await apiFetch<ReviewResult>('/v1/github-approvals/decision', {
         method: 'POST',
@@ -123,13 +165,14 @@ export function GitHubApprovalsPage() {
           expected_head_sha: item.head_sha,
           decision,
           note,
-          idempotency_key: crypto.randomUUID(),
+          idempotency_key: idempotencyKey,
         }),
       })
       if (!result.ok) {
         setError(result.message || result.detail || 'GitHub did not accept the owner review.')
         return
       }
+      clearPendingIdempotencyKey(item, decision, fallbackIdempotencyKeys.current)
       setNotice(`${decision === 'approve' ? 'Approved' : 'Requested changes'} on ${key} at ${shortSha(item.head_sha)}.`)
       setNotes((current) => ({ ...current, [key]: '' }))
       await refresh()
@@ -147,7 +190,7 @@ export function GitHubApprovalsPage() {
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Governed repository actions</p>
           <h1 className="mt-2 text-2xl font-semibold text-white">GitHub risk reviews</h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-            Review open PRs carrying `high-risk`, `risk:high`, `risk/high` or `risk-high`.
+            Review open PRs carrying `autonomy:risk-approval-required`, `high-risk`, `risk:high`, `risk/high` or `risk-high`.
             HIVE refreshes the PR, confirms the exact head SHA and checks CI immediately
             before it submits an owner review.
           </p>

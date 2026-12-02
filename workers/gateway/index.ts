@@ -356,7 +356,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     const returnedError = url.searchParams.get('error')
     const code = url.searchParams.get('code') ?? ''
     if (returnedError || !/^[A-Za-z0-9_-]{1,200}$/.test(code)) {
-      const target = new URL('/execution-reviews?github_auth=denied', url.origin)
+      const target = new URL('/github-approvals?github_auth=denied', url.origin)
       return redirectWithCookies(target.toString(), requestId, [clearGitHubOAuthStateCookie()])
     }
     const redirectUri = `${url.origin}/api/auth/github/callback`
@@ -388,14 +388,14 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
         throw new Error('Connected GitHub account is not the configured repository owner')
       }
       const encryptedToken = await encryptGitHubOwnerToken(ownerToken, sessionSecret, verified.sid)
-      const target = new URL('/execution-reviews?github_auth=connected', url.origin)
+      const target = new URL('/github-approvals?github_auth=connected', url.origin)
       return redirectWithCookies(target.toString(), requestId, [
         githubOwnerTokenCookie(encryptedToken, Math.min(43_200, verified.exp - Math.floor(Date.now() / 1000))),
         clearGitHubOAuthStateCookie(),
       ])
     } catch (error) {
       console.warn('GitHub owner OAuth callback was not completed', { request_id: requestId, error: error instanceof Error ? error.message : 'unknown error' })
-      const target = new URL('/execution-reviews?github_auth=failed', url.origin)
+      const target = new URL('/github-approvals?github_auth=failed', url.origin)
       return redirectWithCookies(target.toString(), requestId, [clearGitHubOAuthStateCookie()])
     }
   }

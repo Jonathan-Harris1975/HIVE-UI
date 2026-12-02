@@ -10,6 +10,8 @@ import { GitHubApprovalsPage } from '../pages/GitHubApprovalsPage'
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  window.sessionStorage.clear()
+  window.history.replaceState(window.history.state, '', '/')
 })
 
 describe('GitHub high-risk review page', () => {
@@ -35,6 +37,15 @@ describe('GitHub high-risk review page', () => {
     expect(screen.getByText(/live queue is hidden until the configured owner identity is connected/i)).toBeInTheDocument()
   })
 
+  it('shows the OAuth callback outcome on the GitHub approval page and removes the query flag', async () => {
+    window.history.replaceState(window.history.state, '', '/github-approvals?github_auth=connected')
+    apiFetch.mockResolvedValueOnce({ ok: true, enabled: true, connected: false })
+    render(<GitHubApprovalsPage />)
+
+    expect(await screen.findByText(/github returned to hive/i)).toBeInTheDocument()
+    expect(window.location.search).toBe('')
+  })
+
   it('renders exact-head review actions only for the connected owner and requires a note', async () => {
     apiFetch.mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
       .mockResolvedValueOnce({ ok: true, items: [{
@@ -50,5 +61,32 @@ describe('GitHub high-risk review page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/add a review note/i)
     expect(apiFetch).toHaveBeenCalledTimes(2)
     await waitFor(() => expect(screen.getByText(/connected as/i)).toBeInTheDocument())
+  })
+
+  it('reuses the same idempotency key when retrying an uncertain review submission', async () => {
+    const item = {
+      repository: 'owner/HIVE', number: 9, title: 'Retry-safe change',
+      url: 'https://github.com/owner/HIVE/pull/9', head_sha: 'b'.repeat(40),
+      head_branch: 'change', base_branch: 'main', author: 'contributor', labels: ['high-risk'], risk: 'high' as const,
+    }
+    apiFetch.mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
+      .mockResolvedValueOnce({ ok: true, items: [item] })
+      .mockRejectedValueOnce(new Error('Gateway response timed out'))
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
+      .mockResolvedValueOnce({ ok: true, items: [item] })
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+
+    expect(await screen.findByText('Retry-safe change')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Review note'), 'Reviewed current CI and security evidence.')
+    await user.click(screen.getByRole('button', { name: /approve exact sha/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/timed out/i)
+    await user.click(screen.getByRole('button', { name: /approve exact sha/i }))
+    expect(await screen.findByText(/approved.*owner\/hive#9/i)).toBeInTheDocument()
+
+    const decisionCalls = apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')
+    expect(decisionCalls).toHaveLength(2)
+    expect(JSON.parse(decisionCalls[0][1].body).idempotency_key).toBe(JSON.parse(decisionCalls[1][1].body).idempotency_key)
   })
 })

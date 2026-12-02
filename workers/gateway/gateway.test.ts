@@ -216,7 +216,7 @@ test('GitHub OAuth callback sets an encrypted owner cookie only after owner iden
   } as Parameters<typeof gateway.fetch>[1])
 
   expect(response.status).toBe(303)
-  expect(response.headers.get('location')).toBe('https://hive.example/execution-reviews?github_auth=connected')
+  expect(response.headers.get('location')).toBe('https://hive.example/github-approvals?github_auth=connected')
   expect(response.headers.get('set-cookie')).not.toContain('gho-test-owner-token')
   expect(response.headers.get('set-cookie')).toContain('__Host-hive_github_owner=')
   expect(upstream).toHaveBeenCalledTimes(2)
