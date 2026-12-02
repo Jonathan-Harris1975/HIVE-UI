@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -54,42 +54,98 @@ describe('GitHub high-risk review page', () => {
     expect(apiFetch).toHaveBeenNthCalledWith(2, '/auth/github/finish', { method: 'POST' })
   })
 
-  it('renders exact-head review actions only for the connected owner and requires a note', async () => {
-    apiFetch.mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
-      .mockResolvedValueOnce({ ok: true, items: [{
-        repository: 'owner/HIVE', number: 7, title: 'Risk-sensitive change',
-        url: 'https://github.com/owner/HIVE/pull/7', head_sha: 'a'.repeat(40),
-        head_branch: 'change', base_branch: 'main', author: 'contributor', labels: ['high-risk'], risk: 'high',
-      }] })
+  const item = {
+    repository: 'owner/HIVE', number: 7, title: 'Risk-sensitive change',
+    url: 'https://github.com/owner/HIVE/pull/7', head_sha: 'a'.repeat(40),
+    head_branch: 'change', base_branch: 'main', author: 'contributor', labels: ['high-risk'], risk: 'high' as const,
+  }
+
+  const connected = { ok: true, enabled: true, connected: true, actor: 'owner' }
+  const queue = { ok: true, items: [item] }
+  const envelope = (decision: string) => ({ ok: true, decision, audit_id: 'github-pr-review:fixture', review_id: 4 })
+
+  it('confirms an exact-head approval with no typing and says it did not merge', async () => {
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce(envelope('approve'))
+      .mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
     const user = userEvent.setup()
     render(<GitHubApprovalsPage />)
 
-    expect(await screen.findByText('Risk-sensitive change')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /approve exact sha/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/add a review note/i)
+    expect(await screen.findByText(/1 high-risk PR in the review queue/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^approve$/i }))
+    const dialog = screen.getByRole('dialog', { name: /approve this exact commit/i })
+    expect(within(dialog).getByText(item.head_sha)).toBeInTheDocument()
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
     expect(apiFetch).toHaveBeenCalledTimes(2)
-    await waitFor(() => expect(screen.getByText(/connected as/i)).toBeInTheDocument())
+    await user.click(within(dialog).getByRole('button', { name: /confirm approval/i }))
+    expect(await screen.findByText(/approved.*owner\/hive#7.*does not merge/i)).toBeInTheDocument()
+    const options = apiFetch.mock.calls.find(([path]) => path === '/v1/github-approvals/decision')?.[1]
+    expect(JSON.parse(options.body)).toMatchObject({
+      expected_head_sha: item.head_sha, decision: 'approve',
+      note: 'Approved by the owner through HIVE for this exact commit.',
+    })
+    expect(screen.getByRole('button', { name: /^approve$/i })).toBeDisabled()
   })
 
-  it('clears a review note when the queue refresh shows a different head SHA', async () => {
-    const original = {
-      repository: 'owner/HIVE', number: 8, title: 'Refreshing change',
-      url: 'https://github.com/owner/HIVE/pull/8', head_sha: 'a'.repeat(40),
-      head_branch: 'change', base_branch: 'main', author: 'contributor', labels: ['high-risk'], risk: 'high' as const,
-    }
-    const updated = { ...original, head_sha: 'c'.repeat(40) }
-    apiFetch.mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
-      .mockResolvedValueOnce({ ok: true, items: [original] })
-      .mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
-      .mockResolvedValueOnce({ ok: true, items: [updated] })
+  it('allows keyboard cancellation without posting any GitHub review', async () => {
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
     const user = userEvent.setup()
     render(<GitHubApprovalsPage />)
+    const approve = await screen.findByRole('button', { name: /^approve$/i })
+    await user.click(approve)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(approve).toHaveFocus()
+    expect(apiFetch).toHaveBeenCalledTimes(2)
+  })
 
-    expect(await screen.findByText('Refreshing change')).toBeInTheDocument()
-    await user.type(screen.getByLabelText('Review note'), 'Reviewed the old exact head.')
-    await user.click(screen.getByRole('button', { name: /refresh live state/i }))
-    expect(await screen.findByText(/Head c{12}/i)).toBeInTheDocument()
-    expect(screen.getByLabelText('Review note')).toHaveValue('')
+  it.each(['', 'Please explain the rollback'])('posts a confirmed rejection with optional reason %j', async (reason) => {
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce(envelope('request_changes'))
+      .mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^request changes$/i }))
+    const dialog = screen.getByRole('dialog')
+    const textbox = within(dialog).getByRole('textbox', { name: /reason.*optional/i })
+    if (reason) await user.type(textbox, reason)
+    await user.click(within(dialog).getByRole('button', { name: /confirm request changes/i }))
+    expect(await screen.findByText(/requested changes.*owner\/hive#7/i)).toBeInTheDocument()
+    const options = apiFetch.mock.calls.find(([path]) => path === '/v1/github-approvals/decision')?.[1]
+    expect(JSON.parse(options.body)).toMatchObject({
+      expected_head_sha: item.head_sha, decision: 'request_changes',
+      note: reason || 'Changes requested by the owner through HIVE for this exact commit.',
+    })
+  })
+
+  it('requires a new confirmation when the server rejects a stale head', async () => {
+    const updated = { ...item, head_sha: 'c'.repeat(40) }
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockRejectedValueOnce(new Error('The pull request head changed. Refresh the queue and review the new SHA.'))
+      .mockResolvedValueOnce(connected).mockResolvedValueOnce({ ok: true, items: [updated] })
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    let dialog = screen.getByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: /confirm approval/i }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/head changed/i)
+    expect(within(dialog).getByRole('button', { name: /confirm approval/i })).toBeDisabled()
+    await user.click(within(dialog).getByRole('button', { name: /refresh queue/i }))
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(updated.head_sha)).toBeInTheDocument()
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(1)
+  })
+
+  it('does not show success without GitHub review and durable audit evidence', async () => {
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce({ ok: true, decision: 'approve' })
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    await user.click(screen.getByRole('button', { name: /confirm approval/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not verify/i)
+    expect(screen.queryByText(/GitHub review recorded/i)).not.toBeInTheDocument()
   })
 
   it('does not turn a non-PR GitHub URL into an outbound PR link', async () => {
@@ -106,29 +162,21 @@ describe('GitHub high-risk review page', () => {
   })
 
   it('reuses the same idempotency key when retrying an uncertain review submission', async () => {
-    const item = {
-      repository: 'owner/HIVE', number: 9, title: 'Retry-safe change',
-      url: 'https://github.com/owner/HIVE/pull/9', head_sha: 'b'.repeat(40),
-      head_branch: 'change', base_branch: 'main', author: 'contributor', labels: ['high-risk'], risk: 'high' as const,
-    }
-    apiFetch.mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
-      .mockResolvedValueOnce({ ok: true, items: [item] })
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
       .mockRejectedValueOnce(new Error('Gateway response timed out'))
-      .mockResolvedValueOnce({ ok: true })
-      .mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
-      .mockResolvedValueOnce({ ok: true, items: [item] })
+      .mockResolvedValueOnce(envelope('approve'))
+      .mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
     const user = userEvent.setup()
     render(<GitHubApprovalsPage />)
 
-    expect(await screen.findByText('Retry-safe change')).toBeInTheDocument()
-    await user.type(screen.getByLabelText('Review note'), 'Reviewed current CI and security evidence.')
-    await user.click(screen.getByRole('button', { name: /approve exact sha/i }))
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    await user.click(screen.getByRole('button', { name: /confirm approval/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/timed out/i)
-    await user.click(screen.getByRole('button', { name: /approve exact sha/i }))
-    expect(await screen.findByText(/approved.*owner\/hive#9/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /confirm approval/i }))
+    expect(await screen.findByText(/approved.*owner\/hive#7/i)).toBeInTheDocument()
 
-    const decisionCalls = apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')
-    expect(decisionCalls).toHaveLength(2)
-    expect(JSON.parse(decisionCalls[0][1].body).idempotency_key).toBe(JSON.parse(decisionCalls[1][1].body).idempotency_key)
+    const calls = apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')
+    expect(calls).toHaveLength(2)
+    expect(JSON.parse(calls[0][1].body)).toEqual(JSON.parse(calls[1][1].body))
   })
 })

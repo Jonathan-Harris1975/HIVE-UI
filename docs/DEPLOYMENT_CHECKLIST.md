@@ -13,11 +13,11 @@ Framework preset: Vite
 Build command: npm run build
 Build output directory: dist
 Root directory: /
-Node.js: 24.21.0
-npm: 10.9.9
+Node.js: 24.22.1
+npm: Workers Builds default; GitHub CI pins 10.9.9
 ```
 
-The repository pins Node 24.21.0 and npm 10.9.9 in its CI workflow and package manifest, uses a locked dependency tree and rejects non-public package registry URLs. Configure Cloudflare Workers Builds with the same toolchain to avoid building a different release than CI. A successful GitHub CI release attestation is not proof that Cloudflare deployed the commit; confirm the production Worker deployment separately.
+The repository pins Node 24.22.1 in `.node-version`, `package.json` and the lockfile root. This is preinstalled in the [Cloudflare Workers build image](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/). The production build of HIVE-UI `2e9dd53` failed selecting Node 26.14.0 before dependency installation; do not raise the Node major cap until a staging Workers build succeeds on the proposed exact version. Workers uses its default npm selection (documented as 10.9.2 at the fix); GitHub CI explicitly pins npm 10.9.9. Both install from the same locked dependency tree, which rejects non-public registry URLs. Do not override the repository Node pin in Cloudflare. Confirm the live Worker deployment separately; a GitHub CI release attestation does not establish that Cloudflare deployed the commit.
 
 ## 2. Cloudflare Worker variables and secrets
 

@@ -31,6 +31,16 @@
   },
   "packageRules": [
     {
+      "description": "Keep the HIVE-UI runtime on Cloudflare Workers Builds' supported Node 24 line until a staging build validates a major upgrade",
+      "matchDatasources": [
+        "node-version"
+      ],
+      "matchPackageNames": [
+        "node"
+      ],
+      "allowedVersions": "<25.0.0"
+    },
+    {
       "description": "Mark patch, minor and digest updates (npm and GitHub Actions) once the stability window and required checks pass",
       "matchUpdateTypes": [
         "patch",
