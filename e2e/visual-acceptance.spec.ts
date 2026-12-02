@@ -200,6 +200,61 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     expect(submissions).toEqual([expect.objectContaining({ expected_head_sha: sha, decision: 'approve' })])
   })
 
+  test('synthetic Operations evidence fits a 320 px viewport without hiding identifiers', async ({ page }) => {
+    const now = new Date().toISOString()
+    const sha = 'b'.repeat(40)
+    const r2Key = 'repository-evidence/synthetic-owner/weekly-lifecycle-report-' + 'a'.repeat(72) + '.json'
+    const historyKey = 'repository-lifecycle/history/' + 'd'.repeat(72) + '.json'
+    const checkName = 'repository_evidence_reconciliation_' + 'c'.repeat(48)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/auth/activity', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/health', (route) => route.fulfill({ json: { ok: true, env: 'synthetic', build: 'visual-fixture' } }))
+    await page.route('**/api/v1/chat/conversations*', (route) => route.fulfill({ json: { ok: true, conversations: [] } }))
+    await page.route('**/api/v1/workflow-graphs/templates', (route) => route.fulfill({ json: { ok: true, templates: {} } }))
+    await page.route('**/api/v1/db/purge-reset/targets', (route) => route.fulfill({ json: { ok: true, targets: [] } }))
+    await page.route('**/api/v1/system/ops-events?*', (route) => route.fulfill({ json: { ok: true, count: 0, items: [] } }))
+    await page.route('**/api/v1/system/lifecycle-reviews', (route) => route.fulfill({ json: {
+      ok: true, scope: 'persisted_human_review_records', verification_status: 'verified', observed_at: now,
+      count: 1, unverified_count: 0, unverified_items: [], items: [{
+        review_id: 'synthetic-review-1', source_verification: 'exact_head_match', source: 'synthetic-owner/Example',
+        head_sha: sha, pr_number: 42, title: 'Synthetic review', summary: 'Fixture review summary',
+        evidence: { failed_check: checkName },
+      }],
+    } }))
+    await page.route('**/api/v1/system/lifecycle-reports/current', (route) => route.fulfill({ json: {
+      ok: true, available: true, scope: 'historical_weekly_snapshot', live_status_verified: false, observed_at: now, r2_key: r2Key,
+      report: { report_id: 'weekly-fixture', generated_at: now, overall_status: 'partial', period: { iso_year: 2026, iso_week: 49 },
+        repositories: [{ repository: 'synthetic-owner/Example', status: 'unverified_source_or_terminal_failure', evidence_count: 12 }] },
+    } }))
+    await page.route('**/api/v1/system/lifecycle-reports/history?*', (route) => route.fulfill({ json: {
+      items: [{ report_id: 'weekly-fixture-history', overall_status: 'partial', evidence_complete: false, r2_key: historyKey }],
+    } }))
+    await page.goto('/ops', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('ops-snapshot-time')).toBeVisible()
+    await expect(page.getByText(r2Key, { exact: false })).toBeVisible()
+    await expect(page.getByText(sha, { exact: false })).toBeVisible()
+    const menu = page.getByRole('button', { name: 'Open navigation' })
+    await menu.click()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeFocused()
+    await page.setViewportSize({ width: 320, height: 700 })
+    const scrollRegion = page.locator('#hive-main-content > div').first()
+    const checkOpsScrollRegion = async () => {
+      const sizes = await scrollRegion.evaluate((element) => ({ visible: element.clientWidth, total: element.scrollWidth }))
+      expect(sizes.total, 'Operations content must not scroll horizontally').toBeLessThanOrEqual(sizes.visible + 2)
+    }
+    await checkViewport(page, 'Synthetic Ops at 320 px')
+    await checkOpsScrollRegion()
+    await page.getByText('Review details', { exact: true }).click()
+    await page.getByText('Report history (1)', { exact: true }).click()
+    await expect(page.getByText(checkName, { exact: false })).toBeVisible()
+    await expect(page.getByText(historyKey, { exact: true })).toBeVisible()
+    await checkViewport(page, 'Synthetic Ops expanded at 320 px')
+    await checkOpsScrollRegion()
+    await checkControlNames(page, 'Synthetic Ops expanded at 320 px')
+  })
+
   test('public login renders at desktop, tablet and narrow phone widths', async ({ page }) => {
     await page.route('**/api/auth/session', (route) =>
       route.fulfill({ status: 401, json: { detail: 'no session' } }),
