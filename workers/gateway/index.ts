@@ -400,7 +400,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       const encryptedToken = await encryptGitHubOwnerToken(ownerToken, sessionSecret, session.sid)
       const target = new URL('/github-approvals?github_auth=connected', url.origin)
       const nowSeconds = Math.floor(Date.now() / 1000)
-      const ownerCookieTtl = Math.min(43_200, session.exp, session.idle_exp) - nowSeconds
+      const ownerCookieTtl = Math.min(43_200, session.exp - nowSeconds, session.idle_exp - nowSeconds)
       return redirectWithCookies(target.toString(), requestId, [
         githubOwnerTokenCookie(encryptedToken, ownerCookieTtl),
         clearGitHubOAuthStateCookie(),
