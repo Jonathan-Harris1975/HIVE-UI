@@ -22,6 +22,9 @@ const IntegrationsPage = lazy(() =>
 const ExecutionReviewsPage = lazy(() =>
   import('./pages/ExecutionReviewsPage').then((module) => ({ default: module.ExecutionReviewsPage })),
 )
+const GitHubApprovalsPage = lazy(() =>
+  import('./pages/GitHubApprovalsPage').then((module) => ({ default: module.GitHubApprovalsPage })),
+)
 const ExecutionPlanPage = lazy(() =>
   import('./pages/ExecutionPlanPage').then((module) => ({ default: module.ExecutionPlanPage })),
 )
@@ -65,6 +68,7 @@ export default function App() {
               <Route path="integrations" element={<IntegrationsPage />} />
               <Route path="execution" element={<ExecutionPlanPage />} />
               <Route path="execution-reviews" element={<ExecutionReviewsPage />} />
+              <Route path="github-approvals" element={<GitHubApprovalsPage />} />
               <Route path="execution-simulation" element={<Navigate to="/execution" replace />} />
               <Route path="optimisation" element={<Navigate to="/ops" replace />} />
               <Route path="monthly-review" element={<Navigate to="/ops" replace />} />

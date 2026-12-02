@@ -1,6 +1,14 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import gateway from './index'
-import { createSessionToken, sessionCookie } from './security'
+import {
+  createGitHubOAuthState,
+  createSessionToken,
+  decryptGitHubOwnerToken,
+  encryptGitHubOwnerToken,
+  githubOAuthStateCookie,
+  sessionCookie,
+  verifyGitHubOAuthState,
+} from './security'
 import { isPrivilegedBrowserPath } from './proxy-policy'
 
 const TEXTBEE_SECRET = 'test-only-textbee-webhook-signing-secret'
@@ -111,6 +119,7 @@ for (const path of [
   'v1/services/AIMS/proxy', 'v1/services/RAMS/%70roxy',
   'v1/repairs/run', 'v1/deployments/production',
   'v1/execute', 'v1/approvals', 'v1/%2564eploy', 'v1/%ZZ',
+  'v1/github-approvals/%64ecision', 'v1/github-%61pprovals',
 ]) {
   test(`signed browser session cannot forward ${path}`, async () => {
     const secret = 'test-only-session-signing-secret'
@@ -168,6 +177,154 @@ test('unauthenticated callers cannot submit privileged decisions', async () => {
     { method: 'POST', headers: { origin: 'https://hive.example' }, body: '{}' },
   ), {} as Parameters<typeof gateway.fetch>[1])
   expect(response.status).toBe(403)
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+test('GitHub owner token encryption is session-bound and tamper resistant', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { payload } = await createSessionToken(secret, 3600, 1800, true, true)
+  const encrypted = await encryptGitHubOwnerToken('gho-test-owner-token', secret, payload.sid)
+  expect(await decryptGitHubOwnerToken(encrypted, secret, payload.sid)).toBe('gho-test-owner-token')
+  expect(await decryptGitHubOwnerToken(encrypted, secret, 'different-session-id-123')).toBeNull()
+  expect(await decryptGitHubOwnerToken(`${encrypted.slice(0, -1)}A`, secret, payload.sid)).toBeNull()
+})
+
+test('GitHub OAuth state is short-lived and bound to the HIVE UI session', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { payload } = await createSessionToken(secret, 3600, 1800, true, true)
+  const state = await createGitHubOAuthState(secret, payload)
+  const valid = await verifyGitHubOAuthState(state, secret)
+  expect(valid?.sid).toBe(payload.sid)
+  expect(await verifyGitHubOAuthState(`${state}x`, secret)).toBeNull()
+})
+
+test('GitHub cross-site callback stages encrypted state without the Strict session, then same-origin finish verifies the owner', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token, payload } = await createSessionToken(secret, 3600, 1800, true, true)
+  const state = await createGitHubOAuthState(secret, payload)
+  const upstream = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ access_token: 'gho-test-owner-token', scope: 'public_repo' }))
+    .mockResolvedValueOnce(Response.json({ login: 'Jonathan-Harris1975' }))
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret,
+    HIVE_GITHUB_RISK_APPROVALS_ENABLED: 'true',
+    HIVE_GITHUB_OAUTH_CLIENT_ID: 'test-client-id',
+    HIVE_GITHUB_OAUTH_CLIENT_SECRET: 'test-client-secret',
+    HIVE_GITHUB_OWNER_LOGIN: 'Jonathan-Harris1975',
+  } as Parameters<typeof gateway.fetch>[1]
+  const callback = await gateway.fetch(new Request(`https://hive.example/api/auth/github/callback?code=test-code&state=${encodeURIComponent(state)}`, {
+    headers: { 'sec-fetch-site': 'cross-site', cookie: githubOAuthStateCookie(state).split(';')[0] },
+  }), env)
+
+  expect(callback.status).toBe(303)
+  expect(callback.headers.get('location')).toBe('https://hive.example/github-approvals?github_auth=continue')
+  expect(callback.headers.get('set-cookie')).not.toContain('test-code')
+  expect(callback.headers.get('set-cookie')).not.toContain('__Host-hive_github_owner=')
+  expect(upstream).not.toHaveBeenCalled()
+
+  const continuation = callback.headers.get('set-cookie')!.split(';')[0]
+  const finish = (session: string, origin = 'https://hive.example') => gateway.fetch(new Request('https://hive.example/api/auth/github/finish', {
+    method: 'POST',
+    headers: { origin, cookie: [session, continuation].filter(Boolean).join('; ') },
+  }), env)
+  expect((await finish('')).status).toBe(401)
+  const other = await createSessionToken(secret, 3600, 1800, true, true)
+  expect((await finish(sessionCookie(other.token, 3600).split(';')[0])).status).toBe(400)
+  const authenticated = sessionCookie(token, 3600).split(';')[0]
+  expect((await finish(authenticated, 'https://other.example')).status).toBe(403)
+  expect(upstream).not.toHaveBeenCalled()
+
+  const response = await finish(authenticated)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ ok: true, connected: true })
+  expect(response.headers.get('set-cookie')).not.toContain('gho-test-owner-token')
+  expect(response.headers.get('set-cookie')).toContain('__Host-hive_github_owner=')
+  expect(response.headers.get('set-cookie')).toContain('__Host-hive_github_oauth_state=;')
+  const ownerCookieAge = Number(response.headers.get('set-cookie')?.match(/__Host-hive_github_owner=[^;]+;.*?Max-Age=(\d+)/)?.[1])
+  expect(ownerCookieAge).toBeGreaterThan(1_700)
+  expect(ownerCookieAge).toBeLessThanOrEqual(1_800)
+  expect(upstream).toHaveBeenCalledTimes(2)
+})
+
+test('GitHub OAuth callback rejects an unbound or missing state without contacting GitHub', async () => {
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Must not reach GitHub'))
+  const response = await gateway.fetch(new Request('https://hive.example/api/auth/github/callback?code=test-code&state=forged', {
+    headers: { cookie: '__Host-hive_github_oauth_state=forged' },
+  }), {
+    HIVE_UI_SESSION_SECRET: 'test-only-session-signing-secret',
+    HIVE_GITHUB_RISK_APPROVALS_ENABLED: 'true',
+    HIVE_GITHUB_OAUTH_CLIENT_ID: 'test-client-id',
+    HIVE_GITHUB_OAUTH_CLIENT_SECRET: 'test-client-secret',
+    HIVE_GITHUB_OWNER_LOGIN: 'Jonathan-Harris1975',
+  } as Parameters<typeof gateway.fetch>[1])
+  expect(response.status).toBe(400)
+  expect(await response.json()).toMatchObject({ code: 'github_oauth_state_invalid' })
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+test('GitHub high-risk queue stays disabled until both sides have been accepted', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Must not reach upstream'))
+  const response = await gateway.fetch(new Request('https://hive.example/api/v1/github-approvals', {
+    headers: { origin: 'https://hive.example', cookie: sessionCookie(token, 3600) },
+  }), {
+    HIVE_UI_SESSION_SECRET: secret,
+    HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example',
+  } as Parameters<typeof gateway.fetch>[1])
+  expect(response.status).toBe(503)
+  expect(await response.json()).toMatchObject({ code: 'github_risk_approvals_disabled' })
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+test('GitHub approval decision forwards only the session-bound owner token to HIVE', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token, payload } = await createSessionToken(secret, 3600, 1800, true, true)
+  const encrypted = await encryptGitHubOwnerToken('gho-test-owner-token', secret, payload.sid)
+  const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }, { status: 200 }))
+  const response = await gateway.fetch(new Request('https://hive.example/api/v1/github-approvals/decision', {
+    method: 'POST',
+    headers: {
+      origin: 'https://hive.example',
+      cookie: `${sessionCookie(token, 3600).split(';')[0]}; __Host-hive_github_owner=${encrypted}`,
+      'content-type': 'application/json',
+      'x-hive-github-owner-token': 'forged-browser-token',
+    },
+    body: JSON.stringify({ repository: 'owner/repo', number: 2, expected_head_sha: 'a'.repeat(40), decision: 'approve', note: 'reviewed', idempotency_key: 'i'.repeat(20) }),
+  }), {
+    HIVE_GITHUB_RISK_APPROVALS_ENABLED: 'true',
+    HIVE_GITHUB_OAUTH_CLIENT_ID: 'test-client-id',
+    HIVE_GITHUB_OAUTH_CLIENT_SECRET: 'test-client-secret',
+    HIVE_GITHUB_OWNER_LOGIN: 'owner',
+    HIVE_UI_SESSION_SECRET: secret,
+    HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example',
+  } as Parameters<typeof gateway.fetch>[1])
+  expect(response.status).toBe(200)
+  expect(upstream).toHaveBeenCalledTimes(1)
+  const [, init] = upstream.mock.calls[0] as [URL | string, RequestInit]
+  const headers = new Headers(init.headers)
+  expect(headers.get('authorization')).toBe('Bearer test-only-admin-token')
+  expect(headers.get('x-hive-github-owner-token')).toBe('gho-test-owner-token')
+})
+
+test('GitHub approval decision fails closed when the owner session token is absent', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Must not reach upstream'))
+  const response = await gateway.fetch(new Request('https://hive.example/api/v1/github-approvals/decision', {
+    method: 'POST',
+    headers: { origin: 'https://hive.example', cookie: sessionCookie(token, 3600), 'content-type': 'application/json' },
+    body: '{}',
+  }), {
+    HIVE_GITHUB_RISK_APPROVALS_ENABLED: 'true',
+    HIVE_UI_SESSION_SECRET: secret,
+    HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example',
+  } as Parameters<typeof gateway.fetch>[1])
+  expect(response.status).toBe(401)
+  expect(await response.json()).toMatchObject({ code: 'github_owner_auth_required' })
   expect(upstream).not.toHaveBeenCalled()
 })
 

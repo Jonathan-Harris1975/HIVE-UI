@@ -2,22 +2,23 @@
 
 HIVE-UI sessions authenticate access to the console, but they do not identify an individual operator or authorise approval, repair, deployment, or destructive data actions. The Worker holds a HIVE admin token for its server-to-server proxy; that token must not turn a browser session into a privileged HIVE actor.
 
-The Worker therefore rejects lifecycle `accept-fix`, database `purge-reset`, approval/repair/deployment routes, execution decisions, operational-alert deletion, R2 object deletion, conversation deletion, and model-registry mutations before forwarding them to HIVE. Read-only alert and review requests remain available. These denials apply even to a valid HIVE-UI session and are logged with a request ID, without request bodies or credentials.
+The Worker rejects lifecycle `accept-fix`, database `purge-reset`, generic approval/repair/deployment routes, execution decisions, operational-alert deletion, R2 object deletion, conversation deletion, and model-registry mutations before forwarding them to HIVE. The dedicated `/v1/github-approvals` queue is the only new exception: its read endpoints use a signed HIVE-UI session, and its exact decision endpoint also requires a session-bound encrypted GitHub OAuth token for the configured repository owner. Both HIVE and Worker feature flags default to disabled. The Worker does not expose the ordinary execution-review decision route.
 
 The Ops screen treats failed or malformed reads as unknown, clears a prior snapshot after a failed refresh, marks operational and actionable snapshots unknown after two minutes without a successful read, serialises any review submission in the browser, and requires a current approval record bound to the full 40-character source SHA and proposal revision before attempting an action. This is a display and accidental-repeat safeguard; HIVE must independently enforce authorisation and approval validity.
 
 ## HIVE owner prerequisites
 
-Before enabling any approval or repair action from HIVE-UI, the HIVE service owner must provide and verify all of the following in a non-production environment:
+Before enabling any GitHub PR review action from HIVE-UI, the HIVE service owner must provide and verify all of the following in a non-production environment:
 
 - An individual authenticated operator identity. The shared `HIVE_UI_ACCESS_KEY` is not an actor identity and must not be used as approval evidence.
-- A server-side authorisation policy for the exact action, repository, pull request, full head SHA and proposal revision. The UI submits expected repository/SHA/proposal-revision values and the backend must re-read the current proposal and reject changed or stale revisions.
-- A signed or otherwise authoritative approval record containing the authenticated actor, full head SHA, proposal revision, and expiry. Missing, expired, revoked, or mismatched evidence must fail closed.
-- An idempotency key recorded server-side with the exact repository, SHA, actor, request ID and final result. Repeated submissions must return the original result without dispatching a second repair.
-- A repair-provider result contract that distinguishes accepted, rejected, timed out/unknown, and completed. A provider `403` must remain a rejection with safe guidance; it must not be reported as accepted.
-- Independent post-repair validation and reconciliation. “Accepted” means only that the provider accepted a handoff; it does not mean the repair or deployment succeeded.
+- A registered GitHub OAuth App whose callback is the exact HIVE-UI origin plus `/api/auth/github/callback`; request only `public_repo`. Keep the client secret in Cloudflare Worker secrets and set the same expected owner login in Worker and HIVE.
+- Live owner identity verification with `GET /user`; deny every account except the configured owner. Never infer identity from the shared UI access key.
+- A server-side policy restricted to the eight governed repositories, open PRs targeting `main`, explicit high-risk labels, exact full head SHA and fresh successful exact-head check results. Re-fetch the PR and checks immediately before submitting a GitHub review.
+- A durable D1 audit intent written before the review, plus a completed record containing actor, repository, PR, full SHA, decision, result and GitHub review ID. If the final record write fails, return an unknown outcome and require reconciliation rather than retrying.
+- A server-side idempotency key bound to the exact repository, PR, SHA, actor and final result. Repeated submissions must return the stored result and must not submit another review.
+- Independent post-decision verification against GitHub's review API and audit store. A GitHub error, timeout, stale head, missing check evidence, or identity mismatch must fail closed.
 
-Until those controls exist and are tested, leave the UI route blocked in `workers/gateway/proxy-policy.ts`. Do not solve a provider `403` by broadening the HIVE admin token or exposing a provider credential to the browser.
+The existing generic approval routes remain blocked in `workers/gateway/proxy-policy.ts`. The dedicated GitHub review route stays disabled until every check below passes in a non-production environment. Do not broaden the HIVE admin token or expose any owner credential to browser JavaScript.
 
 ## Cloudflare owner verification
 
@@ -37,3 +38,4 @@ Use a non-production HIVE instance and record the tested HIVE-UI commit SHA, HIV
 4. Change the PR head or proposal revision and let an approval expire; verify both submissions are denied server-side.
 5. Verify independent checks, deployment eligibility, post-change service health, alert delivery, and reconciliation against the same exact source revision.
 6. Verify the current non-OIDC provider authentication rejects unauthorised identities and scopes, accepts the configured deployment identity and is bound to the intended environment. Do not treat historical GitHub OIDC claims or a successful Worker deployment as authentication evidence.
+7. For the GitHub risk-review route, verify OAuth callback state and cookie binding, owner mismatch rejection, absent/expired owner token rejection, disabled-by-default behaviour, exact-head race rejection, pending/failing CI rejection, successful owner review creation, durable audit reconciliation, and idempotent replay. Only then may the owner enable both feature flags.

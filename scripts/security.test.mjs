@@ -1,5 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   clearSessionCookie,
   createCommsHandoffToken,
@@ -122,4 +127,63 @@ test('backend timeout is bounded and only transient gateway statuses are retryab
   assert.equal(isRetryableUpstreamStatus(401), false)
   assert.equal(isTimeoutError(new DOMException('deadline', 'TimeoutError')), true)
   assert.equal(isTimeoutError(new Error('deadline')), false)
+})
+
+test('R2 persistence trims only outer endpoint whitespace and rejects invalid endpoints before invoking AWS', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hive-ui-r2-test-'))
+  try {
+    const evidence = join(root, 'evidence')
+    const calls = join(root, 'aws-calls')
+    const endpoint = 'https://fixture.r2.cloudflarestorage.com'
+    await mkdir(evidence)
+    await writeFile(join(evidence, 'evidence.json'), '{}')
+    await writeFile(join(root, 'aws'), [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      '[[ "$AWS_ACCESS_KEY_ID" == " fake-access " ]]',
+      '[[ "$AWS_SECRET_ACCESS_KEY" == $\'fake-secret\\r\\n\' ]]',
+      'seen=false',
+      'while (($#)); do',
+      '  if [[ "$1" == "--endpoint-url" ]]; then',
+      '    [[ "$2" == "$EXPECTED_ENDPOINT" ]]',
+      '    seen=true',
+      '    break',
+      '  fi',
+      '  shift',
+      'done',
+      '[[ "$seen" == true ]]',
+      'printf "%s\\n" "$EXPECTED_ENDPOINT" >>"$AWS_CALLS"',
+    ].join('\n'), { mode: 0o700 })
+    const script = fileURLToPath(new URL('../.github/scripts/persist_r2_evidence.sh', import.meta.url))
+    const run = (value) => spawnSync('bash', [script, 'council', 'a'.repeat(40), evidence], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${root}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: 'fixture/hive-ui',
+        GITHUB_RUN_ID: '12',
+        GITHUB_RUN_ATTEMPT: '1',
+        R2_BUCKET: 'hive-repositories',
+        R2_ENDPOINT_URL: value,
+        R2_ACCESS_KEY_ID: ' fake-access ',
+        R2_SECRET_ACCESS_KEY: 'fake-secret\r\n',
+        EXPECTED_ENDPOINT: endpoint,
+        AWS_CALLS: calls,
+      },
+    })
+    const good = run(` \t${endpoint}\r\n \t`)
+    assert.equal(good.status, 0, good.stderr)
+    assert.match(good.stdout, /persisted and verified.*1 files/)
+    const originalCalls = await readFile(calls, 'utf8')
+    assert.equal(originalCalls, `${endpoint}\n${endpoint}\n`)
+    for (const invalid of [' \r\n\t', 'https://fixture. r2.invalid', 'https://fixture.\nr2.invalid', 'https://fixture.invalid\u007f']) {
+      const bad = run(invalid)
+      assert.equal(bad.status, 1, bad.stderr)
+      assert.match(bad.stdout, /R2 endpoint is empty or contains whitespace or control characters/)
+      assert.doesNotMatch(bad.stdout + bad.stderr, /fixture\.invalid|r2\.invalid|fake-secret/)
+      assert.equal(await readFile(calls, 'utf8'), originalCalls)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

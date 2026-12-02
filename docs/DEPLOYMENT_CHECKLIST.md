@@ -36,6 +36,10 @@ HIVE_COMMS_URL                variable: https://chat.jonathan-harris.online/cons
 HIVE_ADMIN_TOKEN              secret: matches HIVE ADMIN_BEARER_TOKEN
 HIVE_UI_ACCESS_KEY            secret: separate high-entropy UI access key
 HIVE_UI_SESSION_SECRET        required secret: independent session-signing key
+HIVE_GITHUB_RISK_APPROVALS_ENABLED variable: keep false until owner acceptance below
+HIVE_GITHUB_OWNER_LOGIN        variable: exact owner login allowed to review governed PRs
+HIVE_GITHUB_OAUTH_CLIENT_ID    variable: OAuth App client ID (public-repository scope only)
+HIVE_GITHUB_OAUTH_CLIENT_SECRET secret: OAuth App client secret
 KOYEB_TOKEN                   secret: Koyeb service-control token
 HIVE_COMMS_HANDOFF_SECRET     required secret: independent HIVE handoff-signing key
 TEXTBEE_WEBHOOK_SECRET        secret: TextBee webhook signing secret (20+ characters)
@@ -50,6 +54,8 @@ HIVE_UI_IDLE_TIMEOUT_SECONDS=1800
 ```
 
 The absolute session TTL supports 900 to 86400 seconds. Idle timeout supports 300 to 7200 seconds. Rotating `HIVE_UI_ACCESS_KEY` does not invalidate existing sessions because session and handoff signing use independent mandatory secrets. Missing dedicated signing secrets fail closed rather than falling back to the access key.
+
+The GitHub high-risk review queue is independently disabled in the HIVE backend (`GITHUB_RISK_APPROVALS_ENABLED=false`) and in the Worker (`HIVE_GITHUB_RISK_APPROVALS_ENABLED=false`). Do not enable either flag until the non-production end-to-end acceptance in `OPS_ACTION_BOUNDARY.md` passes. Register the OAuth App callback as `https://<HIVE-UI-host>/api/auth/github/callback`; the app requests only `public_repo`. The OAuth client secret belongs only in Cloudflare Worker secrets. The OAuth token is held only in an AES-GCM encrypted, session-bound, HTTP-only cookie and is never returned to browser JavaScript, logged, or persisted by HIVE.
 
 Configure Preview values separately only when preview deployments need working backend access. Do not expose production credentials to untrusted branch previews.
 
@@ -170,3 +176,8 @@ Cache-Control: no-store, max-age=0
 ## 7. Rollback
 
 Cloudflare Worker retains previous deployments. Roll back to the last known-good deployment if the function or browser build fails post-deployment, then inspect the request ID in the API response and Cloudflare Worker logs.
+
+For the GitHub approval feature, verify that GitHub can return without the Strict HIVE session cookie. The callback stages only an encrypted, short-lived continuation; select **Finish GitHub connection** on `/github-approvals` to complete a same-origin, same-session POST. Verify the page shows success, denial, or failure without exposing the code or token. Confirm retries of an uncertain review reuse the same idempotency key, and refresh the queue after a head change to ensure old review notes are not carried forward.
+
+
+- Verify the GitHub OAuth cookie Max-Age never exceeds the remaining authenticated HIVE-UI session lifetime, including its 12-hour cap, and that the cookie cannot be reused after that session expires.
