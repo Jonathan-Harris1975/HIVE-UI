@@ -177,7 +177,7 @@ Cache-Control: no-store, max-age=0
 
 Cloudflare Worker retains previous deployments. Roll back to the last known-good deployment if the function or browser build fails post-deployment, then inspect the request ID in the API response and Cloudflare Worker logs.
 
-For the GitHub approval feature, verify that successful, denied and failed OAuth callbacks return to `/github-approvals` and display the outcome there. Confirm retries of an uncertain review reuse the same idempotency key, and refresh the queue after a head change to ensure old review notes are not carried forward.
+For the GitHub approval feature, verify that GitHub can return without the Strict HIVE session cookie. The callback stages only an encrypted, short-lived continuation; select **Finish GitHub connection** on `/github-approvals` to complete a same-origin, same-session POST. Verify the page shows success, denial, or failure without exposing the code or token. Confirm retries of an uncertain review reuse the same idempotency key, and refresh the queue after a head change to ensure old review notes are not carried forward.
 
 
 - Verify the GitHub OAuth cookie Max-Age never exceeds the remaining authenticated HIVE-UI session lifetime, including its 12-hour cap, and that the cookie cannot be reused after that session expires.

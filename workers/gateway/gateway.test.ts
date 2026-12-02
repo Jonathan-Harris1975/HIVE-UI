@@ -198,29 +198,48 @@ test('GitHub OAuth state is short-lived and bound to the HIVE UI session', async
   expect(await verifyGitHubOAuthState(`${state}x`, secret)).toBeNull()
 })
 
-test('GitHub OAuth callback sets an encrypted owner cookie only after owner identity verification', async () => {
+test('GitHub cross-site callback stages encrypted state without the Strict session, then same-origin finish verifies the owner', async () => {
   const secret = 'test-only-session-signing-secret'
   const { token, payload } = await createSessionToken(secret, 3600, 1800, true, true)
   const state = await createGitHubOAuthState(secret, payload)
   const upstream = vi.spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(Response.json({ access_token: 'gho-test-owner-token', scope: 'public_repo' }))
     .mockResolvedValueOnce(Response.json({ login: 'Jonathan-Harris1975' }))
-  const response = await gateway.fetch(new Request(`https://hive.example/api/auth/github/callback?code=test-code&state=${encodeURIComponent(state)}`, {
-    headers: {
-      cookie: `${sessionCookie(token, 3600).split(';')[0]}; ${githubOAuthStateCookie(state).split(';')[0]}`,
-    },
-  }), {
+  const env = {
     HIVE_UI_SESSION_SECRET: secret,
     HIVE_GITHUB_RISK_APPROVALS_ENABLED: 'true',
     HIVE_GITHUB_OAUTH_CLIENT_ID: 'test-client-id',
     HIVE_GITHUB_OAUTH_CLIENT_SECRET: 'test-client-secret',
     HIVE_GITHUB_OWNER_LOGIN: 'Jonathan-Harris1975',
-  } as Parameters<typeof gateway.fetch>[1])
+  } as Parameters<typeof gateway.fetch>[1]
+  const callback = await gateway.fetch(new Request(`https://hive.example/api/auth/github/callback?code=test-code&state=${encodeURIComponent(state)}`, {
+    headers: { 'sec-fetch-site': 'cross-site', cookie: githubOAuthStateCookie(state).split(';')[0] },
+  }), env)
 
-  expect(response.status).toBe(303)
-  expect(response.headers.get('location')).toBe('https://hive.example/github-approvals?github_auth=connected')
+  expect(callback.status).toBe(303)
+  expect(callback.headers.get('location')).toBe('https://hive.example/github-approvals?github_auth=continue')
+  expect(callback.headers.get('set-cookie')).not.toContain('test-code')
+  expect(callback.headers.get('set-cookie')).not.toContain('__Host-hive_github_owner=')
+  expect(upstream).not.toHaveBeenCalled()
+
+  const continuation = callback.headers.get('set-cookie')!.split(';')[0]
+  const finish = (session: string, origin = 'https://hive.example') => gateway.fetch(new Request('https://hive.example/api/auth/github/finish', {
+    method: 'POST',
+    headers: { origin, cookie: [session, continuation].filter(Boolean).join('; ') },
+  }), env)
+  expect((await finish('')).status).toBe(401)
+  const other = await createSessionToken(secret, 3600, 1800, true, true)
+  expect((await finish(sessionCookie(other.token, 3600).split(';')[0])).status).toBe(400)
+  const authenticated = sessionCookie(token, 3600).split(';')[0]
+  expect((await finish(authenticated, 'https://other.example')).status).toBe(403)
+  expect(upstream).not.toHaveBeenCalled()
+
+  const response = await finish(authenticated)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ ok: true, connected: true })
   expect(response.headers.get('set-cookie')).not.toContain('gho-test-owner-token')
   expect(response.headers.get('set-cookie')).toContain('__Host-hive_github_owner=')
+  expect(response.headers.get('set-cookie')).toContain('__Host-hive_github_oauth_state=;')
   const ownerCookieAge = Number(response.headers.get('set-cookie')?.match(/__Host-hive_github_owner=[^;]+;.*?Max-Age=(\d+)/)?.[1])
   expect(ownerCookieAge).toBeGreaterThan(1_700)
   expect(ownerCookieAge).toBeLessThanOrEqual(1_800)

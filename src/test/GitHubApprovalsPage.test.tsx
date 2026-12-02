@@ -37,13 +37,21 @@ describe('GitHub high-risk review page', () => {
     expect(screen.getByText(/live queue is hidden until the configured owner identity is connected/i)).toBeInTheDocument()
   })
 
-  it('shows the OAuth callback outcome on the GitHub approval page and removes the query flag', async () => {
-    window.history.replaceState(window.history.state, '', '/github-approvals?github_auth=connected')
+  it('finishes the OAuth return with an authenticated same-origin POST only after the owner acts', async () => {
+    window.history.replaceState(window.history.state, '', '/github-approvals?github_auth=continue')
     apiFetch.mockResolvedValueOnce({ ok: true, enabled: true, connected: false })
+      .mockResolvedValueOnce({ ok: true, connected: true })
+      .mockResolvedValueOnce({ ok: true, enabled: true, connected: true, actor: 'owner' })
+      .mockResolvedValueOnce({ ok: true, items: [] })
+    const user = userEvent.setup()
     render(<GitHubApprovalsPage />)
 
-    expect(await screen.findByText(/github returned to hive/i)).toBeInTheDocument()
+    const finish = await screen.findByRole('button', { name: /finish github connection/i })
     expect(window.location.search).toBe('')
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+    await user.click(finish)
+    expect(await screen.findByText(/connected as/i)).toBeInTheDocument()
+    expect(apiFetch).toHaveBeenNthCalledWith(2, '/auth/github/finish', { method: 'POST' })
   })
 
   it('renders exact-head review actions only for the connected owner and requires a note', async () => {

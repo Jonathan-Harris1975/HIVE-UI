@@ -353,23 +353,52 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
         { 'set-cookie': clearGitHubOAuthStateCookie() },
       )
     }
-    const session = await readSession(request, sessionSecret)
-    if (!session || session.sid !== verified.sid) {
-      return errorResponse(
-        'github_oauth_session_invalid',
-        'The HIVE session used to start GitHub authorisation has expired. Sign in and start again.',
-        401,
-        requestId,
-        { 'set-cookie': clearGitHubOAuthStateCookie() },
-      )
-    }
     const returnedError = url.searchParams.get('error')
     const code = url.searchParams.get('code') ?? ''
     if (returnedError || !/^[A-Za-z0-9_-]{1,200}$/.test(code)) {
       const target = new URL('/github-approvals?github_auth=denied', url.origin)
       return redirectWithCookies(target.toString(), requestId, [clearGitHubOAuthStateCookie()])
     }
-    const redirectUri = `${url.origin}/api/auth/github/callback`
+    // A browser does not send the Strict HIVE session cookie on GitHub's
+    // cross-site return. Store only an encrypted, session-bound continuation
+    // until the owner completes the connection from the same-origin page.
+    const continuation = await encryptGitHubOwnerToken(JSON.stringify({ code, state }), `hive:github-oauth-continuation:${sessionSecret}`, verified.sid)
+    const target = new URL('/github-approvals?github_auth=continue', url.origin)
+    return redirectWithCookies(target.toString(), requestId, [githubOAuthStateCookie(continuation)])
+  }
+
+  if (path === 'auth/github/finish') {
+    if (request.method !== 'POST') return errorResponse('method_not_allowed', 'Use POST to finish GitHub owner authorisation.', 405, requestId, { allow: 'POST' })
+    if (!isSameOriginRequest(request)) return errorResponse('cross_origin_denied', 'Cross-origin GitHub authorisation requests are not allowed.', 403, requestId)
+    if (env.HIVE_GITHUB_RISK_APPROVALS_ENABLED?.trim().toLowerCase() !== 'true'
+      || !sessionSecret || !env.HIVE_GITHUB_OAUTH_CLIENT_ID?.trim() || !env.HIVE_GITHUB_OAUTH_CLIENT_SECRET?.trim() || !env.HIVE_GITHUB_OWNER_LOGIN?.trim()) {
+      return errorResponse('github_owner_auth_not_configured', 'GitHub owner authorisation is not configured.', 503, requestId, { 'set-cookie': clearGitHubOAuthStateCookie() })
+    }
+    const session = await readSession(request, sessionSecret)
+    if (!session) {
+      return errorResponse(
+        'github_oauth_session_invalid',
+        'The HIVE session used to start GitHub authorisation has expired. Sign in and start again.',
+        401, requestId, { 'set-cookie': clearGitHubOAuthStateCookie() },
+      )
+    }
+    const clearState = { 'set-cookie': clearGitHubOAuthStateCookie() }
+    const encryptedContinuation = readCookie(request, GITHUB_OAUTH_STATE_COOKIE_NAME)
+    const plaintext = await decryptGitHubOwnerToken(encryptedContinuation, `hive:github-oauth-continuation:${sessionSecret}`, session.sid)
+    let code = ''
+    let state = ''
+    try {
+      const parsed = JSON.parse(plaintext ?? 'null') as { code?: unknown; state?: unknown } | null
+      code = typeof parsed?.code === 'string' ? parsed.code : ''
+      state = typeof parsed?.state === 'string' ? parsed.state : ''
+    } catch {
+      // Invalid continuation is treated like a missing one below.
+    }
+    const verified = await verifyGitHubOAuthState(state, sessionSecret)
+    if (verified?.sid !== session.sid || !/^[A-Za-z0-9_-]{1,200}$/.test(code)) {
+      return errorResponse('github_oauth_state_invalid', 'GitHub authorisation expired or did not originate from this HIVE session. Start again from HIVE.', 400, requestId, clearState)
+    }
+    const redirectUri = `${new URL(request.url).origin}/api/auth/github/callback`
     try {
       const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
         method: 'POST',
@@ -398,17 +427,19 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
         throw new Error('Connected GitHub account is not the configured repository owner')
       }
       const encryptedToken = await encryptGitHubOwnerToken(ownerToken, sessionSecret, session.sid)
-      const target = new URL('/github-approvals?github_auth=connected', url.origin)
       const nowSeconds = Math.floor(Date.now() / 1000)
       const ownerCookieTtl = Math.min(43_200, session.exp - nowSeconds, session.idle_exp - nowSeconds)
-      return redirectWithCookies(target.toString(), requestId, [
-        githubOwnerTokenCookie(encryptedToken, ownerCookieTtl),
-        clearGitHubOAuthStateCookie(),
-      ])
-    } catch (error) {
-      console.warn('GitHub owner OAuth callback was not completed', { request_id: requestId, error: error instanceof Error ? error.message : 'unknown error' })
-      const target = new URL('/github-approvals?github_auth=failed', url.origin)
-      return redirectWithCookies(target.toString(), requestId, [clearGitHubOAuthStateCookie()])
+      if (ownerCookieTtl <= 0) return errorResponse('github_oauth_session_invalid', 'The HIVE session expired during GitHub authorisation. Sign in and start again.', 401, requestId, clearState)
+      const cookies = new Headers(clearState)
+      cookies.append('set-cookie', githubOwnerTokenCookie(encryptedToken, ownerCookieTtl))
+      return jsonResponse({ ok: true, connected: true }, 200, requestId, cookies)
+    } catch {
+      console.warn('GitHub owner OAuth completion failed', { request_id: requestId })
+      return errorResponse(
+        'github_oauth_completion_failed',
+        'HIVE could not verify the GitHub owner session. Check the OAuth configuration and permission, then reconnect.',
+        400, requestId, clearState,
+      )
     }
   }
 

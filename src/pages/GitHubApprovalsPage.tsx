@@ -95,6 +95,7 @@ export function GitHubApprovalsPage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [finishPending, setFinishPending] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [notes, setNotes] = useState<Record<string, string>>({})
   const fallbackIdempotencyKeys = useRef<Record<string, string>>({})
@@ -130,8 +131,8 @@ export function GitHubApprovalsPage() {
     const params = new URLSearchParams(window.location.search)
     const outcome = params.get('github_auth')
     if (!outcome) return
-    if (outcome === 'connected') {
-      setNotice('GitHub returned to HIVE. The owner session is being verified.')
+    if (outcome === 'continue') {
+      setFinishPending(true)
     } else if (outcome === 'denied') {
       setError('GitHub owner authorisation was declined. No review was submitted.')
     } else {
@@ -141,6 +142,21 @@ export function GitHubApprovalsPage() {
     const query = params.toString()
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`)
   }, [])
+
+  async function finishConnection() {
+    setBusy('connect')
+    setError(null)
+    try {
+      await apiFetch('/auth/github/finish', { method: 'POST' })
+      setNotice('GitHub owner authorisation connected.')
+      await refresh()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'HIVE could not complete GitHub owner authorisation.')
+    } finally {
+      setFinishPending(false)
+      setBusy(null)
+    }
+  }
 
   async function disconnect() {
     setBusy('disconnect')
@@ -226,6 +242,18 @@ export function GitHubApprovalsPage() {
                 Owner reviews are disabled until the non-production acceptance checks pass
                 and both HIVE and Worker feature flags are enabled.
               </p>
+            ) : finishPending && owner?.enabled ? (
+              <div className="mt-2 text-sm leading-6 text-slate-300">
+                <p>GitHub returned to HIVE. Complete the connection in this HIVE session.</p>
+                <button
+                  type="button"
+                  onClick={() => void finishConnection()}
+                  disabled={busy === 'connect'}
+                  className="mt-3 inline-flex items-center gap-2 rounded-lg bg-cyan-300 px-3 py-2 font-medium text-slate-950 hover:bg-cyan-200"
+                >
+                  <GitPullRequest className="h-4 w-4" /> Finish GitHub connection
+                </button>
+              </div>
             ) : owner?.connected ? (
               <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-slate-300">
                 <span>Connected as <strong className="text-white">{owner.actor}</strong></span>
