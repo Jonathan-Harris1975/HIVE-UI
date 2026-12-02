@@ -221,7 +221,7 @@ test('GitHub OAuth callback sets an encrypted owner cookie only after owner iden
   expect(response.headers.get('location')).toBe('https://hive.example/github-approvals?github_auth=connected')
   expect(response.headers.get('set-cookie')).not.toContain('gho-test-owner-token')
   expect(response.headers.get('set-cookie')).toContain('__Host-hive_github_owner=')
-  const ownerCookieAge = Number(response.headers.get('set-cookie')?.match(/__Host-hive_github_owner=[^;]+;.*?Max-Age=(\\d+)/)?.[1])
+  const ownerCookieAge = Number(response.headers.get('set-cookie')?.match(/__Host-hive_github_owner=[^;]+;.*?Max-Age=(\d+)/)?.[1])
   expect(ownerCookieAge).toBeGreaterThan(1_700)
   expect(ownerCookieAge).toBeLessThanOrEqual(1_800)
   expect(upstream).toHaveBeenCalledTimes(2)
