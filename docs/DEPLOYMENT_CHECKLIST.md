@@ -36,6 +36,10 @@ HIVE_COMMS_URL                variable: https://chat.jonathan-harris.online/cons
 HIVE_ADMIN_TOKEN              secret: matches HIVE ADMIN_BEARER_TOKEN
 HIVE_UI_ACCESS_KEY            secret: separate high-entropy UI access key
 HIVE_UI_SESSION_SECRET        required secret: independent session-signing key
+HIVE_GITHUB_RISK_APPROVALS_ENABLED variable: keep false until owner acceptance below
+HIVE_GITHUB_OWNER_LOGIN        variable: exact owner login allowed to review governed PRs
+HIVE_GITHUB_OAUTH_CLIENT_ID    variable: OAuth App client ID (public-repository scope only)
+HIVE_GITHUB_OAUTH_CLIENT_SECRET secret: OAuth App client secret
 KOYEB_TOKEN                   secret: Koyeb service-control token
 HIVE_COMMS_HANDOFF_SECRET     required secret: independent HIVE handoff-signing key
 TEXTBEE_WEBHOOK_SECRET        secret: TextBee webhook signing secret (20+ characters)
@@ -50,6 +54,8 @@ HIVE_UI_IDLE_TIMEOUT_SECONDS=1800
 ```
 
 The absolute session TTL supports 900 to 86400 seconds. Idle timeout supports 300 to 7200 seconds. Rotating `HIVE_UI_ACCESS_KEY` does not invalidate existing sessions because session and handoff signing use independent mandatory secrets. Missing dedicated signing secrets fail closed rather than falling back to the access key.
+
+The GitHub high-risk review queue is independently disabled in the HIVE backend (`GITHUB_RISK_APPROVALS_ENABLED=false`) and in the Worker (`HIVE_GITHUB_RISK_APPROVALS_ENABLED=false`). Do not enable either flag until the non-production end-to-end acceptance in `OPS_ACTION_BOUNDARY.md` passes. Register the OAuth App callback as `https://<HIVE-UI-host>/api/auth/github/callback`; the app requests only `public_repo`. The OAuth client secret belongs only in Cloudflare Worker secrets. The OAuth token is held only in an AES-GCM encrypted, session-bound, HTTP-only cookie and is never returned to browser JavaScript, logged, or persisted by HIVE.
 
 Configure Preview values separately only when preview deployments need working backend access. Do not expose production credentials to untrusted branch previews.
 

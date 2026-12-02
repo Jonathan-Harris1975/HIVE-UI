@@ -16,6 +16,14 @@ export interface SessionPayload {
   aims_owner: boolean
 }
 
+export interface GitHubOAuthStatePayload {
+  v: 1
+  iat: number
+  exp: number
+  sid: string
+  nonce: string
+}
+
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -74,6 +82,72 @@ export async function resolveSessionSigningSecret(configuredSecret: string | und
 
 export async function resolveCommsHandoffSecret(configuredSecret: string | undefined): Promise<string> {
   return configuredSecret?.trim() ?? ''
+}
+
+export async function createGitHubOAuthState(secret: string, session: SessionPayload, nowSeconds = Math.floor(Date.now() / 1000)): Promise<string> {
+  const nonce = crypto.getRandomValues(new Uint8Array(18))
+  const payload: GitHubOAuthStatePayload = {
+    v: 1,
+    iat: nowSeconds,
+    exp: nowSeconds + 600,
+    sid: session.sid,
+    nonce: base64UrlEncode(nonce),
+  }
+  const payloadPart = base64UrlEncode(encoder.encode(JSON.stringify(payload)))
+  return `${payloadPart}.${base64UrlEncode(await hmac(secret, payloadPart))}`
+}
+
+export async function verifyGitHubOAuthState(token: string, secret: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<GitHubOAuthStatePayload | null> {
+  if (!token || token.length > 2048 || !secret.trim()) return null
+  const [payloadPart, signaturePart, ...extra] = token.split('.')
+  if (!payloadPart || !signaturePart || extra.length) return null
+  const supplied = base64UrlDecode(signaturePart)
+  if (!supplied || !constantTimeEqual(supplied, await hmac(secret, payloadPart))) return null
+  const payloadBytes = base64UrlDecode(payloadPart)
+  if (!payloadBytes) return null
+  try {
+    const payload = JSON.parse(decoder.decode(payloadBytes)) as Partial<GitHubOAuthStatePayload>
+    if (payload.v !== 1 || typeof payload.iat !== 'number' || typeof payload.exp !== 'number'
+      || typeof payload.sid !== 'string' || typeof payload.nonce !== 'string'
+      || payload.iat > nowSeconds + 60 || payload.exp <= nowSeconds || payload.exp - payload.iat > 600
+      || !/^[A-Za-z0-9_-]{16,64}$/.test(payload.sid) || !/^[A-Za-z0-9_-]{20,40}$/.test(payload.nonce)) return null
+    return payload as GitHubOAuthStatePayload
+  } catch {
+    return null
+  }
+}
+
+export async function encryptGitHubOwnerToken(token: string, secret: string, sid: string): Promise<string> {
+  if (!token || token.length > 4096 || !secret.trim() || !/^[A-Za-z0-9_-]{16,64}$/.test(sid)) throw new Error('GitHub owner token cannot be stored.')
+  const keyBytes = new Uint8Array(32)
+  keyBytes.set(await digest(`hive-github-owner-token-v1:${secret}`))
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt'])
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(sid) }, key, encoder.encode(token))
+  const bytes = new Uint8Array(iv.length + encrypted.byteLength)
+  bytes.set(iv, 0)
+  bytes.set(new Uint8Array(encrypted), iv.length)
+  return base64UrlEncode(bytes)
+}
+
+export async function decryptGitHubOwnerToken(value: string, secret: string, sid: string): Promise<string | null> {
+  if (!value || value.length > 8192 || !secret.trim() || !/^[A-Za-z0-9_-]{16,64}$/.test(sid)) return null
+  const bytes = base64UrlDecode(value)
+  if (!bytes || bytes.length < 29) return null
+  try {
+    const keyBytes = new Uint8Array(32)
+    keyBytes.set(await digest(`hive-github-owner-token-v1:${secret}`))
+    const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt'])
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: encoder.encode(sid) },
+      key,
+      bytes.slice(12),
+    )
+    const token = decoder.decode(decrypted)
+    return token.length > 0 && token.length <= 4096 ? token : null
+  } catch {
+    return null
+  }
 }
 
 export function parseIdleTimeout(raw: string | undefined): number {
@@ -258,4 +332,23 @@ export function sessionCookie(token: string, maxAgeSeconds: number): string {
 
 export function clearSessionCookie(): string {
   return `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`
+}
+
+export const GITHUB_OWNER_COOKIE_NAME = '__Host-hive_github_owner'
+export const GITHUB_OAUTH_STATE_COOKIE_NAME = '__Host-hive_github_oauth_state'
+
+export function githubOwnerTokenCookie(value: string, maxAgeSeconds: number): string {
+  return `${GITHUB_OWNER_COOKIE_NAME}=${value}; Path=/; Max-Age=${Math.max(1, Math.min(43_200, maxAgeSeconds))}; HttpOnly; Secure; SameSite=Strict`
+}
+
+export function clearGitHubOwnerTokenCookie(): string {
+  return `${GITHUB_OWNER_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`
+}
+
+export function githubOAuthStateCookie(value: string): string {
+  return `${GITHUB_OAUTH_STATE_COOKIE_NAME}=${value}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`
+}
+
+export function clearGitHubOAuthStateCookie(): string {
+  return `${GITHUB_OAUTH_STATE_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`
 }

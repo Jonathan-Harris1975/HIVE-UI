@@ -49,7 +49,7 @@ const navigationGroups = [
     id: 'system',
     label: 'System',
     items: [
-      { to: '/execution', label: 'Execution', icon: Workflow, routes: ['/execution', '/execution-reviews', '/execution-simulation'] },
+      { to: '/execution', label: 'Execution', icon: Workflow, routes: ['/execution', '/execution-reviews', '/github-approvals', '/execution-simulation'] },
       { to: '/ops', label: 'Operations', icon: Activity, routes: ['/ops', '/llm-spend', '/integrations'] },
     ],
   },
@@ -60,10 +60,11 @@ const mobileDestinations = navigationGroups.flatMap((group) => group.items)
 
 const sectionTabs = [
   {
-    routes: ['/execution', '/execution-reviews', '/execution-simulation'],
+    routes: ['/execution', '/execution-reviews', '/github-approvals', '/execution-simulation'],
     items: [
       { to: '/execution', label: 'Plan' },
       { to: '/execution-reviews', label: 'Reviews' },
+      { to: '/github-approvals', label: 'GitHub risk' },
     ],
   },
   {
@@ -85,6 +86,7 @@ const pageMeta: Record<string, { title: string; subtitle: string }> = {
   '/intelligence': { title: 'Repositories', subtitle: 'Automated repository estate overview' },
   '/execution': { title: 'Execution', subtitle: 'Plan, preview and review controlled production work' },
   '/execution-reviews': { title: 'Execution', subtitle: 'Plan, preview and review controlled production work' },
+  '/github-approvals': { title: 'Execution', subtitle: 'Owner-authenticated GitHub high-risk PR reviews' },
   '/execution-simulation': { title: 'Execution', subtitle: 'Plan, preview and review controlled production work' },
   '/llm-spend': { title: 'Operations', subtitle: 'Daily LLM spend and evidence coverage' },
   '/ops': { title: 'Operations', subtitle: 'Live runtime health, infrastructure and integrations' },
