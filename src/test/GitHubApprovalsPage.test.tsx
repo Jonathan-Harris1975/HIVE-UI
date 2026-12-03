@@ -87,6 +87,18 @@ describe('GitHub high-risk review page', () => {
     expect(screen.getByRole('button', { name: /^approve$/i })).toBeDisabled()
   })
 
+  it('points the owner to GitHub instead of offering a review of their own PR', async () => {
+    apiFetch.mockResolvedValueOnce(connected)
+      .mockResolvedValueOnce({ ok: true, items: [{ ...item, author: 'OWNER' }] })
+    render(<GitHubApprovalsPage />)
+
+    expect(await screen.findByText(/GitHub does not accept a review from the PR author/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /open pr/i })).toHaveAttribute('href', item.url)
+    expect(screen.queryByRole('button', { name: /^approve$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument()
+    expect(apiFetch).toHaveBeenCalledTimes(2)
+  })
+
   it('allows keyboard cancellation without posting any GitHub review', async () => {
     apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
     const user = userEvent.setup()
