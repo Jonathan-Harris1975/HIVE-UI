@@ -10,6 +10,8 @@ function highRiskCount(payload: unknown): number | null {
   if (typeof payload !== 'object' || payload === null) return null
   const { ok, items } = payload as { ok?: unknown; items?: unknown }
   if (ok !== true || !Array.isArray(items)) return null
+  // Review location does not change whether a high-risk PR needs attention.
+  // The queue links to GitHub when HIVE cannot submit the review.
   const keys = new Set<string>()
   for (const raw of items as unknown[]) {
     if (!raw || typeof raw !== 'object') continue
@@ -43,7 +45,7 @@ export function GitHubApprovalIndicator({ online, current }: { online: boolean; 
       request = controller
       timer = window.setTimeout(() => controller.abort(), 15_000)
       try {
-        const queue = await apiFetch<unknown>('/v1/github-approvals', { signal: controller.signal })
+        const queue = await apiFetch<unknown>('/v1/github-approvals?include_read_only=true', { signal: controller.signal })
         if (active) {
           setCount(highRiskCount(queue))
           setLoading(false)
