@@ -16,7 +16,8 @@ function highRiskCount(payload: unknown): number | null {
     const item = raw as Record<string, unknown>
     if (item.risk !== 'high' || typeof item.repository !== 'string' || !item.repository.trim()
       || typeof item.number !== 'number' || !Number.isSafeInteger(item.number) || item.number <= 0
-      || typeof item.head_sha !== 'string' || !/^[a-f0-9]{40}$/i.test(item.head_sha)) continue
+      || typeof item.head_sha !== 'string' || !/^[a-f0-9]{40}$/i.test(item.head_sha)
+      || item.review_in_hive === false) continue
     keys.add(`${item.repository.toLowerCase()}#${item.number}@${item.head_sha.toLowerCase()}`)
   }
   return keys.size

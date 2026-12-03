@@ -421,7 +421,7 @@ export function GitHubApprovalsPage() {
                 {gitHubOnly && <p className="mt-3 text-sm text-slate-300">
                   This PR is outside the HIVE review pilot. Review it on GitHub.
                 </p>}
-                {owner.connected && !selfAuthored && !gitHubOnly && <div className="mt-4 flex flex-wrap gap-2">
+                {owner.connected && owner.enabled !== false && !selfAuthored && !gitHubOnly && <div className="mt-4 flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => openReview(item, 'approve')}
