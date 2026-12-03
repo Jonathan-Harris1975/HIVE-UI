@@ -251,6 +251,40 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await expect(page.getByRole('navigation', { name: 'Quick navigation' })).toBeInViewport({ ratio: 1 })
   })
 
+  test('high-risk approval warning is one tap away at phone and desktop sizes', async ({ page }) => {
+    const item = { repository: 'fixture/example', number: 7, risk: 'high', head_sha: 'a'.repeat(40) }
+    let queueState: 'pending' | 'unavailable' | 'empty' = 'pending'
+    await page.route('**/api/auth/session', route => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/auth/activity', route => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/health', route => route.fulfill({ json: { ok: true } }))
+    await page.route('**/api/v1/chat/conversations*', route => route.fulfill({ json: { ok: true, conversations: [] } }))
+    await page.route('**/api/auth/github/status', route => route.fulfill({ json: { ok: true, enabled: true, connected: false } }))
+    await page.route('**/api/v1/github-approvals', route => queueState === 'unavailable'
+      ? route.fulfill({ status: 503, json: { ok: false } })
+      : route.fulfill({ json: { ok: true, items: queueState === 'pending' ? [item, item] : [] } }))
+
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto('/overview')
+      const shortcut = page.getByRole('link', { name: /GitHub risk reviews.*1 high-risk PR needs approval/i })
+      await expect(shortcut).toBeInViewport({ ratio: 1 })
+      await checkViewport(page, 'GitHub approval shortcut at ' + width)
+      const title = page.getByRole('banner').getByRole('heading', { name: 'Overview', exact: true })
+      expect(await title.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+      await shortcut.click()
+      await expect(page).toHaveURL(/\/github-approvals$/)
+      await expect(shortcut).toHaveAttribute('aria-current', 'page')
+    }
+
+    const recheck = () => page.evaluate(() => window.dispatchEvent(new Event('hive:github-approval-queue-changed')))
+    queueState = 'unavailable'
+    await recheck()
+    await expect(page.getByRole('link', { name: /GitHub risk reviews.*count unavailable/i })).toBeVisible()
+    queueState = 'empty'
+    await recheck()
+    await expect(page.getByRole('link', { name: /GitHub risk reviews.*no high-risk approvals in the current queue/i })).toBeVisible()
+  })
+
   test('synthetic Operations evidence fits a 320 px viewport without hiding identifiers', async ({ page }) => {
     const now = new Date().toISOString()
     const sha = 'b'.repeat(40)
