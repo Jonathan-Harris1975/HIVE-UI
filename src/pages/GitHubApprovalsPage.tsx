@@ -131,9 +131,11 @@ export function GitHubApprovalsPage() {
     setLoading(true)
     setCheckedAt(null)
     setError(null)
+    let checkedOwner = false
     try {
       const status = await apiFetch<GitHubOwnerStatus>('/auth/github/status')
       if (sequence !== refreshSequence.current) return
+      checkedOwner = true
       setOwner(status)
       if (!status.connected) {
         setItems([])
@@ -150,6 +152,7 @@ export function GitHubApprovalsPage() {
       }
     } catch (caught) {
       if (sequence !== refreshSequence.current) return
+      if (!checkedOwner) setOwner(null)
       setError(caught instanceof Error ? caught.message : 'GitHub review state could not be refreshed.')
       setItems([])
     } finally {
@@ -316,7 +319,11 @@ export function GitHubApprovalsPage() {
                   <GitPullRequest className="h-4 w-4" /> Finish GitHub connection
                 </button>
               </div>
-            ) : owner?.connected ? (
+            ) : !owner ? (
+              <p className="mt-2 text-sm leading-6 text-slate-300">
+                {loading ? 'Checking the GitHub connection…' : 'GitHub connection status could not be verified. Refresh live state to retry.'}
+              </p>
+            ) : owner.connected ? (
               <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-slate-300">
                 <span>Connected as <strong className="text-white">{owner.actor}</strong></span>
                 <button
@@ -356,7 +363,7 @@ export function GitHubApprovalsPage() {
         </div>
       ) : owner?.enabled === false ? (
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-6 text-sm text-slate-400">The live queue remains disabled pending owner acceptance.</div>
-      ) : !owner?.connected ? (
+      ) : !owner ? null : !owner.connected ? (
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-6 text-sm text-slate-400">
           The live queue is hidden until the configured owner identity is connected.
         </div>

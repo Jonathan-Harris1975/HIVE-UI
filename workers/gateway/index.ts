@@ -428,7 +428,9 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       }
       const encryptedToken = await encryptGitHubOwnerToken(ownerToken, sessionSecret, session.sid)
       const nowSeconds = Math.floor(Date.now() / 1000)
-      const ownerCookieTtl = Math.min(43_200, session.exp - nowSeconds, session.idle_exp - nowSeconds)
+      // The signed HIVE session enforces its rolling idle deadline on every
+      // request. Do not freeze that moving deadline into the GitHub cookie.
+      const ownerCookieTtl = session.exp - nowSeconds
       if (ownerCookieTtl <= 0) return errorResponse('github_oauth_session_invalid', 'The HIVE session expired during GitHub authorisation. Sign in and start again.', 401, requestId, clearState)
       const cookies = new Headers(clearState)
       cookies.append('set-cookie', githubOwnerTokenCookie(encryptedToken, ownerCookieTtl))
@@ -588,9 +590,13 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
           },
           signal: AbortSignal.timeout(10_000),
         })
-        if (!response.ok) throw new Error('GitHub session expired')
+        if (response.status === 401) {
+          return jsonResponse({ ok: true, enabled: true, connected: false, expected_owner: ownerLogin }, 200, requestId, { 'set-cookie': clearGitHubOwnerTokenCookie() })
+        }
+        if (!response.ok) throw new Error('GitHub identity check unavailable')
         const owner = await response.json() as { login?: unknown }
-        const connected = typeof owner.login === 'string' && owner.login.toLowerCase() === ownerLogin.toLowerCase()
+        if (typeof owner.login !== 'string' || !owner.login) throw new Error('GitHub identity response invalid')
+        const connected = owner.login.toLowerCase() === ownerLogin.toLowerCase()
         const headers = connected ? undefined : { 'set-cookie': clearGitHubOwnerTokenCookie() }
         return jsonResponse(
           { ok: true, enabled: true, connected, actor: connected ? owner.login : null, expected_owner: ownerLogin },
@@ -599,7 +605,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
           headers,
         )
       } catch {
-        return jsonResponse({ ok: true, enabled: true, connected: false, expected_owner: ownerLogin }, 200, requestId, { 'set-cookie': clearGitHubOwnerTokenCookie() })
+        return errorResponse('github_owner_status_unavailable', 'GitHub could not verify the connection right now. Refresh live state to try again; reconnecting is not required.', 503, requestId)
       }
     }
     return errorResponse('auth_route_not_found', 'Unknown HIVE GitHub authorisation route.', 404, requestId)

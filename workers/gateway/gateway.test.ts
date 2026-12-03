@@ -219,7 +219,7 @@ test('GitHub owner token encryption is session-bound and tamper resistant', asyn
   const encrypted = await encryptGitHubOwnerToken('gho-test-owner-token', secret, payload.sid)
   expect(await decryptGitHubOwnerToken(encrypted, secret, payload.sid)).toBe('gho-test-owner-token')
   expect(await decryptGitHubOwnerToken(encrypted, secret, 'different-session-id-123')).toBeNull()
-  expect(await decryptGitHubOwnerToken(`${encrypted.slice(0, -1)}A`, secret, payload.sid)).toBeNull()
+  expect(await decryptGitHubOwnerToken(`${encrypted[0] === 'A' ? 'B' : 'A'}${encrypted.slice(1)}`, secret, payload.sid)).toBeNull()
 })
 
 test('GitHub OAuth state is short-lived and bound to the HIVE UI session', async () => {
@@ -274,9 +274,34 @@ test('GitHub cross-site callback stages encrypted state without the Strict sessi
   expect(response.headers.get('set-cookie')).toContain('__Host-hive_github_owner=')
   expect(response.headers.get('set-cookie')).toContain('__Host-hive_github_oauth_state=;')
   const ownerCookieAge = Number(response.headers.get('set-cookie')?.match(/__Host-hive_github_owner=[^;]+;.*?Max-Age=(\d+)/)?.[1])
-  expect(ownerCookieAge).toBeGreaterThan(1_700)
-  expect(ownerCookieAge).toBeLessThanOrEqual(1_800)
+  expect(ownerCookieAge).toBeGreaterThan(3_500)
+  expect(ownerCookieAge).toBeLessThanOrEqual(3_600)
   expect(upstream).toHaveBeenCalledTimes(2)
+
+  const clock = vi.spyOn(Date, 'now')
+  const activity = (cookie: string, afterSeconds: number) => {
+    clock.mockReturnValue((payload.iat + afterSeconds) * 1000)
+    return gateway.fetch(new Request('https://hive.example/api/auth/activity', {
+      method: 'POST', headers: { origin: 'https://hive.example', cookie },
+    }), env)
+  }
+  try {
+    const active = await activity(authenticated, 1700)
+    expect(active.status).toBe(200)
+    const refreshed = active.headers.get('set-cookie')!.split(';')[0]
+    const ownerCookie = response.headers.get('set-cookie')!.match(/__Host-hive_github_owner=[^;]+/)![0]
+    const status = (cookie: string) => gateway.fetch(new Request('https://hive.example/api/auth/github/status', {
+      headers: { origin: 'https://hive.example', cookie: `${cookie}; ${ownerCookie}` },
+    }), env)
+    clock.mockReturnValue((payload.iat + 1900) * 1000)
+    upstream.mockResolvedValueOnce(Response.json({ login: 'Jonathan-Harris1975' }))
+    expect(await (await status(refreshed)).json()).toMatchObject({ connected: true })
+    expect((await status(authenticated)).status).toBe(401)
+    clock.mockReturnValue((payload.exp + 1) * 1000)
+    expect((await status(refreshed)).status).toBe(401)
+  } finally {
+    clock.mockRestore()
+  }
 })
 
 test('GitHub OAuth callback rejects an unbound or missing state without contacting GitHub', async () => {
@@ -314,6 +339,37 @@ test.each([
     ok: true, enabled: false, connected: false, expected_owner: null, disabled_reason: reason,
   })
   expect(upstream).not.toHaveBeenCalled()
+})
+
+test.each([
+  [401, {}, 200, true],
+  [403, {}, 503, false],
+  [429, {}, 503, false],
+  [502, {}, 503, false],
+  [200, {}, 503, false],
+  [200, { login: 'wrong-owner' }, 200, true],
+  [200, { login: 'owner' }, 200, false],
+  [0, {}, 503, false],
+])('GitHub owner status distinguishes invalid credentials from transient failures (%s, %j)', async (status, payload, expectedStatus, clear) => {
+  const secret = 'test-only-session-signing-secret'
+  const session = await createSessionToken(secret, 3600, 1800, true, true)
+  const encrypted = await encryptGitHubOwnerToken('test-owner-oauth-value', secret, session.payload.sid)
+  const upstream = vi.spyOn(globalThis, 'fetch')
+  if (status === 0) upstream.mockRejectedValueOnce(new Error('network'))
+  else upstream.mockResolvedValueOnce(Response.json(payload, { status }))
+  const response = await gateway.fetch(new Request('https://hive.example/api/auth/github/status', {
+    headers: { origin: 'https://hive.example', cookie: `__Host-hive_session=${session.token}; __Host-hive_github_owner=${encrypted}` },
+  }), {
+    HIVE_UI_SESSION_SECRET: secret,
+    HIVE_GITHUB_RISK_APPROVALS_ENABLED: 'true',
+    HIVE_GITHUB_OAUTH_CLIENT_ID: 'test-client-id',
+    HIVE_GITHUB_OAUTH_CLIENT_SECRET: 'test-client-secret',
+    HIVE_GITHUB_OWNER_LOGIN: 'owner',
+  } as Parameters<typeof gateway.fetch>[1])
+  expect(response.status).toBe(expectedStatus)
+  expect(response.headers.get('set-cookie')?.includes('__Host-hive_github_owner=;') ?? false).toBe(clear)
+  if (expectedStatus === 503) expect(await response.json()).toMatchObject({ code: 'github_owner_status_unavailable' })
+  else expect(await response.json()).toMatchObject({ connected: !clear })
 })
 
 test('GitHub high-risk queue stays disabled until both sides have been accepted', async () => {

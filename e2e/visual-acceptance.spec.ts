@@ -184,6 +184,25 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await expect(navigation.getByRole('link', { name: 'Communications' })).toBeVisible()
   })
 
+  test('synthetic GitHub status outage does not ask the owner to reconnect', async ({ page }) => {
+    let unavailable = true
+    await page.setViewportSize({ width: 360, height: 720 })
+    await page.route('**/api/auth/session', route => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/auth/activity', route => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/health', route => route.fulfill({ json: { ok: true, env: 'synthetic' } }))
+    await page.route('**/api/v1/chat/conversations*', route => route.fulfill({ json: { ok: true, conversations: [] } }))
+    await page.route('**/api/auth/github/status', route => unavailable
+      ? route.fulfill({ status: 503, json: { ok: false, detail: 'GitHub could not verify the connection right now.' } })
+      : route.fulfill({ json: { ok: true, enabled: true, connected: true, actor: 'fixture-owner' } }))
+    await page.route('**/api/v1/github-approvals', route => route.fulfill({ json: { ok: true, items: [] } }))
+    await page.goto('/github-approvals')
+    await expect(page.getByText('GitHub connection status could not be verified.', { exact: false })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Connect GitHub owner' })).toHaveCount(0)
+    unavailable = false
+    await page.getByRole('button', { name: 'Refresh live state' }).click()
+    await expect(page.getByText('fixture-owner', { exact: true })).toBeVisible()
+  })
+
   test('synthetic high-risk approval confirms the exact commit in the existing dialog at desktop, tablet and phone widths', async ({ page }) => {
     const sha = 'a'.repeat(40)
     await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
