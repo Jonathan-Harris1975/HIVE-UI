@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Shield, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { LoaderCircle, Shield, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { Link } from 'react-router'
 import { apiFetch } from '../lib/api'
 import { GITHUB_APPROVAL_QUEUE_CHANGED } from '../lib/github-approval-events'
@@ -12,11 +12,11 @@ function highRiskCount(payload: unknown): number | null {
   if (ok !== true || !Array.isArray(items)) return null
   const keys = new Set<string>()
   for (const raw of items as unknown[]) {
-    if (!raw || typeof raw !== 'object') return null
+    if (!raw || typeof raw !== 'object') continue
     const item = raw as Record<string, unknown>
     if (item.risk !== 'high' || typeof item.repository !== 'string' || !item.repository.trim()
       || typeof item.number !== 'number' || !Number.isSafeInteger(item.number) || item.number <= 0
-      || typeof item.head_sha !== 'string' || !/^[a-f0-9]{40}$/i.test(item.head_sha)) return null
+      || typeof item.head_sha !== 'string' || !/^[a-f0-9]{40}$/i.test(item.head_sha)) continue
     keys.add(`${item.repository.toLowerCase()}#${item.number}@${item.head_sha.toLowerCase()}`)
   }
   return keys.size
@@ -24,9 +24,13 @@ function highRiskCount(payload: unknown): number | null {
 
 export function GitHubApprovalIndicator({ online, current }: { online: boolean; current: boolean }) {
   const [count, setCount] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (!online) return
+    if (!online) {
+      setLoading(false)
+      return
+    }
     let active = true
     let request: AbortController | undefined
     let refreshQueued = false
@@ -40,9 +44,15 @@ export function GitHubApprovalIndicator({ online, current }: { online: boolean; 
       timer = window.setTimeout(() => controller.abort(), 15_000)
       try {
         const queue = await apiFetch<unknown>('/v1/github-approvals', { signal: controller.signal })
-        if (active) setCount(highRiskCount(queue))
+        if (active) {
+          setCount(highRiskCount(queue))
+          setLoading(false)
+        }
       } catch {
-        if (active) setCount(null)
+        if (active) {
+          setCount(null)
+          setLoading(false)
+        }
       } finally {
         window.clearTimeout(timer)
         request = undefined
@@ -70,13 +80,14 @@ export function GitHubApprovalIndicator({ online, current }: { online: boolean; 
 
   const visibleCount = online ? count : null
   const pending = visibleCount !== null && visibleCount > 0
-  const label = pending
-    ? `${visibleCount} high-risk ${visibleCount === 1 ? 'PR needs' : 'PRs need'} approval`
-    : visibleCount === 0 ? 'No high-risk approvals in the current queue' : 'Approval count unavailable'
-  const Icon = pending ? ShieldAlert : visibleCount === null ? Shield : ShieldCheck
+  const label = loading
+    ? 'Loading approval count…'
+    : pending
+      ? `${visibleCount} high-risk ${visibleCount === 1 ? 'PR needs' : 'PRs need'} approval`
+      : visibleCount === 0 ? 'No high-risk approvals in the current queue' : 'Approval count unavailable'
   return (
     <>
-      <span className="sr-only" role="status">{pending ? label : ''}</span>
+      <span className="sr-only" role="status" aria-live="polite">{label}</span>
       <Link
         to="/github-approvals"
         aria-current={current ? 'page' : undefined}
@@ -87,7 +98,15 @@ export function GitHubApprovalIndicator({ online, current }: { online: boolean; 
           ? 'border-amber-300/30 bg-amber-300/10 text-amber-100 hover:bg-amber-300/20'
           : 'border-transparent text-hive-muted hover:bg-white/5 hover:text-hive-text'}`}
       >
-        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {loading ? (
+          <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+        ) : pending ? (
+          <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+        ) : visibleCount === null ? (
+          <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
+        ) : (
+          <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+        )}
         {pending && <span aria-hidden="true" className="tabular-nums">{visibleCount > 99 ? '99+' : visibleCount}</span>}
         <span aria-hidden="true" className="hidden xl:inline">{pending ? 'Approval required' : 'GitHub risk'}</span>
       </Link>
