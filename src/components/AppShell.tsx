@@ -691,7 +691,8 @@ export function AppShell() {
         </header>
         <ContextTabs pathname={pathname} />
 
-        <main id="hive-main-content" className="min-h-0 min-w-0 flex-1 overflow-hidden" tabIndex={-1}>
+        {/* Long routes can scroll here; fitted panes such as Chat keep their own scrolling. */}
+        <main id="hive-main-content" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto" tabIndex={-1}>
           <Outlet />
         </main>
         {pathname !== '/chat' && (
