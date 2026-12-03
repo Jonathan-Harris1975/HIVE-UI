@@ -111,6 +111,39 @@ test('TextBee webhook returns a retryable response if AIMS is unavailable', asyn
   expect(await response.json()).toMatchObject({ code: 'aims_kdp_forward_unavailable' })
 })
 
+test.each([
+  [503, { accepted: false, reason: 'no_active_challenge' }, 'no_active_challenge'],
+  [503, { accepted: false, reason: 'challenge_expired' }, 'challenge_expired'],
+  [422, { accepted: false, reason: 'sender_not_allowed' }, 'sender_not_allowed'],
+  [422, { accepted: false, reason: 'stale_message' }, 'stale_message'],
+  [422, { accepted: false, reason: 'do not reveal this upstream value' }, 'aims_kdp_forward_failed'],
+  [503, { accepted: true, reason: 'challenge_expired' }, 'aims_kdp_forward_failed'],
+  [401, {}, 'aims_kdp_forward_unauthorized'],
+  [404, {}, 'aims_kdp_forward_route_missing'],
+  [429, {}, 'aims_kdp_forward_rate_limited'],
+  [202, { ok: true, accepted: false }, 'aims_kdp_forward_unconfirmed'],
+  [200, { ok: true, accepted: true }, 'aims_kdp_forward_unconfirmed'],
+  [202, null, 'aims_kdp_forward_unconfirmed'],
+])('TextBee forwards only safe AIMS diagnostics for %i: %o', async (status, body, code) => {
+  const logger = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const details = { rawMessage: 'must not appear in response or logs', ...body }
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body === null ? null : details, { status }))
+  const signature = await textBeeSignature(textBeePayload)
+  const response = await gateway.fetch(new Request('https://hive.example/webhooks/textbee/kdp-otp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-signature': signature },
+    body: textBeePayload,
+  }), {
+    AIMS_API_BASE_URL: 'https://aims.example',
+    AIMS_ADMIN_TOKEN: 'test-only-aims-token',
+    TEXTBEE_WEBHOOK_SECRET: TEXTBEE_SECRET,
+  } as Parameters<typeof gateway.fetch>[1])
+
+  expect(response.status).toBe(503)
+  expect(await response.json()).toEqual({ ok: false, code })
+  expect(logger.mock.calls).toEqual([[{ event: 'kdp_otp_forward_failure', code, upstreamStatus: status }]])
+})
+
 afterEach(() => vi.restoreAllMocks())
 
 for (const path of [
