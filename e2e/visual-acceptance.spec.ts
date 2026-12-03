@@ -292,7 +292,12 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
   })
 
   test('high-risk approval warning is one tap away at phone and desktop sizes', async ({ page }) => {
-    const item = { repository: 'fixture/example', number: 7, risk: 'high', head_sha: 'a'.repeat(40) }
+    const item = {
+      repository: 'fixture/example', number: 7, risk: 'high', head_sha: 'a'.repeat(40),
+      title: 'Synthetic high-risk review', author: 'fixture-author', labels: ['risk:high'],
+      head_branch: 'fixture-change', base_branch: 'main', url: 'https://github.com/fixture/example/pull/7',
+      review_in_hive: false,
+    }
     let queueState: 'pending' | 'unavailable' | 'empty' = 'pending'
     await page.route('**/api/auth/session', route => route.fulfill({ json: { ok: true, authenticated: true } }))
     await page.route('**/api/auth/activity', route => route.fulfill({ json: { ok: true, authenticated: true } }))
