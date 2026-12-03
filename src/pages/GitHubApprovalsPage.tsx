@@ -33,6 +33,7 @@ interface GitHubOwnerStatus {
   connected: boolean
   actor?: string | null
   expected_owner?: string
+  disabled_reason?: 'oauth_not_configured' | 'approvals_disabled'
 }
 
 interface ReviewResult {
@@ -76,6 +77,11 @@ function safeGitHubUrl(value: string): string | null {
   } catch {
     return null
   }
+}
+
+function isOwnPullRequest(item: GitHubReviewItem, owner: GitHubOwnerStatus | null): boolean {
+  const actor = owner?.actor?.trim().toLowerCase()
+  return Boolean(actor && actor === item.author.trim().toLowerCase())
 }
 
 function exactReviewKey(item: GitHubReviewItem): string {
@@ -197,13 +203,14 @@ export function GitHubApprovalsPage() {
   }
 
   function openReview(item: GitHubReviewItem, decision: Decision) {
+    if (isOwnPullRequest(item, owner)) return
     setPending({ item, decision })
     setReason('')
     setReviewError(null)
     setReviewStale(false)
   }
 
-  const pendingStillCurrent = pending !== null && items.some((item) => exactReviewKey(item) === exactReviewKey(pending.item))
+  const pendingStillCurrent = pending !== null && items.some((item) => exactReviewKey(item) === exactReviewKey(pending.item) && !isOwnPullRequest(item, owner))
   const canConfirm = pendingStillCurrent && !reviewStale && !loading && owner?.connected === true && owner.enabled !== false
 
   async function decide() {
@@ -291,8 +298,9 @@ export function GitHubApprovalsPage() {
             <h2 className="font-medium text-white">Owner identity and scope</h2>
             {owner?.enabled === false ? (
               <p className="mt-2 text-sm leading-6 text-slate-300">
-                Owner reviews are disabled until the non-production acceptance checks pass
-                and both HIVE and Worker feature flags are enabled.
+                {owner.disabled_reason === 'oauth_not_configured'
+                  ? 'GitHub owner sign-in is not configured on this Worker. Use GitHub for reviews until the OAuth app is connected.'
+                  : 'Owner reviews are disabled until the non-production acceptance checks pass and both HIVE and Worker feature flags are enabled.'}
               </p>
             ) : finishPending && owner?.enabled ? (
               <div className="mt-2 text-sm leading-6 text-slate-300">
@@ -361,6 +369,7 @@ export function GitHubApprovalsPage() {
             const key = `${item.repository}#${item.number}`
             const recordedDecision = submitted[exactReviewKey(item)]
             const hasExactHead = /^[0-9a-f]{40}$/i.test(item.head_sha)
+            const selfAuthored = isOwnPullRequest(item, owner)
             const href = safeGitHubUrl(item.url)
             return (
               <article key={key} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
@@ -387,7 +396,12 @@ export function GitHubApprovalsPage() {
                   </p>
                 )}
                 {!hasExactHead && <p className="mt-3 text-sm text-slate-400">The full commit SHA is unavailable. Refresh before reviewing.</p>}
-                <div className="mt-4 flex flex-wrap gap-2">
+                {selfAuthored && (
+                  <p className="mt-3 text-sm text-slate-300">
+                    GitHub does not accept a review from the PR author. Open the PR on GitHub to follow the repository’s owner approval instructions.
+                  </p>
+                )}
+                {!selfAuthored && <div className="mt-4 flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => openReview(item, 'approve')}
@@ -409,7 +423,7 @@ export function GitHubApprovalsPage() {
                       <LoaderCircle className="h-4 w-4 animate-spin" /> Revalidating GitHub state
                     </span>
                   )}
-                </div>
+                </div>}
               </article>
             )
           })}
