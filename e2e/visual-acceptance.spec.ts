@@ -18,6 +18,36 @@ async function checkViewport(page: Page, label: string) {
   expect(dimensions.body, label + ': body horizontal overflow').toBeLessThanOrEqual(dimensions.viewport + 2)
 }
 
+// A locator click can auto-scroll overflow:hidden, even when a real phone swipe
+// can't. Drive a touch gesture before asserting visibility or clicking a control.
+async function swipeContentToReach(page: Page, target: ReturnType<Page['locator']>) {
+  await expect(target).toBeAttached()
+  await expect(target).not.toBeInViewport()
+  const bounds = await page.locator('#hive-main-content').boundingBox()
+  if (!bounds) throw new Error('The HIVE content area is unavailable')
+  const touch = await page.context().newCDPSession(page)
+  try {
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+    const x = Math.floor(bounds.x + bounds.width / 2)
+    const startY = Math.floor(bounds.y + bounds.height * 0.79)
+    const endY = Math.floor(bounds.y + bounds.height * 0.23)
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const box = await target.boundingBox()
+      if (box && box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height) break
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: startY }] })
+      for (let step = 1; step <= 8; step += 1) {
+        const y = Math.round(startY + (endY - startY) * step / 8)
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] })
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+    await expect(target).toBeInViewport({ ratio: 1 })
+  } finally {
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    await touch.detach()
+  }
+}
+
 async function checkControlNames(page: Page, label: string) {
   const unnamed = await page.evaluate(() => {
     return [...document.querySelectorAll('button, a[href]')]
@@ -174,11 +204,12 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
       submissions.push(route.request().postDataJSON())
       return route.fulfill({ json: { ok: true, decision: 'approve', audit_id: 'fixture-audit', review_id: 1 } })
     })
-    for (const [width, height] of [[320, 700], [768, 1024], [1440, 900]]) {
+    for (const [width, height] of [[320, 600], [360, 720], [768, 1024], [1440, 900]]) {
       await page.setViewportSize({ width, height })
       await page.goto('/github-approvals')
       await expect(page.getByRole('heading', { name: 'GitHub risk reviews' })).toBeVisible()
       const approve = page.getByRole('button', { name: 'Approve', exact: true })
+      if (width <= 360) await swipeContentToReach(page, approve)
       await approve.click()
       const dialog = page.getByRole('dialog', { name: 'Approve this exact commit?' })
       await expect(dialog.getByText(sha, { exact: true })).toBeVisible()
@@ -198,6 +229,26 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await page.getByRole('button', { name: 'Confirm approval' }).click()
     await expect(page.getByText(/GitHub review recorded; this does not merge the PR/)).toBeVisible()
     expect(submissions).toEqual([expect.objectContaining({ expected_head_sha: sha, decision: 'approve' })])
+  })
+
+  test('phone swipes reach the bottom of a populated spend report', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 720 })
+    await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/auth/activity', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/health', (route) => route.fulfill({ json: { ok: true, env: 'synthetic' } }))
+    await page.route('**/api/v1/chat/conversations*', (route) => route.fulfill({ json: { ok: true, conversations: [] } }))
+    await page.route('**/api/v1/system/llm-spend', (route) => route.fulfill({ json: {
+      ok: true, available: true, comparisons: [], report: {
+        date: '2026-12-02', collected_at: '2026-12-03T01:00:00Z', source: 'Fixture', scope: 'Account',
+        usd: 0.5, requests: 10, fresh: true, tokens: { tokens_prompt: 100 },
+        models: [{ model: 'fixture/model', usd: 0.5, requests: 10 }],
+      },
+    } }))
+    await page.goto('/llm-spend')
+    await expect(page.getByText('fixture/model', { exact: true })).toBeAttached()
+    await swipeContentToReach(page, page.getByRole('heading', { name: 'What this report can establish' }))
+    await checkViewport(page, 'Mobile spend report')
+    await expect(page.getByRole('navigation', { name: 'Quick navigation' })).toBeInViewport({ ratio: 1 })
   })
 
   test('synthetic Operations evidence fits a 320 px viewport without hiding identifiers', async ({ page }) => {

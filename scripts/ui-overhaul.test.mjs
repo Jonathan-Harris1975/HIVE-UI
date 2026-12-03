@@ -22,7 +22,8 @@ test('shell keeps keyboard and mobile viewport affordances', () => {
   assert.match(shell, /role="dialog"/)
   assert.match(shell, /aria-controls="hive-mobile-navigation"/)
   assert.match(shell, /aria-label="Inspector"/)
-  assert.match(shell, /min-h-0 min-w-0 flex-1 overflow-hidden/)
+  assert.match(shell, /flex h-dvh min-h-\[320px\] overflow-hidden/)
+  assert.match(shell, /id="hive-main-content" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto"/)
 })
 
 test('core HIVE palette is expressed through theme tokens rather than repeated hex utilities', () => {
