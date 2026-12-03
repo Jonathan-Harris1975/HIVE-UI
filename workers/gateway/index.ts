@@ -549,12 +549,14 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     }
     const oauthClientId = env.HIVE_GITHUB_OAUTH_CLIENT_ID?.trim() ?? ''
     const ownerLogin = env.HIVE_GITHUB_OWNER_LOGIN?.trim() ?? ''
-    const ownerAuthEnabled = env.HIVE_GITHUB_RISK_APPROVALS_ENABLED?.trim().toLowerCase() === 'true'
-      && Boolean(oauthClientId)
-      && Boolean(env.HIVE_GITHUB_OAUTH_CLIENT_SECRET?.trim())
-      && Boolean(ownerLogin)
+    const approvalSwitchEnabled = env.HIVE_GITHUB_RISK_APPROVALS_ENABLED?.trim().toLowerCase() === 'true'
+    const ownerAppConfigured = Boolean(oauthClientId && env.HIVE_GITHUB_OAUTH_CLIENT_SECRET?.trim() && ownerLogin)
+    const ownerAuthEnabled = approvalSwitchEnabled && ownerAppConfigured
     if (path === 'auth/github/status' && !ownerAuthEnabled) {
-      return jsonResponse({ ok: true, enabled: false, connected: false, expected_owner: env.HIVE_GITHUB_OWNER_LOGIN?.trim() || null }, 200, requestId)
+      return jsonResponse({
+        ok: true, enabled: false, connected: false, expected_owner: ownerLogin || null,
+        disabled_reason: approvalSwitchEnabled ? 'oauth_not_configured' : 'approvals_disabled',
+      }, 200, requestId)
     }
     if (path === 'auth/github/disconnect') {
       if (request.method !== 'POST') return errorResponse('method_not_allowed', 'Use POST to disconnect GitHub owner authorisation.', 405, requestId, { allow: 'POST' })
