@@ -295,6 +295,27 @@ test('GitHub OAuth callback rejects an unbound or missing state without contacti
   expect(upstream).not.toHaveBeenCalled()
 })
 
+test.each([
+  [undefined, 'approvals_disabled'],
+  ['true', 'oauth_not_configured'],
+])('owner status separates a disabled approval switch from missing OAuth configuration', async (flag, reason) => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Must not reach upstream'))
+  const response = await gateway.fetch(new Request('https://hive.example/api/auth/github/status', {
+    headers: { origin: 'https://hive.example', cookie: sessionCookie(token, 3600) },
+  }), {
+    HIVE_UI_SESSION_SECRET: secret,
+    HIVE_GITHUB_RISK_APPROVALS_ENABLED: flag,
+  } as Parameters<typeof gateway.fetch>[1])
+
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({
+    ok: true, enabled: false, connected: false, expected_owner: null, disabled_reason: reason,
+  })
+  expect(upstream).not.toHaveBeenCalled()
+})
+
 test('GitHub high-risk queue stays disabled until both sides have been accepted', async () => {
   const secret = 'test-only-session-signing-secret'
   const { token } = await createSessionToken(secret, 3600, 1800, true, true)
