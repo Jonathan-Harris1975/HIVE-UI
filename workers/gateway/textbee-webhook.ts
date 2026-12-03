@@ -60,6 +60,24 @@ function webhookResponse(status: number, body: Record<string, unknown>, requestI
   })
 }
 
+const AIMS_OTP_REJECTIONS = {
+  422: new Set(['sender_not_allowed', 'non_amazon_message', 'verification_code_not_found', 'stale_message']),
+  503: new Set(['no_active_challenge', 'challenge_expired']),
+} as const
+
+function forwardFailure(code: string, requestId: string, upstreamStatus?: number): Response {
+  // Never reflect or log upstream bodies, SMS metadata, headers, or caller input.
+  console.warn({ event: 'kdp_otp_forward_failure', code, upstreamStatus })
+  return webhookResponse(503, { ok: false, code }, requestId)
+}
+
+async function readAimsResult(response: Response): Promise<Record<string, unknown>> {
+  const raw = await readBoundedBody(response)
+  if (!raw) return {}
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(raw))
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+}
+
 function cleanAimsOrigin(raw: string | undefined): URL | null {
   if (!raw) return null
   try {
@@ -72,7 +90,7 @@ function cleanAimsOrigin(raw: string | undefined): URL | null {
   }
 }
 
-async function readBoundedBody(request: Request): Promise<Uint8Array | null> {
+async function readBoundedBody(request: Request | Response): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array()
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
@@ -171,13 +189,28 @@ export async function handleTextBeeKdpOtpWebhook(request: Request, env: TextBeeW
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     })
     if (!upstream.ok) {
+      if (upstream.status === 422 || upstream.status === 503) {
+        const result = await readAimsResult(upstream).catch((): Record<string, unknown> => ({}))
+        const reason = result.reason
+        if (result.accepted === false && typeof reason === 'string' && AIMS_OTP_REJECTIONS[upstream.status].has(reason)) {
+          return forwardFailure(reason, requestId, upstream.status)
+        }
+        return forwardFailure('aims_kdp_forward_failed', requestId, upstream.status)
+      }
       await upstream.body?.cancel()
-      return webhookResponse(503, { ok: false, code: 'aims_kdp_forward_failed' }, requestId)
+      const code = upstream.status === 401 || upstream.status === 403 ? 'aims_kdp_forward_unauthorized'
+        : upstream.status === 404 ? 'aims_kdp_forward_route_missing'
+        : upstream.status === 429 ? 'aims_kdp_forward_rate_limited'
+        : 'aims_kdp_forward_failed'
+      return forwardFailure(code, requestId, upstream.status)
     }
-    const result = await upstream.json().catch(() => ({})) as Record<string, unknown>
-    return webhookResponse(202, { ok: true, accepted: result.accepted === true }, requestId)
+    const result = await readAimsResult(upstream).catch((): Record<string, unknown> => ({}))
+    if (upstream.status !== 202 || result.ok !== true || result.accepted !== true) {
+      return forwardFailure('aims_kdp_forward_unconfirmed', requestId, upstream.status)
+    }
+    return webhookResponse(202, { ok: true, accepted: true }, requestId)
   } catch {
-    return webhookResponse(503, { ok: false, code: 'aims_kdp_forward_unavailable' }, requestId)
+    return forwardFailure('aims_kdp_forward_unavailable', requestId)
   }
 }
 

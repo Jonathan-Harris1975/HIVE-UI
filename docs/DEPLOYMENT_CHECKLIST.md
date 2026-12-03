@@ -70,9 +70,14 @@ same signing secret in the production Worker as `TEXTBEE_WEBHOOK_SECRET`.
 `AIMS_ADMIN_TOKEN` must match the AIMS `AIMS_API_KEY`, and
 `AIMS_API_BASE_URL` must point to the HTTPS AIMS Koyeb origin. The Worker
 verifies `X-Signature` against the unmodified body before forwarding the event
-to AIMS. It does not log message contents. AIMS must allow-list the Amazon SMS
-sender under `KDP_OTP_ALLOWED_SENDERS`; otherwise OTP messages are acknowledged
-but ignored.
+to AIMS. A `MESSAGE_RECEIVED` delivery is acknowledged only if AIMS confirms it
+was accepted. For a 503, check the response `code` in the TextBee delivery log
+or the `kdp_otp_forward_failure` event in Worker observability. A
+`sender_not_allowed` result means the configured `KDP_OTP_ALLOWED_SENDERS`
+does not match the SMS sender. A `no_active_challenge` or `challenge_expired`
+result points to delivery timing or the AIMS instance handling the callback.
+An `aims_kdp_forward_unauthorized` result points to the gateway's AIMS
+authentication. These diagnostics never contain SMS content, codes or secrets.
 
 ### Required Durable Object binding and migration
 
