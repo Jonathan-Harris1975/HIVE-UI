@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Shield, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { LoaderCircle, Shield, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { Link } from 'react-router'
 import { apiFetch } from '../lib/api'
 import { GITHUB_APPROVAL_QUEUE_CHANGED } from '../lib/github-approval-events'
@@ -85,10 +85,9 @@ export function GitHubApprovalIndicator({ online, current }: { online: boolean; 
     : pending
       ? `${visibleCount} high-risk ${visibleCount === 1 ? 'PR needs' : 'PRs need'} approval`
       : visibleCount === 0 ? 'No high-risk approvals in the current queue' : 'Approval count unavailable'
-  const Icon = loading ? Shield : pending ? ShieldAlert : visibleCount === null ? Shield : ShieldCheck
   return (
     <>
-      <span className="sr-only" role="status">{pending ? label : ''}</span>
+      <span className="sr-only" role="status" aria-live="polite">{label}</span>
       <Link
         to="/github-approvals"
         aria-current={current ? 'page' : undefined}
@@ -99,7 +98,15 @@ export function GitHubApprovalIndicator({ online, current }: { online: boolean; 
           ? 'border-amber-300/30 bg-amber-300/10 text-amber-100 hover:bg-amber-300/20'
           : 'border-transparent text-hive-muted hover:bg-white/5 hover:text-hive-text'}`}
       >
-        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {loading ? (
+          <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+        ) : pending ? (
+          <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+        ) : visibleCount === null ? (
+          <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
+        ) : (
+          <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+        )}
         {pending && <span aria-hidden="true" className="tabular-nums">{visibleCount > 99 ? '99+' : visibleCount}</span>}
         <span aria-hidden="true" className="hidden xl:inline">{pending ? 'Approval required' : 'GitHub risk'}</span>
       </Link>
