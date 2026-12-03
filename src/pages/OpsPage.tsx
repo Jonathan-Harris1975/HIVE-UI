@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import {
   acknowledgeHIVENotification,
@@ -166,6 +166,11 @@ function stringFrom(value: unknown): string | null {
 }
 
 export function OpsPage() {
+  const { hash } = useLocation()
+  const alertsRequested = hash === '#operational-alerts'
+  const revealAlerts = useCallback((node: HTMLDetailsElement | null) => {
+    if (node && alertsRequested) node.querySelector('summary')?.focus()
+  }, [alertsRequested])
   const { refreshHealth } = useAuth()
   const { setPayload, setOpen } = useInspector()
   const [tab, setTab] = useState<OpsTab>('overview')
@@ -655,7 +660,7 @@ export function OpsPage() {
           <>
             {actionableDataError && <p role="alert" className="mt-3 rounded-lg border border-amber-300/20 bg-amber-300/5 px-3 py-2 text-xs text-amber-100">{actionableDataError}</p>}
             {opsEvents?.items?.length ? (
-              <details open={opsEvents.items.some((item) => item.severity === 'critical')} className="group mt-3 rounded-2xl border border-amber-300/15 bg-hive-panel/60">
+              <details id="operational-alerts" ref={revealAlerts} open={alertsRequested || opsEvents.items.some((item) => item.severity === 'critical')} className="group mt-3 rounded-2xl border border-amber-300/15 bg-hive-panel/60">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3">
                   <span className="flex items-center gap-2 text-sm font-semibold text-white"><BellRing className="h-4 w-4 text-amber-300" /> Operational alerts ({opsEvents.count ?? 0})</span>
                   <StatusBadge status={opsEvents.items.some((item) => item.severity === 'critical') ? 'critical' : 'warning'} label={`${opsEvents.count ?? 0} recent alerts`} compact />

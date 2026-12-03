@@ -147,7 +147,7 @@ export function OverviewPage() {
         <IndicatorKey />
         <div className="hive-evidence-grid">
           <section className="hive-evidence-card" aria-labelledby="service-title">
-            <div className="hive-section-heading"><h2 id="service-title">Service health</h2><Link to="/repositories">View estate →</Link></div>
+            <div className="hive-section-heading"><h2 id="service-title">Service health</h2><Link to="/repositories">View services →</Link></div>
             <p className="hive-evidence-caption">{snapshot.repositories?.generated_at ? 'Probe generated ' + formatDate(snapshot.repositories.generated_at) : 'Probe timestamp not reported'}</p>
             {repos?.length ? <ul className="hive-evidence-list">
               {orderedRepos.map((repo) => <li key={repo.repo}><Link to={`/repositories?repo=${encodeURIComponent(repo.repo)}`}>{repo.label ?? repo.repo}</Link>
@@ -155,7 +155,7 @@ export function OverviewPage() {
             </ul> : <p className="hive-evidence-caption">{loading ? 'Loading service evidence…' : repos ? 'No services reported.' : 'Service health unavailable.'}</p>}
           </section>
           <section className="hive-evidence-card" aria-labelledby="alert-title">
-            <div className="hive-section-heading"><h2 id="alert-title">Recent alerts</h2><Link to="/ops">View alerts →</Link></div>
+            <div className="hive-section-heading"><h2 id="alert-title">Recent alerts</h2><Link to="/ops#operational-alerts">View alerts →</Link></div>
             <p className="hive-evidence-caption">Operational timeline · historical events, not proof of current incidents.</p>
             {alerts?.length ? <ul className="hive-alert-list">
               {orderedAlerts.map((item) => (
@@ -167,7 +167,7 @@ export function OverviewPage() {
                     </time></small>
                     {item.summary && <small>{item.summary}</small>}
                   </div>
-                  <StatusBadge status={item.severity ?? 'unknown'} dotOnly={['critical', 'warning', 'info'].includes(item.severity ?? '')} />
+                  <StatusBadge status={item.severity ?? 'unknown'} />
                 </li>
               ))}
             </ul> : <p className="hive-evidence-caption">{loading ? 'Loading alert evidence…' : alerts ? 'No recent events returned.' : 'Alert evidence unavailable.'}</p>}
