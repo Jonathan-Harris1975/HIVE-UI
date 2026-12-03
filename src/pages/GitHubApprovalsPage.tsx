@@ -218,7 +218,7 @@ export function GitHubApprovalsPage() {
     setReviewStale(false)
   }
 
-  const pendingStillCurrent = queueReady && owner?.connected === true && pending !== null && items.some(
+  const pendingStillCurrent = owner?.connected === true && pending !== null && items.some(
     (item) => exactReviewKey(item) === exactReviewKey(pending.item)
       && item.review_in_hive !== false
       && !isOwnPullRequest(item, owner),
