@@ -17,6 +17,7 @@ from typing import Any
 API = "https://api.github.com"
 CHECK_NAME = "Trusted autonomy admission"
 CHECKS_APP_SLUG = "github-actions"
+NATIVE_HANDOFF_PENDING = "Waiting for verified GitHub native auto-merge request"
 
 
 def _retry_delay(
@@ -111,8 +112,10 @@ def set_admission_check(
         raise ValueError("Admission check requires a full 40-character commit SHA")
     # GitHub returns lowercase SHAs; canonicalize valid case-insensitive hex input.
     sha = sha.lower()
-    if conclusion not in {"success", "failure"}:
-        raise ValueError("Admission check conclusion must be success or failure")
+    if conclusion not in {"success", "failure", "pending"}:
+        raise ValueError("Admission check conclusion must be success, failure, or pending")
+    if conclusion == "pending" and summary != NATIVE_HANDOFF_PENDING:
+        raise ValueError("Only a staged native handoff can mark admission pending")
 
     repo = os.environ["REPO"]
     encoded_name = urllib.parse.quote(CHECK_NAME, safe="")
@@ -133,17 +136,19 @@ def set_admission_check(
     payload = {
         "name": CHECK_NAME,
         "head_sha": sha,
-        "status": "completed",
-        "conclusion": conclusion,
+        "status": "in_progress" if conclusion == "pending" else "completed",
         "started_at": now,
-        "completed_at": now,
         "external_id": external_id,
         "details_url": f"https://github.com/{repo}/pull/{number}",
         "output": {
-            "title": "Trusted admission verified" if conclusion == "success" else "Trusted admission withheld",
+            "title": NATIVE_HANDOFF_PENDING if conclusion == "pending" else (
+                "Trusted admission verified" if conclusion == "success" else "Trusted admission withheld"
+            ),
             "summary": summary[:65000],
         },
     }
+    if conclusion != "pending":
+        payload.update(conclusion=conclusion, completed_at=now)
     if owned:
         _request("PATCH", f"/repos/{repo}/check-runs/{owned[0]['id']}", payload)
     elif not create_if_missing:
@@ -155,7 +160,7 @@ def set_admission_check(
     # Avoid publishing transient preflight failures or repeating an unchanged final state.
     if not summary.startswith("Trusted admission is being re-evaluated;"):
         target_url = f"https://github.com/{repo}/pull/{number}"
-        desired_state = "success" if conclusion == "success" else "failure"
+        desired_state = conclusion
         prior_statuses = _request(
             "GET",
             f"/repos/{repo}/commits/{sha}/statuses?per_page=100",
@@ -174,7 +179,7 @@ def set_admission_check(
                 {
                     "state": desired_state,
                     "target_url": target_url,
-                    "description": "Trusted admission verified" if conclusion == "success" else "Trusted admission withheld",
+                    "description": payload["output"]["title"],
                     "context": CHECK_NAME,
                 },
             )

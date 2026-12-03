@@ -10,10 +10,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
+
+from autonomy_admission_check import NATIVE_HANDOFF_PENDING
 
 API = "https://api.github.com"
 TOKEN = os.environ.get("NATIVE_MERGE_TOKEN", "")
@@ -69,11 +72,11 @@ def pages(path: str) -> list[dict[str, Any]]:
     raise RuntimeError("Open PR listing exceeded the 1,000-item safety limit")
 
 
-def admission_check(number: int, sha: str) -> tuple[bool, bool]:
-    """Return whether exact-head trusted admission has a successful commit status."""
+def admission_status(number: int, sha: str) -> dict[str, Any] | None:
+    """Read only a status for this PR/head from the trusted Actions identity."""
     sha = str(sha).lower()
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        return False, False
+        return None
     statuses = request("GET", f"/repos/{REPO}/commits/{sha}/statuses?per_page=100") or []
     exact = [
         status for status in statuses
@@ -82,11 +85,41 @@ def admission_check(number: int, sha: str) -> tuple[bool, bool]:
         and (status.get("creator") or {}).get("login") == "github-actions[bot]"
     ]
     exact.sort(key=lambda status: status.get("created_at") or "", reverse=True)
-    if not exact:
-        return False, False
-    # The status endpoint returns the latest status per context; fail closed
-    # unless GitHub Actions reports success for this exact PR and commit.
-    return exact[0].get("state") == "success", True
+    return exact[0] if exact else None
+
+
+def admission_check(number: int, sha: str) -> tuple[bool, bool]:
+    status = admission_status(number, sha)
+    return ((status or {}).get("state") == "success", status is not None)
+
+
+def pilot_target() -> tuple[int, str] | None:
+    raw = os.environ.get("HIVE_NATIVE_HANDOFF_TARGET", "")
+    match = re.fullmatch(r"([1-9][0-9]{0,8})@([0-9a-f]{40})", raw)
+    if raw and not match:
+        raise ValueError("HIVE_NATIVE_HANDOFF_TARGET requires one PR number and full lowercase SHA")
+    return (int(match[1]), match[2]) if match else None
+
+
+def pending_handoff(number: int, sha: str) -> bool:
+    if pilot_target() != (number, sha):
+        return False
+    status = admission_status(number, sha) or {}
+    if status.get("state") != "pending" or status.get("description") != NATIVE_HANDOFF_PENDING:
+        return False
+    return required_admission_rule_active()
+
+
+def required_admission_rule_active() -> bool:
+    branch = urllib.parse.quote(DEFAULT_BRANCH, safe="")
+    rules = request("GET", f"/repos/{REPO}/rules/branches/{branch}?per_page=100")
+    return isinstance(rules, list) and len(rules) < 100 and any(
+        rule.get("type") == "required_status_checks" and any(
+            check.get("context") == ADMISSION_CHECK and check.get("integration_id") == 15368
+            for check in rule.get("parameters", {}).get("required_status_checks", [])
+        )
+        for rule in rules
+    )
 
 
 def merge_request(pr_node_id: str) -> dict[str, Any] | None:
@@ -110,11 +143,12 @@ def merge_method() -> str:
     raise RuntimeError(f"Repository {REPO} allows no GitHub merge method")
 
 
-def enable(pr_node_id: str) -> None:
-    method = merge_method()
+def enable(pr_node_id: str, sha: str) -> None:
     graphql(
-        "mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: " + method + "}) { pullRequest { number } } }",
-        {"id": pr_node_id},
+        "mutation($id: ID!, $sha: GitObjectID!, $method: PullRequestMergeMethod!) { "
+        "enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $sha, mergeMethod: $method}) "
+        "{ pullRequest { number } } }",
+        {"id": pr_node_id, "sha": sha, "method": merge_method()},
     )
 
 
@@ -149,7 +183,7 @@ def reconcile(pr_summary: dict[str, Any]) -> None:
         and pr.get("base", {}).get("ref") == DEFAULT_BRANCH
         and "autonomy:admitted" in current_labels
         and not blocked
-        and exact_admission
+        and (exact_admission or pending_handoff(number, sha))
     )
     if eligible_except_mergeability and pr.get("mergeable") is None:
         # GitHub computes mergeability asynchronously. Preserve active requests
@@ -160,13 +194,15 @@ def reconcile(pr_summary: dict[str, Any]) -> None:
     if eligible:
         if active_request is None:
             try:
-                enable(node_id)
+                enable(node_id, sha)
             except RuntimeError as exc:
                 # GitHub can reject auto-merge while non-required checks are
                 # unstable. Reconcile again on the next event/scheduled sweep;
                 # retain admission requirements and never merge here.
-                if "UNPROCESSABLE" in str(exc) and "Pull request is in unstable status" in str(exc):
-                    print(f"PR #{number} is unstable; deferring native auto-merge until reconciliation.")
+                if "UNPROCESSABLE" in str(exc) and any(
+                    f"Pull request is in {state} status" in str(exc) for state in ("unstable", "clean")
+                ):
+                    print(f"GitHub has not armed native auto-merge for PR #{number}; retry on reconciliation.")
                     return
                 raise
             print(f"Enabled GitHub native auto-merge for admitted PR #{number} at {sha}.")
@@ -186,6 +222,19 @@ def main() -> int:
     prs = pages(f"/repos/{REPO}/pulls?state=open")
     for pr in prs:
         reconcile(pr)
+    # GitHub propagates required-check transitions asynchronously. Retry only the
+    # exact pilot against refreshed evidence, and never fall back to a direct merge.
+    target = pilot_target()
+    if target:
+        number, sha = target
+        for _ in range(3):
+            if not pending_handoff(number, sha):
+                break
+            pr = request("GET", f"/repos/{REPO}/pulls/{number}")
+            if pr.get("state") != "open" or pr.get("head", {}).get("sha") != sha or pr.get("auto_merge"):
+                break
+            time.sleep(3)
+            reconcile(pr)
     return 0
 
 
