@@ -16,6 +16,7 @@ interface GitHubReviewItem {
   updated_at: string | null
   labels: string[]
   risk: 'high'
+  review_in_hive?: boolean
 }
 
 interface GitHubQueueResponse {
@@ -110,6 +111,7 @@ function staleReview(message: string, code?: string): boolean {
 
 export function GitHubApprovalsPage() {
   const [owner, setOwner] = useState<GitHubOwnerStatus | null>(null)
+  const [queueReady, setQueueReady] = useState(false)
   const [items, setItems] = useState<GitHubReviewItem[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
@@ -130,6 +132,7 @@ export function GitHubApprovalsPage() {
     const sequence = ++refreshSequence.current
     setLoading(true)
     setCheckedAt(null)
+    setQueueReady(false)
     setError(null)
     let checkedOwner = false
     try {
@@ -137,17 +140,18 @@ export function GitHubApprovalsPage() {
       if (sequence !== refreshSequence.current) return
       checkedOwner = true
       setOwner(status)
-      if (!status.connected) {
+      if (status.enabled === false) {
         setItems([])
         return
       }
-      const queue = await apiFetch<GitHubQueueResponse>('/v1/github-approvals')
+      const queue = await apiFetch<GitHubQueueResponse>('/v1/github-approvals?include_read_only=true')
       if (sequence !== refreshSequence.current) return
       if (!queue.ok || !Array.isArray(queue.items)) {
         setError(queue.message || 'The live GitHub review queue is unavailable.')
         setItems([])
       } else {
         setItems(queue.items)
+        setQueueReady(true)
         setCheckedAt(queue.checked_at && Number.isFinite(Date.parse(queue.checked_at)) ? queue.checked_at : null)
       }
     } catch (caught) {
@@ -207,14 +211,18 @@ export function GitHubApprovalsPage() {
   }
 
   function openReview(item: GitHubReviewItem, decision: Decision) {
-    if (isOwnPullRequest(item, owner)) return
+    if (!owner?.connected || item.review_in_hive === false || isOwnPullRequest(item, owner)) return
     setPending({ item, decision })
     setReason('')
     setReviewError(null)
     setReviewStale(false)
   }
 
-  const pendingStillCurrent = pending !== null && items.some((item) => exactReviewKey(item) === exactReviewKey(pending.item) && !isOwnPullRequest(item, owner))
+  const pendingStillCurrent = queueReady && owner?.connected === true && pending !== null && items.some(
+    (item) => exactReviewKey(item) === exactReviewKey(pending.item)
+      && item.review_in_hive !== false
+      && !isOwnPullRequest(item, owner),
+  )
   const canConfirm = pendingStillCurrent && !reviewStale && !loading && owner?.connected === true && owner.enabled !== false
 
   async function decide() {
@@ -363,11 +371,7 @@ export function GitHubApprovalsPage() {
         </div>
       ) : owner?.enabled === false ? (
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-6 text-sm text-slate-400">The live queue remains disabled pending owner acceptance.</div>
-      ) : !owner ? null : !owner.connected ? (
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-6 text-sm text-slate-400">
-          The live queue is hidden until the configured owner identity is connected.
-        </div>
-      ) : items.length === 0 ? (
+      ) : !owner || !queueReady ? null : items.length === 0 ? (
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-6">
           <p className="font-medium text-white">No open high-risk PRs found</p>
           <p className="mt-1 text-sm text-slate-400">The queue reads the governed repositories directly from GitHub. Ordinary PRs do not appear here.</p>
@@ -379,6 +383,7 @@ export function GitHubApprovalsPage() {
             const recordedDecision = submitted[exactReviewKey(item)]
             const hasExactHead = /^[0-9a-f]{40}$/i.test(item.head_sha)
             const selfAuthored = isOwnPullRequest(item, owner)
+            const gitHubOnly = item.review_in_hive === false
             const href = safeGitHubUrl(item.url)
             return (
               <article key={key} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
@@ -389,7 +394,7 @@ export function GitHubApprovalsPage() {
                       <span className="text-slate-400">{key}</span>
                       {href && (
                         <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-cyan-200 hover:text-white">
-                          Open PR <ExternalLink className="h-3 w-3" />
+                          {gitHubOnly ? 'Review on GitHub' : 'Open PR'} <ExternalLink className="h-3 w-3" />
                         </a>
                       )}
                     </div>
@@ -410,7 +415,10 @@ export function GitHubApprovalsPage() {
                     GitHub does not accept a review from the PR author. Open the PR on GitHub to follow the repository’s owner approval instructions.
                   </p>
                 )}
-                {!selfAuthored && <div className="mt-4 flex flex-wrap gap-2">
+                {gitHubOnly && <p className="mt-3 text-sm text-slate-300">
+                  This PR is outside the HIVE review pilot. Review it on GitHub.
+                </p>}
+                {owner.connected && !selfAuthored && !gitHubOnly && <div className="mt-4 flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => openReview(item, 'approve')}

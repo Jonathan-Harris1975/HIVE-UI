@@ -194,13 +194,34 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await page.route('**/api/auth/github/status', route => unavailable
       ? route.fulfill({ status: 503, json: { ok: false, detail: 'GitHub could not verify the connection right now.' } })
       : route.fulfill({ json: { ok: true, enabled: true, connected: true, actor: 'fixture-owner' } }))
-    await page.route('**/api/v1/github-approvals', route => route.fulfill({ json: { ok: true, items: [] } }))
+    await page.route('**/api/v1/github-approvals?*', route => route.fulfill({ json: { ok: true, items: [] } }))
     await page.goto('/github-approvals')
     await expect(page.getByText('GitHub connection status could not be verified.', { exact: false })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Connect GitHub owner' })).toHaveCount(0)
     unavailable = false
     await page.getByRole('button', { name: 'Refresh live state' }).click()
     await expect(page.getByText('fixture-owner', { exact: true })).toBeVisible()
+  })
+
+  test('synthetic approval list shows a GitHub-only pilot item without enabling HIVE review', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 720 })
+    await page.route('**/api/auth/session', route => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/auth/activity', route => route.fulfill({ json: { ok: true, authenticated: true } }))
+    await page.route('**/api/health', route => route.fulfill({ json: { ok: true, env: 'synthetic' } }))
+    await page.route('**/api/v1/chat/conversations*', route => route.fulfill({ json: { ok: true, conversations: [] } }))
+    await page.route('**/api/auth/github/status', route => route.fulfill({ json: { ok: true, enabled: true, connected: false } }))
+    await page.route('**/api/v1/github-approvals?*', route => route.fulfill({ json: {
+      ok: true,
+      items: [{
+        repository: 'fixture-owner/Example', number: 43, title: 'Approval outside the pilot', head_sha: 'b'.repeat(40),
+        head_branch: 'fixture-change', base_branch: 'main', author: 'fixture-author', labels: ['risk:high'],
+        risk: 'high', review_in_hive: false, url: 'https://github.com/fixture-owner/Example/pull/43',
+      }],
+    } }))
+    await page.goto('/github-approvals')
+    await expect(page.getByRole('link', { name: 'Review on GitHub' })).toHaveAttribute('href', 'https://github.com/fixture-owner/Example/pull/43')
+    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Connect GitHub owner' })).toBeVisible()
   })
 
   test('synthetic high-risk approval confirms the exact commit in the existing dialog at desktop, tablet and phone widths', async ({ page }) => {
@@ -210,7 +231,7 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await page.route('**/api/health', (route) => route.fulfill({ json: { ok: true, env: 'synthetic' } }))
     await page.route('**/api/v1/chat/conversations*', (route) => route.fulfill({ json: { ok: true, conversations: [] } }))
     await page.route('**/api/auth/github/status', (route) => route.fulfill({ json: { ok: true, enabled: true, connected: true, actor: 'fixture-owner' } }))
-    await page.route('**/api/v1/github-approvals', (route) => route.fulfill({ json: {
+    await page.route('**/api/v1/github-approvals?*', (route) => route.fulfill({ json: {
       ok: true,
       items: [{
         repository: 'fixture-owner/Example', number: 42, title: 'Synthetic review for a deployment change', head_sha: sha,
@@ -278,7 +299,7 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await page.route('**/api/health', route => route.fulfill({ json: { ok: true } }))
     await page.route('**/api/v1/chat/conversations*', route => route.fulfill({ json: { ok: true, conversations: [] } }))
     await page.route('**/api/auth/github/status', route => route.fulfill({ json: { ok: true, enabled: true, connected: false } }))
-    await page.route('**/api/v1/github-approvals', route => queueState === 'unavailable'
+    await page.route('**/api/v1/github-approvals?*', route => queueState === 'unavailable'
       ? route.fulfill({ status: 503, json: { ok: false } })
       : route.fulfill({ json: { ok: true, items: queueState === 'pending' ? [item, item] : [] } }))
 

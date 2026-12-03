@@ -43,7 +43,7 @@ export function GitHubApprovalIndicator({ online, current }: { online: boolean; 
       request = controller
       timer = window.setTimeout(() => controller.abort(), 15_000)
       try {
-        const queue = await apiFetch<unknown>('/v1/github-approvals', { signal: controller.signal })
+        const queue = await apiFetch<unknown>('/v1/github-approvals?include_read_only=true', { signal: controller.signal })
         if (active) {
           setCount(highRiskCount(queue))
           setLoading(false)
