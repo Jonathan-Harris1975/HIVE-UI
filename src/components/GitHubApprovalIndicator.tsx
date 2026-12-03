@@ -12,11 +12,11 @@ function highRiskCount(payload: unknown): number | null {
   if (ok !== true || !Array.isArray(items)) return null
   const keys = new Set<string>()
   for (const raw of items as unknown[]) {
-    if (!raw || typeof raw !== 'object') return null
+    if (!raw || typeof raw !== 'object') continue
     const item = raw as Record<string, unknown>
     if (item.risk !== 'high' || typeof item.repository !== 'string' || !item.repository.trim()
       || typeof item.number !== 'number' || !Number.isSafeInteger(item.number) || item.number <= 0
-      || typeof item.head_sha !== 'string' || !/^[a-f0-9]{40}$/i.test(item.head_sha)) return null
+      || typeof item.head_sha !== 'string' || !/^[a-f0-9]{40}$/i.test(item.head_sha)) continue
     keys.add(`${item.repository.toLowerCase()}#${item.number}@${item.head_sha.toLowerCase()}`)
   }
   return keys.size
@@ -24,9 +24,13 @@ function highRiskCount(payload: unknown): number | null {
 
 export function GitHubApprovalIndicator({ online, current }: { online: boolean; current: boolean }) {
   const [count, setCount] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (!online) return
+    if (!online) {
+      setLoading(false)
+      return
+    }
     let active = true
     let request: AbortController | undefined
     let refreshQueued = false
@@ -40,9 +44,15 @@ export function GitHubApprovalIndicator({ online, current }: { online: boolean; 
       timer = window.setTimeout(() => controller.abort(), 15_000)
       try {
         const queue = await apiFetch<unknown>('/v1/github-approvals', { signal: controller.signal })
-        if (active) setCount(highRiskCount(queue))
+        if (active) {
+          setCount(highRiskCount(queue))
+          setLoading(false)
+        }
       } catch {
-        if (active) setCount(null)
+        if (active) {
+          setCount(null)
+          setLoading(false)
+        }
       } finally {
         window.clearTimeout(timer)
         request = undefined
@@ -70,10 +80,12 @@ export function GitHubApprovalIndicator({ online, current }: { online: boolean; 
 
   const visibleCount = online ? count : null
   const pending = visibleCount !== null && visibleCount > 0
-  const label = pending
-    ? `${visibleCount} high-risk ${visibleCount === 1 ? 'PR needs' : 'PRs need'} approval`
-    : visibleCount === 0 ? 'No high-risk approvals in the current queue' : 'Approval count unavailable'
-  const Icon = pending ? ShieldAlert : visibleCount === null ? Shield : ShieldCheck
+  const label = loading
+    ? 'Loading approval count…'
+    : pending
+      ? `${visibleCount} high-risk ${visibleCount === 1 ? 'PR needs' : 'PRs need'} approval`
+      : visibleCount === 0 ? 'No high-risk approvals in the current queue' : 'Approval count unavailable'
+  const Icon = loading ? Shield : pending ? ShieldAlert : visibleCount === null ? Shield : ShieldCheck
   return (
     <>
       <span className="sr-only" role="status">{pending ? label : ''}</span>
