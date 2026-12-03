@@ -1,3 +1,4 @@
+import { GitHubApprovalIndicator } from './GitHubApprovalIndicator'
 import {
   Activity,
   LayoutDashboard,
@@ -683,6 +684,7 @@ export function AppShell() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <GitHubApprovalIndicator online={online} current={pathname === '/github-approvals'} />
             <button type="button" aria-label="Open command palette" title="Find a page (Ctrl+K)"
               className="grid min-h-11 min-w-11 place-items-center rounded-hive text-hive-muted hover:text-white"
               disabled={open} onClick={() => setPaletteOpen(true)}><Search className="h-5 w-5" aria-hidden="true" /></button>

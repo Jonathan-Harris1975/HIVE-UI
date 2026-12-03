@@ -1,3 +1,4 @@
+import { GITHUB_APPROVAL_QUEUE_CHANGED } from '../lib/github-approval-events'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, ExternalLink, GitPullRequest, LoaderCircle, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { apiFetch } from '../lib/api'
@@ -251,6 +252,7 @@ export function GitHubApprovalsPage() {
       setSubmitted((current) => ({ ...current, [exactReviewKey(item)]: decision }))
       setNotice(`${decision === 'approve' ? 'Approved' : 'Requested changes'} on ${key} at ${shortSha(item.head_sha)}. GitHub review recorded; this does not merge the PR.`)
       setPending(null)
+      window.dispatchEvent(new Event(GITHUB_APPROVAL_QUEUE_CHANGED))
       await refresh()
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : 'The owner review could not be submitted.'
