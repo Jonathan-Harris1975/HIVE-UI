@@ -33,6 +33,7 @@ interface GitHubOwnerStatus {
   connected: boolean
   actor?: string | null
   expected_owner?: string
+  disabled_reason?: 'oauth_not_configured' | 'approvals_disabled'
 }
 
 interface ReviewResult {
@@ -297,8 +298,9 @@ export function GitHubApprovalsPage() {
             <h2 className="font-medium text-white">Owner identity and scope</h2>
             {owner?.enabled === false ? (
               <p className="mt-2 text-sm leading-6 text-slate-300">
-                Owner reviews are disabled until the non-production acceptance checks pass
-                and both HIVE and Worker feature flags are enabled.
+                {owner.disabled_reason === 'oauth_not_configured'
+                  ? 'GitHub owner sign-in is not configured on this Worker. Use GitHub for reviews until the OAuth app is connected.'
+                  : 'Owner reviews are disabled until the non-production acceptance checks pass and both HIVE and Worker feature flags are enabled.'}
               </p>
             ) : finishPending && owner?.enabled ? (
               <div className="mt-2 text-sm leading-6 text-slate-300">
