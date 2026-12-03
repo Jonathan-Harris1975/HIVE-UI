@@ -269,6 +269,8 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
       const shortcut = page.getByRole('link', { name: /GitHub risk reviews.*1 high-risk PR needs approval/i })
       await expect(shortcut).toBeInViewport({ ratio: 1 })
       await checkViewport(page, 'GitHub approval shortcut at ' + width)
+      const title = page.getByRole('banner').getByRole('heading', { name: 'Overview', exact: true })
+      expect(await title.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
       await shortcut.click()
       await expect(page).toHaveURL(/\/github-approvals$/)
       await expect(shortcut).toHaveAttribute('aria-current', 'page')

@@ -666,8 +666,8 @@ export function AppShell() {
             Browser offline. Stored pages remain visible, but HIVE requests will wait for the connection to return.
           </div>
         )}
-        <header className="flex min-h-[64px] shrink-0 items-center justify-between gap-2 border-b border-hive-border bg-hive-canvas px-3 py-3 sm:gap-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="flex min-h-[64px] shrink-0 items-center justify-between gap-1 border-b border-hive-border bg-hive-canvas px-2.5 py-3 sm:gap-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -679,7 +679,7 @@ export function AppShell() {
               <Menu className="h-5 w-5" />
             </button>
             <div className="min-w-0">
-              <h1 className="truncate text-lg font-semibold tracking-tight text-white sm:text-xl">{meta.title}</h1>
+              <h1 className="truncate text-base font-semibold tracking-tight text-white sm:text-xl">{meta.title}</h1>
               <p className="hidden truncate text-xs text-slate-400 sm:block">{meta.subtitle}</p>
             </div>
           </div>
