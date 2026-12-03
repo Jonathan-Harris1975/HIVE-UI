@@ -17,7 +17,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
-from autonomy_admission_check import set_admission_check
+from autonomy_admission_check import NATIVE_HANDOFF_PENDING, set_admission_check
+from native_auto_merge import BLOCKING_LABELS, pending_handoff, pilot_target, required_admission_rule_active
 from routine_action_admission import verified_routine_action_update
 from routine_dependency_admission import verified_routine_dependency_update
 
@@ -829,28 +830,28 @@ def admit_to_github_native_auto_merge(number: int, expected_sha: str) -> None:
         log(f"PR #{number} head changed before admission evidence could be published.")
         return
     labels = issue_labels(pr)
-    blocking_labels = {
-        "autonomy:human-hold",
-        RISK_APPROVAL_LABEL,
-        "autonomy:council-freeze",
-        "autonomy:superseded",
-        "autonomy:obsolete",
-        "do-not-merge",
-        "needs-manual-review",
-        "needs-human-review",
-        "hold",
-    }
-    if labels.intersection(blocking_labels):
+    if labels.intersection(BLOCKING_LABELS):
         if "autonomy:admitted" in labels:
             remove_label(number, "autonomy:admitted")
         log(f"PR #{number} has a blocking hold label; withholding admission.")
+        return
+    staged = pilot_target() == (number, expected_sha)
+    if staged and not (
+        automation_kind(pr) == "branch-pr"
+        and any(sensitive_file(path) for path in pr_files(number))
+        and has_operator_risk_approval(number, sha)
+        and required_admission_rule_active()
+    ):
+        log(f"PR #{number} no longer qualifies for the owner-approved native handoff pilot.")
         return
     try:
         set_admission_check(
             number,
             expected_sha,
-            "success",
-            "The trusted default-branch workflow verified the PR identity, eligibility, exact-head CI/security checks, and current hold labels.",
+            "pending" if staged else "success",
+            NATIVE_HANDOFF_PENDING if staged else (
+                "The trusted default-branch workflow verified the PR identity, eligibility, exact-head CI/security checks, and current hold labels."
+            ),
         )
     except Exception:
         if "autonomy:admitted" in labels:
@@ -859,7 +860,45 @@ def admit_to_github_native_auto_merge(number: int, expected_sha: str) -> None:
     if "autonomy:admitted" not in labels:
         add_labels(number, ["autonomy:admitted"])
     VERIFIED_ADMISSION_HEADS.add((number, expected_sha))
-    log(f"Admitted PR #{number} to GitHub native auto-merge after trusted exact-head verification.")
+    if staged:
+        log(f"Staged native auto-merge for PR #{number}; the required admission gate remains pending.")
+    else:
+        log(f"Admitted PR #{number} to GitHub native auto-merge after trusted exact-head verification.")
+
+
+def finalize_native_handoff() -> int:
+    """Release the required check only after GitHub confirms the exact pilot was queued."""
+    target = pilot_target()
+    if target is None:
+        return 0
+    number, sha = target
+    if not REQUIRED_WORKFLOWS or not pending_handoff(number, sha):
+        return 0
+
+    def current_queued() -> dict[str, Any] | None:
+        pr = current_head_unchanged(number, sha)
+        if (
+            pr is None or automation_kind(pr) != "branch-pr" or not pr.get("auto_merge")
+            or not pr.get("mergeable") or "autonomy:admitted" not in issue_labels(pr)
+            or issue_labels(pr).intersection(BLOCKING_LABELS)
+        ):
+            return None
+        return pr
+
+    current = current_queued()
+    if current is None:
+        log(f"PR #{number} has no verified native auto-merge request; keeping admission pending.")
+        return 0
+    if not any(sensitive_file(path) for path in pr_files(number)):
+        return 0
+    green, _ = all_required_checks_green(current)
+    if not green or not has_operator_risk_approval(number, sha):
+        return 0
+    if current_queued() is None or not pending_handoff(number, sha):
+        return 0
+    set_admission_check(number, sha, "success", "Exact-head owner review and CI verified; GitHub native auto-merge is active.")
+    log(f"Released exact-head admission for PR #{number} after verifying GitHub native auto-merge.")
+    return 0
 
 def reconcile_stale_carriers(open_prs: list[dict[str, Any]]) -> None:
     """Close verified retired carriers directly, without waiting for GitHub native auto-merge.
@@ -1084,7 +1123,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     try:
-        raise SystemExit(main())
+        raise SystemExit(finalize_native_handoff() if sys.argv[1:] == ["--finalize-native-handoff"] else main())
     except Exception as exc:
         print(f"::error::{exc}", file=sys.stderr)
         raise

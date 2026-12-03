@@ -33,6 +33,8 @@ concurrency:
 
 jobs:
   reconcile:
+    outputs:
+      repair_app_login: ${{ steps.app_token.outputs.repair_app_login }}
     permissions:
       actions: read
       checks: write
@@ -131,6 +133,8 @@ jobs:
           KILO_REPAIR_PR_LOGIN: ${{ vars.KILO_REPAIR_PR_LOGIN }}
           CTO_NEW_PR_LOGIN: ${{ vars.CTO_NEW_PR_LOGIN }}
           CURRENT_RUN_ID: ${{ github.run_id }}
+          HIVE_NATIVE_HANDOFF_TARGET: ${{ vars.HIVE_NATIVE_HANDOFF_TARGET }}
+          NATIVE_MERGE_TOKEN: ${{ github.token }}
           REQUIRED_WORKFLOWS: "HIVE-UI CI|CodeQL|Security and repository quality|Item 6 hardening"
         run: python .github/scripts/trusted_automation.py
 
@@ -157,6 +161,7 @@ jobs:
       - name: Reconcile GitHub native auto-merge requests
         env:
           NATIVE_MERGE_TOKEN: ${{ github.token }}
+          HIVE_NATIVE_HANDOFF_TARGET: ${{ vars.HIVE_NATIVE_HANDOFF_TARGET }}
           REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -165,3 +170,33 @@ jobs:
             exit 1
           fi
           python .github/scripts/native_auto_merge.py
+
+
+  finalize_native_handoff:
+    needs: [reconcile, native_merge]
+    if: ${{ vars.HIVE_NATIVE_HANDOFF_TARGET != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Check out trusted default-branch automation only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Release exact-head admission after native merge handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADMISSION_TOKEN: ${{ github.token }}
+          NATIVE_MERGE_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPAIR_APP_LOGIN: ${{ needs.reconcile.outputs.repair_app_login }}
+          HIVE_NATIVE_HANDOFF_TARGET: ${{ vars.HIVE_NATIVE_HANDOFF_TARGET }}
+          REQUIRED_WORKFLOWS: 'HIVE-UI CI|CodeQL|Security and repository quality|Item 6 hardening'
+        run: python .github/scripts/trusted_automation.py --finalize-native-handoff

@@ -1147,3 +1147,98 @@ class KiloControlPlaneProtectionTests(unittest.TestCase):
             for pattern in protected:
                 self.assertEqual(rules[pattern], "deny")
                 self.assertLess(list(rules).index("*"), list(rules).index(pattern))
+
+
+class OwnerNativeHandoffPilotTests(unittest.TestCase):
+    SHA = "a" * 40
+
+    def test_rejects_a_wildcard_or_short_target(self):
+        with patch.dict(os.environ, {"HIVE_NATIVE_HANDOFF_TARGET": "7@aaaa"}):
+            with self.assertRaises(ValueError):
+                native_auto_merge.pilot_target()
+
+    def test_pending_status_must_match_exact_target_and_live_required_rule(self):
+        rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [
+            {"context": native_auto_merge.ADMISSION_CHECK, "integration_id": 15368},
+        ]}}]
+        with (
+            patch.dict(os.environ, {"HIVE_NATIVE_HANDOFF_TARGET": "7@" + self.SHA}),
+            patch.object(native_auto_merge, "admission_status", return_value={
+                "state": "pending", "description": admission_check.NATIVE_HANDOFF_PENDING,
+            }) as status,
+            patch.object(native_auto_merge, "request", side_effect=[rules, []]),
+        ):
+            self.assertFalse(native_auto_merge.pending_handoff(7, "b" * 40))
+            status.assert_not_called()
+            self.assertTrue(native_auto_merge.pending_handoff(7, self.SHA))
+            self.assertFalse(native_auto_merge.pending_handoff(7, self.SHA))
+
+    def test_native_request_passes_the_exact_head_to_github(self):
+        with (
+            patch.object(native_auto_merge, "merge_method", return_value="SQUASH"),
+            patch.object(native_auto_merge, "graphql") as gql,
+        ):
+            native_auto_merge.enable("PR_7", self.SHA)
+        query, variables = gql.call_args.args
+        self.assertIn("expectedHeadOid: $sha", query)
+        self.assertEqual(variables, {"id": "PR_7", "sha": self.SHA, "method": "SQUASH"})
+
+    def test_required_gate_stays_pending_until_github_request_and_current_approval(self):
+        valid = {"auto_merge": {"enabled_at": "2026-12-03T09:00:00Z"}, "mergeable": True,
+                 "labels": [{"name": "autonomy:admitted"}]}
+        for approval, first, second, releases in (
+            (True, valid, valid, True),
+            (True, {**valid, "auto_merge": None}, valid, False),
+            (False, valid, valid, False),
+            (True, valid, None, False),
+            (True, {**valid, "labels": valid["labels"] + [{"name": "hold"}]}, valid, False),
+        ):
+            with (
+                self.subTest(approval=approval, first=first, second=second),
+                patch.object(automation, "pilot_target", return_value=(7, self.SHA)),
+                patch.object(automation, "REQUIRED_WORKFLOWS", ["HIVE-UI CI"]),
+                patch.object(automation, "pending_handoff", return_value=True),
+                patch.object(automation, "current_head_unchanged", side_effect=[first, second]),
+                patch.object(automation, "automation_kind", return_value="branch-pr"),
+                patch.object(automation, "pr_files", return_value=["workers/gateway/index.ts"]),
+                patch.object(automation, "all_required_checks_green", return_value=(True, "green")),
+                patch.object(automation, "has_operator_risk_approval", return_value=approval),
+                patch.object(automation, "set_admission_check") as publish,
+            ):
+                automation.finalize_native_handoff()
+                if releases:
+                    self.assertEqual(publish.call_args.args[:3], (7, self.SHA, "success"))
+                else:
+                    publish.assert_not_called()
+
+    def test_staging_publishes_no_success_and_requires_owner_review(self):
+        detail = {"state": "open", "head": {"sha": self.SHA}, "labels": []}
+        for approved in (True, False):
+            with (
+                self.subTest(approved=approved),
+                patch.object(automation, "get", return_value=detail),
+                patch.object(automation, "pilot_target", return_value=(7, self.SHA)),
+                patch.object(automation, "automation_kind", return_value="branch-pr"),
+                patch.object(automation, "pr_files", return_value=["workers/gateway/index.ts"]),
+                patch.object(automation, "has_operator_risk_approval", return_value=approved),
+                patch.object(automation, "required_admission_rule_active", return_value=True),
+                patch.object(automation, "add_labels"),
+                patch.object(automation, "VERIFIED_ADMISSION_HEADS", set()),
+                patch.object(automation, "set_admission_check") as publish,
+            ):
+                automation.admit_to_github_native_auto_merge(7, self.SHA)
+                if approved:
+                    publish.assert_called_once_with(7, self.SHA, "pending", admission_check.NATIVE_HANDOFF_PENDING)
+                else:
+                    publish.assert_not_called()
+
+    @patch("autonomy_admission_check._request")
+    def test_staged_required_check_and_status_are_both_non_success(self, request):
+        request.side_effect = [{"check_runs": []}, None, [], None]
+        with patch.dict(os.environ, {"REPO": "owner/repo"}):
+            admission_check.set_admission_check(7, self.SHA, "pending", admission_check.NATIVE_HANDOFF_PENDING)
+        check = request.call_args_list[1].args[2]
+        status = request.call_args_list[3].args[2]
+        self.assertEqual(check["status"], "in_progress")
+        self.assertNotIn("conclusion", check)
+        self.assertEqual(status["state"], "pending")
