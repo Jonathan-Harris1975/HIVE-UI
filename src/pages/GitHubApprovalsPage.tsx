@@ -140,7 +140,7 @@ export function GitHubApprovalsPage() {
       if (sequence !== refreshSequence.current) return
       checkedOwner = true
       setOwner(status)
-      if (status.enabled === false || !status.connected) {
+      if (status.enabled === false) {
         setItems([])
         return
       }
@@ -357,7 +357,7 @@ export function GitHubApprovalsPage() {
                   <GitPullRequest className="h-4 w-4" /> Connect GitHub owner
                 </a>
                 <p className="mt-2 text-sm text-slate-400">
-                  The live queue is hidden until the configured owner identity is connected.
+                  Connect the owner account to submit eligible reviews inside HIVE.
                 </p>
               </div>
             )}
