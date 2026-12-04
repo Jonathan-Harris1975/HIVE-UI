@@ -671,12 +671,12 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation"
+              aria-label="Open navigation menu"
               aria-expanded={mobileMenuOpen}
               aria-controls="hive-mobile-navigation"
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-hive text-slate-400 hover:bg-white/5 hover:text-white lg:hidden"
+              className="flex min-h-11 min-w-11 shrink-0 flex-col items-center justify-center rounded-hive text-slate-200 hover:bg-white/5 hover:text-white lg:hidden"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-5 w-5" aria-hidden="true" /><span className="text-[10px] leading-none">Menu</span>
             </button>
             <div className="min-w-0">
               <h1 className="truncate text-base font-semibold tracking-tight text-white sm:text-xl">{meta.title}</h1>
