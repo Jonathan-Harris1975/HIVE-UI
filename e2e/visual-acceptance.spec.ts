@@ -236,7 +236,7 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
       items: [{
         repository: 'fixture-owner/Example', number: 42, title: 'Synthetic review for a deployment change', head_sha: sha,
         head_branch: 'fixture-change', base_branch: 'main', author: 'fixture-author', labels: ['risk:high'], risk: 'high',
-        url: 'https://github.com/fixture-owner/Example/pull/42',
+        review_in_hive: true, url: 'https://github.com/fixture-owner/Example/pull/42',
       }],
     } }))
     const submissions: unknown[] = []
@@ -267,7 +267,7 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     expect(submissions).toHaveLength(0)
     await page.getByRole('button', { name: 'Approve', exact: true }).click()
     await page.getByRole('button', { name: 'Confirm approval' }).click()
-    await expect(page.getByText(/GitHub review recorded; this does not merge the PR/)).toBeVisible()
+    await expect(page.getByText(/GitHub review recorded. Repository automation handles the merge/)).toBeVisible()
     expect(submissions).toEqual([expect.objectContaining({ expected_head_sha: sha, decision: 'approve' })])
   })
 

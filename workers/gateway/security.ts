@@ -335,11 +335,41 @@ export function clearSessionCookie(): string {
 }
 
 export const GITHUB_OWNER_COOKIE_NAME = '__Host-hive_github_owner'
-export const GITHUB_OAUTH_STATE_COOKIE_NAME = '__Host-hive_github_oauth_state'
+// A remembered connection is independent of the rolling HIVE login. All
+// consumers must still validate a live HIVE session before opening this grant.
+export const GITHUB_OWNER_GRANT_COOKIE_NAME = '__Host-hive_github_grant'
+export const GITHUB_OWNER_GRANT_TTL_SECONDS = 30 * 24 * 3600
 
-export function githubOwnerTokenCookie(value: string, maxAgeSeconds: number): string {
-  return `${GITHUB_OWNER_COOKIE_NAME}=${value}; Path=/; Max-Age=${Math.max(1, Math.min(43_200, maxAgeSeconds))}; HttpOnly; Secure; SameSite=Strict`
+const GITHUB_OWNER_GRANT_BINDING = 'remembered-github-owner-v1'
+
+export async function sealGitHubOwnerGrant(token: string, scope: string, now = Math.floor(Date.now() / 1000)): Promise<string> {
+  if (!scope || !token || token.length > 2_048) throw new Error('GitHub owner grant cannot be stored.')
+  return encryptGitHubOwnerToken(JSON.stringify({ token, exp: now + GITHUB_OWNER_GRANT_TTL_SECONDS }), scope, GITHUB_OWNER_GRANT_BINDING)
 }
+
+export async function openGitHubOwnerGrant(value: string, scope: string, now = Math.floor(Date.now() / 1000)): Promise<string | null> {
+  if (!scope) return null
+  const plaintext = await decryptGitHubOwnerToken(value, scope, GITHUB_OWNER_GRANT_BINDING)
+  try {
+    const payload = JSON.parse(plaintext ?? 'null') as { token?: unknown; exp?: unknown } | null
+    if (!payload || !Number.isSafeInteger(payload.exp) || Number(payload.exp) <= now
+      || Number(payload.exp) > now + GITHUB_OWNER_GRANT_TTL_SECONDS
+      || typeof payload.token !== 'string' || !payload.token || payload.token.length > 2_048) return null
+    return payload.token
+  } catch {
+    return null
+  }
+}
+
+export function githubOwnerGrantCookie(value: string): string {
+  return `${GITHUB_OWNER_GRANT_COOKIE_NAME}=${value}; Path=/; Max-Age=${GITHUB_OWNER_GRANT_TTL_SECONDS}; HttpOnly; Secure; SameSite=Strict`
+}
+
+export function clearGitHubOwnerGrantCookie(): string {
+  return `${GITHUB_OWNER_GRANT_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`
+}
+
+export const GITHUB_OAUTH_STATE_COOKIE_NAME = '__Host-hive_github_oauth_state'
 
 export function clearGitHubOwnerTokenCookie(): string {
   return `${GITHUB_OWNER_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`

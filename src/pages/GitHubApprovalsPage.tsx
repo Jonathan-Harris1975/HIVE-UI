@@ -27,6 +27,7 @@ interface GitHubQueueResponse {
   count?: number
   repositories_checked?: number
   checked_at?: string
+  write_scope?: 'read_only' | 'pilot' | 'governed'
 }
 
 interface GitHubOwnerStatus {
@@ -124,6 +125,7 @@ export function GitHubApprovalsPage() {
   const [reviewStale, setReviewStale] = useState(false)
   const [submitted, setSubmitted] = useState<Record<string, Decision | undefined>>({})
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
+  const [writeScope, setWriteScope] = useState<GitHubQueueResponse['write_scope']>()
   const reviewInFlight = useRef(false)
   const refreshSequence = useRef(0)
   const fallbackIdempotencyKeys = useRef<Record<string, string>>({})
@@ -132,6 +134,7 @@ export function GitHubApprovalsPage() {
     const sequence = ++refreshSequence.current
     setLoading(true)
     setCheckedAt(null)
+    setWriteScope(undefined)
     setQueueReady(false)
     setError(null)
     let checkedOwner = false
@@ -151,6 +154,7 @@ export function GitHubApprovalsPage() {
         setItems([])
       } else {
         setItems(queue.items)
+        setWriteScope(queue.write_scope)
         setQueueReady(true)
         setCheckedAt(queue.checked_at && Number.isFinite(Date.parse(queue.checked_at)) ? queue.checked_at : null)
       }
@@ -201,7 +205,7 @@ export function GitHubApprovalsPage() {
     setBusy('disconnect')
     try {
       await apiFetch('/auth/github/disconnect', { method: 'POST' })
-      setNotice('GitHub owner authorisation disconnected from this HIVE session.')
+      setNotice('GitHub owner authorisation disconnected from this browser.')
       await refresh()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'GitHub could not be disconnected.')
@@ -211,7 +215,8 @@ export function GitHubApprovalsPage() {
   }
 
   function openReview(item: GitHubReviewItem, decision: Decision) {
-    if (!owner?.connected || item.review_in_hive === false || isOwnPullRequest(item, owner)) return
+    if (!owner?.connected || item.review_in_hive !== true) return
+    if (isOwnPullRequest(item, owner) && (decision !== 'approve' || writeScope !== 'governed')) return
     setPending({ item, decision })
     setReason('')
     setReviewError(null)
@@ -220,8 +225,8 @@ export function GitHubApprovalsPage() {
 
   const pendingStillCurrent = owner?.connected === true && pending !== null && items.some(
     (item) => exactReviewKey(item) === exactReviewKey(pending.item)
-      && item.review_in_hive !== false
-      && !isOwnPullRequest(item, owner),
+      && item.review_in_hive === true
+      && (!isOwnPullRequest(item, owner) || (pending.decision === 'approve' && writeScope === 'governed')),
   )
   const canConfirm = pendingStillCurrent && !reviewStale && !loading && owner?.connected === true && owner.enabled !== false
 
@@ -261,7 +266,9 @@ export function GitHubApprovalsPage() {
         return
       }
       setSubmitted((current) => ({ ...current, [exactReviewKey(item)]: decision }))
-      setNotice(`${decision === 'approve' ? 'Approved' : 'Requested changes'} on ${key} at ${shortSha(item.head_sha)}. GitHub review recorded; this does not merge the PR.`)
+      setNotice(decision === 'approve'
+        ? `Approved ${key} at ${shortSha(item.head_sha)}. GitHub approval recorded. Repository automation handles the merge when all gates pass.`
+        : `Requested changes on ${key} at ${shortSha(item.head_sha)}. GitHub review recorded.`)
       setPending(null)
       window.dispatchEvent(new Event(GITHUB_APPROVAL_QUEUE_CHANGED))
       await refresh()
@@ -334,13 +341,14 @@ export function GitHubApprovalsPage() {
             ) : owner.connected ? (
               <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-slate-300">
                 <span>Connected as <strong className="text-white">{owner.actor}</strong></span>
+                <p className="basis-full">This browser remembers the connection for up to 30 days across HIVE sign-outs. Reviews still require a current HIVE sign-in.</p>
                 <button
                   type="button"
                   onClick={() => void disconnect()}
                   disabled={busy !== null}
                   className="text-cyan-200 underline decoration-cyan-200/40 underline-offset-4 hover:text-white"
                 >
-                  Disconnect this session
+                  Disconnect this browser
                 </button>
               </div>
             ) : (
@@ -348,7 +356,7 @@ export function GitHubApprovalsPage() {
                 <p>
                   Connect the configured repository owner through GitHub before the queue can
                   submit reviews. HIVE requests public-repository review permission; the access
-                  token stays encrypted in a session-bound, HTTP-only cookie.
+                  token stays encrypted in an HTTP-only cookie and is usable only while signed in to HIVE.
                 </p>
                 <a
                   href="/api/auth/github/start"
@@ -386,7 +394,7 @@ export function GitHubApprovalsPage() {
             const recordedDecision = submitted[exactReviewKey(item)]
             const hasExactHead = /^[0-9a-f]{40}$/i.test(item.head_sha)
             const selfAuthored = isOwnPullRequest(item, owner)
-            const gitHubOnly = item.review_in_hive === false
+            const gitHubOnly = item.review_in_hive !== true || (selfAuthored && writeScope !== 'governed')
             const href = safeGitHubUrl(item.url)
             return (
               <article key={key} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
@@ -409,19 +417,23 @@ export function GitHubApprovalsPage() {
                 {item.labels.length > 0 && <p className="mt-2 break-words text-xs text-slate-400">GitHub labels: {item.labels.join(', ')}</p>}
                 {recordedDecision && (
                   <p className="mt-3 text-sm text-slate-300">
-                    {recordedDecision === 'approve' ? 'Approval' : 'Changes requested'} recorded for this head in this session.
+                    {recordedDecision === 'approve'
+                      ? 'Approval recorded for this head. Merge is handled by repository automation.'
+                      : 'Changes requested for this head.'}
                   </p>
                 )}
                 {!hasExactHead && <p className="mt-3 text-sm text-slate-400">The full commit SHA is unavailable. Refresh before reviewing.</p>}
                 {selfAuthored && (
                   <p className="mt-3 text-sm text-slate-300">
-                    GitHub does not accept a review from the PR author. Open the PR on GitHub to follow the repository’s owner approval instructions.
+                    GitHub does not accept a review from the PR author. {gitHubOnly
+                      ? 'Open the PR on GitHub to follow the repository’s owner approval instructions.'
+                      : 'HIVE can record your approval as an exact-commit command instead.'}
                   </p>
                 )}
                 {gitHubOnly && <p className="mt-3 text-sm text-slate-300">
-                  This PR is outside the HIVE review pilot. Review it on GitHub.
+                  {writeScope === 'pilot' ? 'This PR is outside the HIVE review pilot.' : 'This PR cannot be reviewed in HIVE right now.'} Review it on GitHub.
                 </p>}
-                {owner.connected && owner.enabled !== false && !selfAuthored && !gitHubOnly && <div className="mt-4 flex flex-wrap gap-2">
+                {owner.connected && owner.enabled !== false && !gitHubOnly && <div className="mt-4 flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => openReview(item, 'approve')}
@@ -430,14 +442,14 @@ export function GitHubApprovalsPage() {
                   >
                     <Check className="h-4 w-4" /> Approve
                   </button>
-                  <button
+                  {!selfAuthored && <button
                     type="button"
                     onClick={() => openReview(item, 'request_changes')}
                     disabled={!hasExactHead || busy !== null || recordedDecision === 'request_changes'}
                     className="inline-flex items-center gap-2 rounded-lg border border-rose-300/20 bg-rose-300/[0.06] px-3 py-2 text-sm text-rose-100 hover:bg-rose-300/10 disabled:opacity-50"
                   >
                     <X className="h-4 w-4" /> Request changes
-                  </button>
+                  </button>}
                   {busy?.startsWith(`${key}:`) && (
                     <span role="status" className="inline-flex items-center gap-2 px-2 text-sm text-slate-400">
                       <LoaderCircle className="h-4 w-4 animate-spin" /> Revalidating GitHub state
@@ -455,7 +467,7 @@ export function GitHubApprovalsPage() {
           open
           title={pending.decision === 'approve' ? 'Approve this exact commit?' : 'Request changes on this commit?'}
           summary={pending.decision === 'approve'
-            ? 'Post an owner approval to GitHub for this commit only. This does not merge the PR.'
+            ? 'Post one owner approval to GitHub for this commit only. Repository automation evaluates the protected merge separately; no second approval is required for the same commit.'
             : 'Post a changes-requested review as the connected GitHub owner for this commit only.'}
           objectName={`${pending.item.repository}#${pending.item.number} · ${pending.item.title}`}
           systems={['GitHub', 'HIVE audit history']}
@@ -475,7 +487,10 @@ export function GitHubApprovalsPage() {
           } : undefined}
         >
           <p><span className="font-semibold text-slate-100">Exact commit:</span> <code className="break-all">{pending.item.head_sha}</code></p>
-          <p><span className="font-semibold text-slate-100">GitHub review note:</span> {reason.trim() || DEFAULT_REVIEW_NOTE[pending.decision]}</p>
+          <p>
+            <span className="font-semibold text-slate-100">{isOwnPullRequest(pending.item, owner) ? 'HIVE audit note:' : 'GitHub review note:'}</span>{' '}
+            {reason.trim() || DEFAULT_REVIEW_NOTE[pending.decision]}
+          </p>
           {(!pendingStillCurrent || reviewStale) && (
             <button
               type="button"

@@ -63,13 +63,14 @@ describe('GitHub high-risk review page', () => {
     repository: 'owner/HIVE', number: 7, title: 'Risk-sensitive change',
     url: 'https://github.com/owner/HIVE/pull/7', head_sha: 'a'.repeat(40),
     head_branch: 'change', base_branch: 'main', author: 'contributor', labels: ['high-risk'], risk: 'high' as const,
+    review_in_hive: true,
   }
 
   const connected = { ok: true, enabled: true, connected: true, actor: 'owner' }
   const queue = { ok: true, items: [item] }
   const envelope = (decision: string) => ({ ok: true, decision, audit_id: 'github-pr-review:fixture', review_id: 4 })
 
-  it('confirms an exact-head approval with no typing and says it did not merge', async () => {
+  it('confirms one exact-head approval and says repository automation handles the merge', async () => {
     apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
       .mockResolvedValueOnce(envelope('approve'))
       .mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
@@ -83,25 +84,52 @@ describe('GitHub high-risk review page', () => {
     expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
     expect(apiFetch).toHaveBeenCalledTimes(2)
     await user.click(within(dialog).getByRole('button', { name: /confirm approval/i }))
-    expect(await screen.findByText(/approved.*owner\/hive#7.*does not merge/i)).toBeInTheDocument()
+    expect(await screen.findByText(/approved.*owner\/hive#7.*automation handles the merge/i)).toBeInTheDocument()
     const options = apiFetch.mock.calls.find(([path]) => path === '/v1/github-approvals/decision')?.[1]
     expect(JSON.parse(options.body)).toMatchObject({
       expected_head_sha: item.head_sha, decision: 'approve',
       note: 'Approved by the owner through HIVE for this exact commit.',
     })
     expect(screen.getByRole('button', { name: /^approve$/i })).toBeDisabled()
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(1)
   })
 
-  it('points the owner to GitHub instead of offering a review of their own PR', async () => {
+  it('does not offer an action when the backend has not explicitly allowed this review', async () => {
     apiFetch.mockResolvedValueOnce(connected)
-      .mockResolvedValueOnce({ ok: true, items: [{ ...item, author: 'OWNER' }] })
+      .mockResolvedValueOnce({ ok: true, items: [{ ...item, review_in_hive: undefined }] })
+    render(<GitHubApprovalsPage />)
+
+    expect(await screen.findByRole('link', { name: /review on github/i })).toHaveAttribute('href', item.url)
+    expect(screen.queryByRole('button', { name: /^approve$/i })).not.toBeInTheDocument()
+  })
+
+  it('keeps a self-authored PR GitHub-only within the pilot', async () => {
+    apiFetch.mockResolvedValueOnce(connected)
+      .mockResolvedValueOnce({ ok: true, items: [{ ...item, author: 'OWNER' }], write_scope: 'pilot' })
     render(<GitHubApprovalsPage />)
 
     expect(await screen.findByText(/GitHub does not accept a review from the PR author/i)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /open pr/i })).toHaveAttribute('href', item.url)
+    expect(screen.getByRole('link', { name: /review on github/i })).toHaveAttribute('href', item.url)
     expect(screen.queryByRole('button', { name: /^approve$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument()
     expect(apiFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('allows one exact owner approval, but not a self-review, for your governed PR', async () => {
+    const ownQueue = { ok: true, items: [{ ...item, author: 'OWNER' }], write_scope: 'governed' }
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(ownQueue)
+      .mockResolvedValueOnce(envelope('approve'))
+      .mockResolvedValueOnce(connected).mockResolvedValueOnce(ownQueue)
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    expect(await screen.findByText(/record your approval as an exact-commit command/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^approve$/i }))
+    const dialog = screen.getByRole('dialog', { name: /approve this exact commit/i })
+    expect(within(dialog).getByText(/hive audit note/i)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: /confirm approval/i }))
+    expect(await screen.findByText(/GitHub approval recorded/i)).toBeInTheDocument()
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(1)
   })
 
   it('allows keyboard cancellation without posting any GitHub review', async () => {
