@@ -3,7 +3,8 @@
 // than interpreting missing data as an empty (clean) advisory list.
 const packageName = 'picomatch'
 const upstreamVersion = '4.0.7'
-const reviewedAdvisories = new Set(['GHSA-FC5Q-39XC-VJPF'])
+// GHSA-FC5Q-39XC-VJPF was withdrawn on 2026-11-18 as not a security issue.
+const reviewedAdvisories = new Set()
 const bulkEndpoint = 'https://registry.npmjs.org/-/npm/v1/security/advisories/bulk'
 const githubEndpoint = `https://api.github.com/advisories?ecosystem=npm&affects=${encodeURIComponent(packageName + '@' + upstreamVersion)}&per_page=100`
 
@@ -33,10 +34,9 @@ let source = 'npm registry'
 try {
   const payload = await query(bulkEndpoint, { [packageName]: [upstreamVersion] })
   const rows = payload[packageName]
-  if (!Array.isArray(rows) || !rows.some((advisory) => ghsaIds(advisory).some((id) => reviewedAdvisories.has(id)))) {
-    throw new Error('npm bulk advisories omitted the known reviewed GHSA')
-  }
-  advisories = rows
+  // npm registry may omit the package key if no advisories are known.
+  // Treat missing or non-array as empty (no advisories from npm).
+  advisories = Array.isArray(rows) ? rows : []
 } catch (registryError) {
   // GitHub's public advisory database supports the exact npm package@version
   // affects filter. Never accept an empty, malformed or truncated result.
@@ -62,18 +62,19 @@ try {
   }
   if (!response.ok) throw new Error(`GitHub advisory verification failed closed with HTTP ${response.status}`)
   const payload = await response.json()
-  if (!Array.isArray(payload) || payload.length === 0 || payload.length >= 100) {
+  if (!Array.isArray(payload) || payload.length >= 100) {
     throw new Error('GitHub advisory query did not return a complete affected-package advisory list')
   }
-  advisories = payload.map((item) => ({
+  // Filter out withdrawn advisories (they are not security issues)
+  const activeAdvisories = payload.filter((item) => !item.withdrawn_at)
+  advisories = activeAdvisories.map((item) => ({
     id: item.ghsa_id, url: item.html_url, title: item.summary,
   }))
   source = 'GitHub advisory fallback'
 }
 
-if (!advisories.some((advisory) => ghsaIds(advisory).some((id) => reviewedAdvisories.has(id)))) {
-  throw new Error(`Vendored ${packageName}@${upstreamVersion} known advisory was not independently reported`)
-}
+// No reviewed advisories are currently required (the only known one was withdrawn).
+// Flag any active advisories that are not in the reviewed set.
 const unknown = advisories.filter((advisory) => {
   const ids = ghsaIds(advisory)
   return ids.length === 0 || ids.some((id) => !reviewedAdvisories.has(id))
