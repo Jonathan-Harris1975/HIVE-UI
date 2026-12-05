@@ -622,7 +622,7 @@ class NativeAutoMergeCurrentLabelTests(unittest.TestCase):
               patch.object(native_auto_merge, "request", return_value=detail),
               patch.object(native_auto_merge, "admission_check", return_value=(True, True)),
               patch.object(native_auto_merge, "enable", side_effect=[
-                  RuntimeError("UNPROCESSABLE: Pull request is in unstable status"), None,
+                  "deferred", "armed",
               ]) as enable):
             native_auto_merge.reconcile(summary)
             native_auto_merge.reconcile(summary)
@@ -1158,7 +1158,7 @@ class OwnerNativeHandoffPilotTests(unittest.TestCase):
                 native_auto_merge.pilot_target()
 
     def test_pending_status_must_match_exact_target_and_live_required_rule(self):
-        rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [
+        rules = [{"type": "pull_request"}, {"type": "required_status_checks", "parameters": {"required_status_checks": [
             {"context": native_auto_merge.ADMISSION_CHECK, "integration_id": 15368},
         ]}}]
         with (
@@ -1176,9 +1176,9 @@ class OwnerNativeHandoffPilotTests(unittest.TestCase):
     def test_native_request_passes_the_exact_head_to_github(self):
         with (
             patch.object(native_auto_merge, "merge_method", return_value="SQUASH"),
-            patch.object(native_auto_merge, "graphql") as gql,
+            patch.object(native_auto_merge, "graphql", return_value={"enablePullRequestAutoMerge": {"pullRequest": {"number": 7}}}) as gql,
         ):
-            native_auto_merge.enable("PR_7", self.SHA)
+            native_auto_merge.enable("PR_7", 7, self.SHA)
         query, variables = gql.call_args.args
         self.assertIn("expectedHeadOid: $sha", query)
         self.assertEqual(variables, {"id": "PR_7", "sha": self.SHA, "method": "SQUASH"})
