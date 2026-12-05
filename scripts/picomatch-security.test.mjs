@@ -43,11 +43,13 @@ test('unescaping handles repeated unmatched brackets promptly', () => {
   assert.ok(performance.now() - startedAt < 1000, 'unescaping exceeded 1000 ms')
 })
 
-function runAdvisoryCheck(mode, npmRegistryFails = false) {
+function runAdvisoryCheck(mode, npmMode = "omitted") {
   const preload = `
     globalThis.fetch = async (url, options) => {
       if (String(url).startsWith('https://registry.npmjs.org/')) {
-        if (${npmRegistryFails}) throw new Error('npm registry unavailable')
+        if (${JSON.stringify(npmMode)} === 'unavailable') throw new Error('npm registry unavailable')
+        if (${JSON.stringify(npmMode)} === 'malformed') return Response.json({picomatch: {}})
+        if (${JSON.stringify(npmMode)} === 'explicit-empty') return Response.json({picomatch: []})
         return Response.json({})
       }
       if (!String(url).startsWith('https://api.github.com/advisories?')) {
@@ -60,6 +62,7 @@ function runAdvisoryCheck(mode, npmRegistryFails = false) {
       if (${JSON.stringify(mode)} === 'unavailable') return new Response(null, { status: 429 })
       const known = { ghsa_id: 'GHSA-FC5Q-39XC-VJPF', html_url: 'https://github.com/advisories/GHSA-FC5Q-39XC-VJPF', withdrawn_at: '2026-11-18T15:38:56Z' }
       const unknown = { ghsa_id: 'GHSA-AAAA-BBBB-CCCC', html_url: 'https://github.com/advisories/GHSA-AAAA-BBBB-CCCC' }
+      if (${JSON.stringify(mode)} === 'malformed') return Response.json([{...unknown, withdrawn_at:true}])
       return Response.json(${JSON.stringify(mode)} === 'unknown' ? [known, unknown] : ${JSON.stringify(mode)} === 'empty' ? [] : [known])
     }
   `
@@ -69,37 +72,33 @@ function runAdvisoryCheck(mode, npmRegistryFails = false) {
   ], { encoding: 'utf8', timeout: 10000, env: { ...process.env, GITHUB_TOKEN: 'test-scoped-token' } })
 }
 
-test('advisory verification treats withdrawn advisory as inactive and passes with npm registry', () => {
-  const result = runAdvisoryCheck('known')
-  assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /npm registry/)
-  assert.match(result.stdout, /0 reviewed advisories/)
-})
-
-test('advisory verification passes when npm registry succeeds with no advisories', () => {
-  for (const mode of ['unavailable', 'unknown', 'empty']) {
+test('advisory verification independently confirms empty or withdrawn GitHub results after an omitted npm result', () => {
+  for (const mode of ['known', 'empty']) {
     const result = runAdvisoryCheck(mode)
     assert.equal(result.status, 0, result.stderr)
-    assert.match(result.stdout, /npm registry/)
+    assert.match(result.stdout, /GitHub advisory fallback/)
     assert.match(result.stdout, /0 reviewed advisories/)
   }
 })
 
-test('advisory verification fails closed when npm registry fails and GitHub is unavailable', () => {
-  const result = runAdvisoryCheck('unavailable', true)
-  assert.equal(result.status, 1, result.stderr)
-  assert.doesNotMatch(result.stdout, /advisory check passed/)
-})
-
-test('advisory verification fails closed when npm registry fails and GitHub returns unknown advisory', () => {
-  const result = runAdvisoryCheck('unknown', true)
-  assert.equal(result.status, 1, result.stderr)
-  assert.doesNotMatch(result.stdout, /advisory check passed/)
-})
-
-test('advisory verification passes when npm registry fails and GitHub returns only withdrawn advisories', () => {
-  const result = runAdvisoryCheck('empty', true)
+test('advisory verification accepts explicit empty npm package evidence', () => {
+  const result = runAdvisoryCheck('unavailable', 'explicit-empty')
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /GitHub advisory fallback/)
-  assert.match(result.stdout, /0 reviewed advisories/)
+  assert.match(result.stdout, /npm registry/)
+})
+
+test('advisory verification fails closed on absent or malformed npm evidence and unavailable GitHub', () => {
+  for (const npmMode of ['omitted', 'malformed', 'unavailable']) {
+    const result = runAdvisoryCheck('unavailable', npmMode)
+    assert.equal(result.status, 1, result.stderr)
+    assert.doesNotMatch(result.stdout, /advisory check passed/)
+  }
+})
+
+test('advisory verification rejects unknown active advisories and malformed withdrawal metadata', () => {
+  for (const mode of ['unknown', 'malformed']) {
+    const result = runAdvisoryCheck(mode)
+    assert.equal(result.status, 1, result.stderr)
+    assert.doesNotMatch(result.stdout, /advisory check passed/)
+  }
 })
