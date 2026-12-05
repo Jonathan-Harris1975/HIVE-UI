@@ -34,12 +34,13 @@ let source = 'npm registry'
 try {
   const payload = await query(bulkEndpoint, { [packageName]: [upstreamVersion] })
   const rows = payload[packageName]
-  // npm registry may omit the package key if no advisories are known.
-  // Treat missing or non-array as empty (no advisories from npm).
-  advisories = Array.isArray(rows) ? rows : []
+  // An omitted package key is ambiguous. Require independent exact-version
+  // GitHub evidence instead of assuming a missing or malformed response is clean.
+  if (!Array.isArray(rows)) throw new Error('npm bulk advisory response omitted a valid package result')
+  advisories = rows
 } catch (registryError) {
   // GitHub's public advisory database supports the exact npm package@version
-  // affects filter. Never accept an empty, malformed or truncated result.
+  // affects filter. Empty is valid for this filter; malformed or truncated is not.
   const fetchAdvisories = (token) => fetch(githubEndpoint, {
     headers: {
       accept: 'application/vnd.github+json',
@@ -65,8 +66,12 @@ try {
   if (!Array.isArray(payload) || payload.length >= 100) {
     throw new Error('GitHub advisory query did not return a complete affected-package advisory list')
   }
-  // Filter out withdrawn advisories (they are not security issues)
-  const activeAdvisories = payload.filter((item) => !item.withdrawn_at)
+  if (payload.some((item) => !/^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i.test(item?.ghsa_id ?? '') ||
+    (item.withdrawn_at != null && (typeof item.withdrawn_at !== 'string' || !Number.isFinite(Date.parse(item.withdrawn_at)))))) {
+    throw new Error('GitHub advisory query returned malformed advisory records')
+  }
+  // Ignore valid withdrawal metadata only after validating every row.
+  const activeAdvisories = payload.filter((item) => item.withdrawn_at == null)
   advisories = activeAdvisories.map((item) => ({
     id: item.ghsa_id, url: item.html_url, title: item.summary,
   }))
