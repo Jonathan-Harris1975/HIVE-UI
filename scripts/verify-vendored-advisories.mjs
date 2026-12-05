@@ -36,7 +36,7 @@ try {
   const rows = payload[packageName]
   // An omitted package key is ambiguous. Require independent exact-version
   // GitHub evidence instead of assuming a missing or malformed response is clean.
-  if (!Array.isArray(rows)) throw new Error('npm bulk advisory response omitted a valid package result')
+  if (!Array.isArray(rows)) throw new Error('npm bulk advisory response did not contain a valid package result array')
   advisories = rows
 } catch (registryError) {
   // GitHub's public advisory database supports the exact npm package@version
@@ -63,11 +63,17 @@ try {
   }
   if (!response.ok) throw new Error(`GitHub advisory verification failed closed with HTTP ${response.status}`)
   const payload = await response.json()
-  if (!Array.isArray(payload) || payload.length >= 100) {
+  if (!Array.isArray(payload) || payload.length > 100) {
     throw new Error('GitHub advisory query did not return a complete affected-package advisory list')
   }
-  if (payload.some((item) => !/^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i.test(item?.ghsa_id ?? '') ||
-    (item.withdrawn_at != null && (typeof item.withdrawn_at !== 'string' || !Number.isFinite(Date.parse(item.withdrawn_at)))))) {
+  function isMalformedAdvisory(item) {
+    const id = item?.ghsa_id ?? ''
+    if (!/^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i.test(id)) return true
+    const withdrawn = item.withdrawn_at
+    if (withdrawn != null && (typeof withdrawn !== 'string' || !Number.isFinite(Date.parse(withdrawn)))) return true
+    return false
+  }
+  if (payload.some(isMalformedAdvisory)) {
     throw new Error('GitHub advisory query returned malformed advisory records')
   }
   // Ignore valid withdrawal metadata only after validating every row.
