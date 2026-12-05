@@ -267,7 +267,7 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     expect(submissions).toHaveLength(0)
     await page.getByRole('button', { name: 'Approve', exact: true }).click()
     await page.getByRole('button', { name: 'Confirm approval' }).click()
-    await expect(page.getByText(/GitHub review recorded. Repository automation handles the merge/)).toBeVisible()
+    await expect(page.getByText(/GitHub approval recorded. Repository automation handles the merge/)).toBeVisible()
     expect(submissions).toEqual([expect.objectContaining({ expected_head_sha: sha, decision: 'approve' })])
   })
 
