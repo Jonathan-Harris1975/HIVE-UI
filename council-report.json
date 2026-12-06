@@ -1,0 +1,199 @@
+{
+  "schema": "council-result-r2",
+  "kind": "repository-council",
+  "repository": "Jonathan-Harris1975/HIVE-UI",
+  "default_branch": "main",
+  "exact_evaluated_sha": "7f1647b112b3cffdf40717a32fb99ba18cb61673",
+  "target_sha": "7f1647b112b3cffdf40717a32fb99ba18cb61673",
+  "assessed_at": "2026-12-06T19:22:00Z",
+  "assessor": "Kilo (Code agent), sandboxed cloud container",
+  "task": "Run the checked-in Council contract for Jonathan-Harris1975/HIVE-UI@7f1647b112b3cffdf40717a32fb99ba18cb61673. Do not create a cosmetic PR.",
+  "source_council_run": {
+    "workflow": "Repository Council",
+    "run_id": 47688401771,
+    "run_number": 54,
+    "run_attempt": 1,
+    "head_sha": "7f1647b112b3cffdf40717a32fb99ba18cb61673",
+    "conclusion": "failure",
+    "failure_step": "Persist Council evidence to hive-repositories R2",
+    "dispatch_to_kilo_succeeded": true
+  },
+  "target_identity_verified": {
+    "repository_matches_payload": true,
+    "default_branch_is_main": true,
+    "head_equals_target_sha": true,
+    "origin_main_equals_target_sha": true,
+    "working_tree_clean": true,
+    "no_autonomy_directory": true,
+    "no_open_pull_requests": true
+  },
+  "ci": {
+    "deterministic_ci_green_on_exact_sha": true,
+    "ci_gate_satisfied": true,
+    "workflows": [
+      {
+        "name": "HIVE-UI CI",
+        "conclusion": "success",
+        "event": "push",
+        "run_number": 1984,
+        "run_attempt": 1,
+        "run_id": 47669821591,
+        "html_url": "https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/47669821591"
+      },
+      {
+        "name": "CodeQL",
+        "conclusion": "success",
+        "event": "push",
+        "run_number": 1296,
+        "run_attempt": 1,
+        "run_id": 47669821578,
+        "html_url": "https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/47669821578"
+      },
+      {
+        "name": "Security and repository quality",
+        "conclusion": "success",
+        "event": "push",
+        "run_number": 1279,
+        "run_attempt": 1,
+        "run_id": 47669821538,
+        "html_url": "https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/47669821538",
+        "scanners": ["Trivy", "Gitleaks", "actionlint"]
+      },
+      {
+        "name": "Weekend CI phase launcher",
+        "conclusion": "success",
+        "event": "schedule",
+        "run_number": 50,
+        "run_attempt": 1,
+        "run_id": 47688386038
+      },
+      {
+        "name": "Trusted automation and native auto-merge",
+        "conclusion": "success",
+        "event": "schedule",
+        "run_number": 14830,
+        "run_attempt": 1,
+        "run_id": 47678163665
+      }
+    ],
+    "local_validation": {
+      "npm_ci": "success",
+      "verify_lockfile": "passed",
+      "typecheck": "success",
+      "lint": "success",
+      "test_unit": "20 files / 240 tests passed",
+      "test_unit_coverage_statements_pct": 96.83,
+      "test_unit_coverage_functions_pct": 100,
+      "test_security": "19 passed / 0 failed",
+      "build": "success",
+      "verify_dist": "passed",
+      "test_dist": "14 passed / 0 failed",
+      "check_bundle_budget": "passed"
+    }
+  },
+  "security": {
+    "codeql": {
+      "conclusion": "success",
+      "run_id": 47669821578,
+      "html_url": "https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/47669821578"
+    },
+    "security_and_repository_quality": {
+      "conclusion": "success",
+      "run_id": 47669821538,
+      "html_url": "https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/47669821538",
+      "scanners": ["Trivy", "Gitleaks", "actionlint"]
+    },
+    "socket_yml_consistent": true,
+    "socket_github_app_enabled": true,
+    "socket_dependency_overview_enabled": true,
+    "socket_disable_comments_and_check_runs": false,
+    "socket_unresolved_require": true,
+    "local_security_tests": "19 passed / 0 failed",
+    "no_secrets_exposed": true
+  },
+  "dependency_automation": {
+    "renovate_json_present": true,
+    "dependabot_yml_present": true,
+    "socket_trigger_paths_cover_dependency_surfaces": true,
+    "no_dependency_changes_applied": true
+  },
+  "repair_ledger": {
+    "autonomy_directory_absent": true,
+    "no_stale_repair_requests": true,
+    "no_stale_repair_carrier": true,
+    "no_duplicate_repair_pr": true,
+    "no_open_prs": true,
+    "no_autonomy_human_hold": true,
+    "no_obsolete_autonomy_human_hold": true,
+    "kilo_not_invoked": true,
+    "conclusion": "clean"
+  },
+  "merge_evidence": {
+    "native_auto_merge_sole_routine_authority": true,
+    "exact_head_admission_required": true,
+    "active_rulesets_authoritative": true,
+    "trusted_automation_and_auto_merge_success": true,
+    "no_open_prs_to_merge": true,
+    "no_merge_performed": true,
+    "no_deploy_performed": true
+  },
+  "deployment_readiness": {
+    "deployed_integration_success": true,
+    "run_id": 47669936725,
+    "run_number": 1535,
+    "html_url": "https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/47669936725",
+    "exact_sha_deployed_verified": true,
+    "conclusion": "deployed-integration-green"
+  },
+  "dast": {
+    "state": "DAST_DISABLED",
+    "reason": "No OWASP ZAP workflow run exists for exact SHA 7f1647b112b3cffdf40717a32fb99ba18cb61673; DAST_ENABLED could not be confirmed true (GitHub API variable read returned 403). Per council contract, DAST_DISABLED reported rather than inventing a pass.",
+    "zap_run_for_target_sha": false,
+    "dast_enabled_confirmed": false
+  },
+  "remaining_risks": [
+    {
+      "id": "R1",
+      "severity": "process",
+      "description": "Report-return path blocked: council-result-r2.yml workflow_dispatch returned HTTP 403 'Resource not accessible by integration'. The kilo-code-bot GH_TOKEN is invalid or lacks repository write permission; no R2 credentials (R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / endpoint or account ID) are available in this sandbox. The completed Markdown and JSON reports cannot be persisted to R2 or returned through the required council-result-r2.yml workflow + source run/attempt contract.",
+      "evidence": "HTTP 403 on POST repos/Jonathan-Harris1975/HIVE-UI/actions/workflows/council-result-r2.yml/dispatches; gh auth status reports kilo-code-bot token invalid; no R2 env vars present.",
+      "required_action": "Platform/human intervention to restore kilo-code-bot token permissions and/or R2 credentials before council acceptance can be closed."
+    },
+    {
+      "id": "R2",
+      "severity": "information",
+      "description": "DAST not confirmed: DAST_ENABLED not verifiable and no authorised ZAP run for the target SHA; reported as DAST_DISABLED.",
+      "required_action": "If DAST is mandatory, configure DAST_ENABLED and DAST_TARGET_URL and execute an authorised ZAP scan against the target."
+    },
+    {
+      "id": "R3",
+      "severity": "process",
+      "description": "Source Council run 47688401771 (attempt 1) concluded failure at step 'Persist Council evidence to hive-repositories R2'. All prior steps succeeded including dispatch of this assessment to Kilo. Consistent with missing R2 credentials.",
+      "required_action": "Restore R2 credentials so the source Council run can persist its evidence."
+    }
+  ],
+  "disposition": "HUMAN_HOLD",
+  "disposition_rationale": "Repository evidence is green on the exact target SHA (CI, CodeQL, security gate, deployed integration, repair ledger, merge evidence all pass), but the council acceptance loop cannot be closed because the report-return path is blocked (council-result-r2.yml dispatch HTTP 403; no R2 credentials) and DAST_ENABLED cannot be confirmed. Requires authorised owner or platform automation to restore the return path and, if DAST is mandatory, configure and run DAST.",
+  "repair_performed": false,
+  "repair_pr_url": null,
+  "source_sha_repaired": null,
+  "code_altered": false,
+  "merge_performed": false,
+  "deploy_performed": false,
+  "report_return_attempted": true,
+  "report_return_blocked": true,
+  "report_return_blocker": "council-result-r2.yml workflow_dispatch HTTP 403 (kilo-code-bot GH_TOKEN invalid/lacks write permission); no R2 credentials",
+  "intended_return_path": {
+    "workflow": ".github/workflows/council-result-r2.yml",
+    "event": "workflow_dispatch",
+    "inputs": {
+      "target_sha": "7f1647b112b3cffdf40717a32fb99ba18cb61673",
+      "source_council_run_id": "47688401771",
+      "source_council_run_attempt": "1",
+      "disposition": "HUMAN_HOLD",
+      "report_md_b64": "<base64 of council-report.md>",
+      "report_json_b64": "<base64 of council-report.json>"
+    }
+  },
+  "collected_at": "2026-12-06T19:22:00Z"
+}
