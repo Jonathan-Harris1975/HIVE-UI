@@ -19,6 +19,7 @@ function dotTone(status: string, variant?: StatusBadgeProps['variant']): string 
   if ([
     'busy',
     'warning',
+    'coverage_unverified',
     'stale',
     'degraded',
     'partial',
@@ -79,6 +80,7 @@ function display(status: string, variant?: StatusBadgeProps['variant']): string 
   if (value === 'starting') return 'Starting'
   if (value === 'busy') return 'Busy'
   if (value === 'warning') return 'Attention'
+  if (value === 'coverage_unverified') return 'Coverage not verified'
   if (value === 'stale') return 'Stale'
   if (value === 'complete' || value === 'completed') return 'Completed'
   const compoundStatuses = [

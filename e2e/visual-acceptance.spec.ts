@@ -335,6 +335,8 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     const sha = 'b'.repeat(40)
     const r2Key = 'repository-evidence/synthetic-owner/weekly-lifecycle-report-' + 'a'.repeat(72) + '.json'
     const historyKey = 'repository-lifecycle/history/' + 'd'.repeat(72) + '.json'
+    const repositories = ['HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'jonathan-harris-website']
+    const reportPath = '/v1/system/lifecycle-reports/repository-html?year=2026&week=49&repository='
     const checkName = 'repository_evidence_reconciliation_' + 'c'.repeat(48)
     await page.setViewportSize({ width: 390, height: 844 })
     await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
@@ -354,11 +356,19 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     } }))
     await page.route('**/api/v1/system/lifecycle-reports/current', (route) => route.fulfill({ json: {
       ok: true, available: true, scope: 'historical_weekly_snapshot', live_status_verified: false, observed_at: now, r2_key: r2Key,
-      report: { report_id: 'weekly-fixture', generated_at: now, overall_status: 'partial', period: { iso_year: 2026, iso_week: 49 },
-        repositories: [{ repository: 'synthetic-owner/Example', status: 'unverified_source_or_terminal_failure', evidence_count: 12 }] },
+      report: { report_id: 'weekly-fixture', generated_at: now, overall_status: 'COVERAGE_UNVERIFIED', period: { iso_year: 2026, iso_week: 49 },
+        repositories: [
+          ...repositories.map((repository) => ({
+            repository, status: 'COVERAGE_UNVERIFIED', evidence_count: 6, report_url: reportPath + repository,
+          })),
+          { repository: 'synthetic-owner/Example', status: 'UNKNOWN', evidence_count: 0, report_url: 'https://outside.example/report' },
+        ] },
     } }))
     await page.route('**/api/v1/system/lifecycle-reports/history?*', (route) => route.fulfill({ json: {
-      items: [{ report_id: 'weekly-fixture-history', overall_status: 'partial', evidence_complete: false, r2_key: historyKey }],
+      items: [{
+        report_id: 'weekly-fixture-history', overall_status: 'partial', evidence_complete: false, r2_key: historyKey,
+        period: { iso_year: 2026, iso_week: 48 }, html_r2_key: 'reports/weekly/2026-W48.html',
+      }],
     } }))
     await page.goto('/ops', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('ops-snapshot-time')).toBeVisible()
@@ -383,6 +393,31 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await checkViewport(page, 'Synthetic Ops expanded at 320 px')
     await checkOpsScrollRegion()
     await checkControlNames(page, 'Synthetic Ops expanded at 320 px')
+
+    const weeklySection = page.getByRole('region', { name: /Weekly repository overview/ })
+    await expect(weeklySection.getByRole('link', { name: /Open report for/ })).toHaveCount(8)
+    await expect(weeklySection.getByText('Coverage not verified · 6 evidence')).toHaveCount(8)
+    await expect(weeklySection.getByText('Report unavailable')).toBeVisible()
+    await expect(weeklySection.getByRole('link', { name: 'Open overview for weekly-fixture-history' }))
+      .toHaveAttribute('href', '/api/v1/system/lifecycle-reports/html?year=2026&week=48')
+    for (const repository of repositories) {
+      await expect(weeklySection.getByRole('link', { name: `Open report for ${repository}`, exact: true }))
+        .toHaveAttribute('href', '/api' + reportPath + repository)
+    }
+    const websiteLink = weeklySection.getByRole('link', { name: 'Open report for jonathan-harris-website' })
+    const websitePath = '/api' + reportPath + 'jonathan-harris-website'
+    const isWebsiteReport = (url: URL) => url.pathname + url.search === websitePath
+    await page.route(isWebsiteReport, (route) => route.fulfill({ status: 404, json: { detail: 'Fixture artifact missing' } }))
+    await websiteLink.click()
+    await expect(weeklySection.getByRole('alert')).toHaveText('This repository’s weekly HTML report is unavailable.')
+    await page.unroute(isWebsiteReport)
+    await page.route(isWebsiteReport, (route) => route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><body><h1>Website weekly report</h1></body></html>',
+    }))
+    await websiteLink.click()
+    await expect(page.getByRole('heading', { name: 'Website weekly report' })).toBeVisible()
+    await expect(page).toHaveURL(isWebsiteReport)
   })
 
   test('public login renders at desktop, tablet and narrow phone widths', async ({ page }) => {

@@ -23,9 +23,9 @@ import { StatusBadge } from '../components/StatusBadge'
 import { WorkflowGraph } from '../components/WorkflowGraph'
 import { useAuth } from '../context/AuthContext'
 import { useInspector } from '../context/InspectorContext'
-import { apiFetch, apiFetchWithMetadata } from '../lib/api'
+import { ApiError, apiFetch, apiFetchWithMetadata } from '../lib/api'
 import { formatDate } from '../lib/format'
-import { weeklyReportHtmlHref } from '../lib/weekly-lifecycle-report'
+import { weeklyHistoryHtmlHref, weeklyReportHtmlHref, weeklyRepositoryReportHtmlHref } from '../lib/weekly-lifecycle-report'
 import { isHistoricalLifecycleReport, isSnapshotFresh, verifiedReviewSnapshot } from '../lib/ops-action-policy'
 import { GOVERNED_REPOSITORIES } from '../lib/repositories'
 import type {
@@ -178,6 +178,7 @@ export function OpsPage() {
   const [opsEvents, setOpsEvents] = useState<OpsEventsResponse | null>(null)
   const [lifecycleReport, setLifecycleReport] = useState<WeeklyLifecycleReportCurrentResponse | null>(null)
   const [weeklyReportOpenError, setWeeklyReportOpenError] = useState<string | null>(null)
+  const [repositoryReportState, setRepositoryReportState] = useState<{ href: string; error?: string } | null>(null)
   const [reportHistory, setReportHistory] = useState<Array<Record<string, unknown>>>([])
   const [lifecycleReviews, setLifecycleReviews] = useState<Array<Record<string, unknown>>>([])
   const [unverifiedReviews, setUnverifiedReviews] = useState<Array<Record<string, unknown>>>([])
@@ -567,6 +568,7 @@ export function OpsPage() {
     { id: 'workflow', label: 'Workflow lab' },
   ]
   const currentReportHtmlHref = weeklyReportHtmlHref(lifecycleReport?.report)
+  const weeklyReportStatus = String((lifecycleReport?.report as Record<string, unknown> | undefined)?.overall_status || 'unknown')
   const openWeeklyReport = useCallback(async (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault()
     setWeeklyReportOpenError(null)
@@ -593,6 +595,29 @@ export function OpsPage() {
       setWeeklyReportOpenError('The weekly HTML report could not be loaded. Refresh Operations and try again.')
     }
   }, [currentReportHtmlHref])
+
+  async function openReportInPlace(event: MouseEvent<HTMLAnchorElement>, href: string, repository = false) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    if (repositoryReportState && !repositoryReportState.error) return
+    setRepositoryReportState({ href })
+    try {
+      const response = await apiFetchWithMetadata<string>(href)
+      const mediaType = response.contentType?.split(';', 1)[0].trim().toLowerCase()
+      if (mediaType !== 'text/html' || typeof response.data !== 'string' || !/^<!doctype html>/i.test(response.data.trimStart())) {
+        throw new Error('HIVE did not return a valid repository report document.')
+      }
+      setRepositoryReportState(null)
+      window.location.assign(`/api${href}`)
+    } catch (caught) {
+      const message = caught instanceof ApiError && caught.status === 404
+        ? repository ? 'This repository’s weekly HTML report is unavailable.' : 'This weekly HTML report is unavailable.'
+        : caught instanceof ApiError && caught.status === 401
+          ? 'Your HIVE session expired. Sign in and try again.'
+          : 'The weekly HTML report could not be loaded. Try again.'
+      setRepositoryReportState({ href, error: message })
+    }
+  }
 
   return (
     <div className="relative h-full min-w-0 overflow-y-auto p-4 [overflow-wrap:anywhere] sm:p-6 lg:p-8">
@@ -842,9 +867,12 @@ export function OpsPage() {
                 {lifecycleReport?.available === true ? (
                   <div className="flex items-center gap-3">
                     <StatusBadge
-                      status={String((lifecycleReport.report as Record<string, unknown>)?.overall_status || 'unknown')}
+                      status={weeklyReportStatus}
                       compact
                     />
+                    {weeklyReportStatus.toUpperCase() === 'COVERAGE_UNVERIFIED' && (
+                      <span className="text-xs text-amber-200" aria-hidden="true">Coverage not verified</span>
+                    )}
                     {currentReportHtmlHref && (
                       <a
                         href={currentReportHtmlHref ? `/api${currentReportHtmlHref}` : undefined}
@@ -888,27 +916,39 @@ export function OpsPage() {
                     {(
                       (lifecycleReport.report as Record<string, unknown>)
                         .repositories as Array<Record<string, unknown>>
-                    ).map((item) => (
-                      <li
-                        key={String(item.repository)}
-                        className="flex justify-between rounded-lg border border-white/6 px-3 py-2 text-xs"
-                      >
-                        <span className="text-slate-300">{String(item.repository)}</span>
-                        <span className="flex items-center gap-2 text-slate-400">
-                          {String(item.status)} · {String(item.evidence_count ?? 0)} evidence
-                          {typeof item.report_url === 'string' && (
-                            <a
-                              href={item.report_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-cyan-200 underline underline-offset-2"
-                            >
-                              Open report
-                            </a>
-                          )}
-                        </span>
-                      </li>
-                    ))}
+                    ).map((item) => {
+                      const reportHref = weeklyRepositoryReportHtmlHref(lifecycleReport.report, item)
+                      const reportState = reportHref && repositoryReportState?.href === reportHref ? repositoryReportState : null
+                      const checking = reportState && !reportState.error
+                      const repository = String(item.repository)
+                      const coverageUnverified = String(item.status).toUpperCase() === 'COVERAGE_UNVERIFIED'
+                      return (
+                        <li key={repository} className="rounded-lg border border-white/6 px-3 py-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-x-3">
+                            <span className="text-slate-300">{repository}</span>
+                            <span className="flex flex-wrap items-center gap-x-2 text-slate-400">
+                              <span className={coverageUnverified ? 'text-amber-200' : undefined}>
+                                {coverageUnverified ? 'Coverage not verified' : String(item.status)} · {String(item.evidence_count ?? 0)} evidence
+                              </span>
+                              {reportHref ? (
+                                <a
+                                  href={`/api${reportHref}`}
+                                  onClick={(event) => void openReportInPlace(event, reportHref, true)}
+                                  aria-label={`Open report for ${repository}`}
+                                  className="inline-flex min-h-8 items-center text-cyan-200 underline underline-offset-2"
+                                >
+                                  Open report
+                                </a>
+                              ) : (
+                                <span>Report unavailable</span>
+                              )}
+                            </span>
+                          </div>
+                          {checking && <p role="status" className="mt-1 text-slate-300">Opening report…</p>}
+                          {reportState?.error && <p role="alert" className="mt-1 text-rose-200">{reportState.error}</p>}
+                        </li>
+                      )
+                    })}
                   </ul>
                 )}
               {reportHistory.length > 0 && (
@@ -917,18 +957,38 @@ export function OpsPage() {
                     Report history ({reportHistory.length})
                   </summary>
                   <ul className="mt-2 grid gap-2">
-                    {reportHistory.map((item) => (
-                      <li
-                        key={String(item.report_id)}
-                        className="flex items-center justify-between gap-3 text-xs text-slate-300"
-                      >
-                        <span>
-                          {String(item.report_id)} · {String(item.overall_status)} ·{' '}
-                          {item.evidence_complete === true ? 'complete' : 'incomplete'}
-                        </span>
-                        <span className="text-slate-500">{String(item.r2_key || '')}</span>
-                      </li>
-                    ))}
+                    {reportHistory.map((item) => {
+                      const href = weeklyHistoryHtmlHref(item)
+                      const reportState = href && repositoryReportState?.href === href ? repositoryReportState : null
+                      const reportId = String(item.report_id)
+                      const coverageUnverified = String(item.overall_status).toUpperCase() === 'COVERAGE_UNVERIFIED'
+                      return (
+                        <li key={reportId} className="text-xs text-slate-300">
+                          <div className="flex flex-wrap items-center justify-between gap-x-3">
+                            <span>
+                              {reportId} · {coverageUnverified ? 'Coverage not verified' : String(item.overall_status)} ·{' '}
+                              {item.evidence_complete === true ? 'complete' : 'incomplete'}
+                            </span>
+                            <span className="text-slate-500">{String(item.r2_key || '')}</span>
+                            {href && (
+                              <a
+                                href={`/api${href}`}
+                                onClick={(event) => void openReportInPlace(event, href)}
+                                aria-label={`Open overview for ${reportId}`}
+                                className="inline-flex min-h-8 items-center text-cyan-200 underline underline-offset-2"
+                              >
+                                Open overview
+                              </a>
+                            )}
+                          </div>
+                          {reportState && (
+                            <p role={reportState.error ? 'alert' : 'status'} className="mt-1">
+                              {reportState.error || 'Opening report…'}
+                            </p>
+                          )}
+                        </li>
+                      )
+                    })}
                   </ul>
                 </details>
               )}
