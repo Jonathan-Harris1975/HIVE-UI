@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { weeklyReportHtmlHref } from '../lib/weekly-lifecycle-report'
+import { weeklyHistoryHtmlHref, weeklyReportHtmlHref, weeklyRepositoryReportHtmlHref } from '../lib/weekly-lifecycle-report'
 
 describe('weekly lifecycle report link', () => {
   it('builds a route for a valid ISO year and week', () => {
@@ -27,4 +27,47 @@ describe('weekly lifecycle report link', () => {
   ])('rejects an invalid report period: %j', (report) => {
     expect(weeklyReportHtmlHref(report)).toBeNull()
   })
+})
+
+describe('weekly repository HTML route', () => {
+  const report = { period: { iso_year: 2026, iso_week: 49 } }
+  const path = '/v1/system/lifecycle-reports/repository-html'
+  const valid = `${path}?year=2026&week=49&repository=HIVE`
+
+  it.each(['HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'jonathan-harris-website'])(
+    'canonicalises the persisted %s report link',
+    (repository) => {
+      const canonical = `${path}?year=2026&week=49&repository=${repository}`
+      expect(weeklyRepositoryReportHtmlHref(report, { repository, report_url: canonical })).toBe(canonical)
+      expect(weeklyRepositoryReportHtmlHref(report, { repository, report_url: `/api${canonical}` })).toBe(canonical)
+    },
+  )
+
+  it.each([
+    undefined, '', `https://hive.example${valid}`, `//hive.example${valid}`, 'javascript:alert(1)',
+    `/\\hive.example${valid}`, `/api/..${valid}`, `/prefix${valid}`, `${valid}#fragment`,
+    `${valid}&repository=HIVE`, `${valid}&redirect=https://example.com`,
+    valid.replace('week=49', 'week=48'), valid.replace('year=2026', 'year=2027'),
+    valid.replace('repository=HIVE', 'repository=IRS'), valid.replace('repository-html', 'html'),
+  ])('rejects an unsafe or mismatched persisted link: %s', (report_url) => {
+    expect(weeklyRepositoryReportHtmlHref(report, { repository: 'HIVE', report_url })).toBeNull()
+  })
+
+  it('rejects unknown repositories or an invalid report period', () => {
+    expect(weeklyRepositoryReportHtmlHref(report, {
+      repository: 'unknown', report_url: valid.replace('repository=HIVE', 'repository=unknown'),
+    })).toBeNull()
+    expect(weeklyRepositoryReportHtmlHref({ period: { iso_year: '0x7EA', iso_week: 49 } }, {
+      repository: 'HIVE', report_url: valid,
+    })).toBeNull()
+  })
+})
+
+it('opens the matching flat stored overview for the previous ISO week only', () => {
+  const period = { iso_year: 2026, iso_week: 9 }
+  expect(weeklyHistoryHtmlHref({ period, html_r2_key: 'reports/weekly/2026-W09.html' }))
+    .toBe('/v1/system/lifecycle-reports/html?year=2026&week=9')
+  expect(weeklyHistoryHtmlHref({ period })).toBeNull()
+  expect(weeklyHistoryHtmlHref({ period, html_r2_key: 'reports/weekly/2026-W10.html' })).toBeNull()
+  expect(weeklyHistoryHtmlHref({ period, html_r2_key: 'reports/weekly/2026/09/overview.html' })).toBeNull()
 })
