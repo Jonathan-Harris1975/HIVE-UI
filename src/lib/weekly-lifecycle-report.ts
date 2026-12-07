@@ -61,3 +61,19 @@ export function weeklyHistoryHtmlHref(row: Record<string, unknown>): string | nu
   const key = `reports/weekly/${params.get('year')}-W${params.get('week')?.padStart(2, '0')}.html`
   return row.html_r2_key === key ? weeklyReportHtmlHref(row) : null
 }
+
+/** Unknown or legacy values are not proof. Keep each result attached to its own evidence dimension. */
+export function weeklyEvidenceLabel(row: Record<string, unknown>, dimension: 'deployment' | 'required_checks' | 'coverage'): string {
+  const summary = row.evidence_summary
+  const value = summary && typeof summary === 'object' && !Array.isArray(summary)
+    ? (summary as Record<string, unknown>)[dimension]
+    : null
+  switch (value) {
+    case 'verified': return dimension === 'deployment' ? 'Verified at observation' : 'Not verified'
+    case 'pass': return dimension === 'deployment' ? 'Not verified' : 'Passed'
+    case 'fail': return 'Failed'
+    case 'running': return 'Pending'
+    case 'not_applicable': return 'Not applicable'
+    default: return 'Not verified'
+  }
+}
