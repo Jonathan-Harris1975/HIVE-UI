@@ -25,7 +25,7 @@ import { useAuth } from '../context/AuthContext'
 import { useInspector } from '../context/InspectorContext'
 import { ApiError, apiFetch, apiFetchWithMetadata } from '../lib/api'
 import { formatDate } from '../lib/format'
-import { weeklyHistoryHtmlHref, weeklyReportHtmlHref, weeklyRepositoryReportHtmlHref } from '../lib/weekly-lifecycle-report'
+import { weeklyEvidenceLabel, weeklyHistoryHtmlHref, weeklyReportHtmlHref, weeklyRepositoryReportHtmlHref } from '../lib/weekly-lifecycle-report'
 import { isHistoricalLifecycleReport, isSnapshotFresh, verifiedReviewSnapshot } from '../lib/ops-action-policy'
 import { GOVERNED_REPOSITORIES } from '../lib/repositories'
 import type {
@@ -861,18 +861,13 @@ export function OpsPage() {
                     Weekly repository overview · historical
                   </h2>
                   <p className="mt-1 text-xs text-slate-400">
-                    Historical R2 observation, not a live repository-health claim.
+                    Evidence at the time of the report, not a live health check. Council findings are separate.
                   </p>
                 </div>
                 {lifecycleReport?.available === true ? (
                   <div className="flex items-center gap-3">
-                    <StatusBadge
-                      status={weeklyReportStatus}
-                      compact
-                    />
-                    {weeklyReportStatus.toUpperCase() === 'COVERAGE_UNVERIFIED' && (
-                      <span className="text-xs text-amber-200" aria-hidden="true">Coverage not verified</span>
-                    )}
+                    <span className="text-xs text-slate-300">Lifecycle evidence</span>
+                    <StatusBadge status={weeklyReportStatus} compact />
                     {currentReportHtmlHref && (
                       <a
                         href={currentReportHtmlHref ? `/api${currentReportHtmlHref}` : undefined}
@@ -921,15 +916,13 @@ export function OpsPage() {
                       const reportState = reportHref && repositoryReportState?.href === reportHref ? repositoryReportState : null
                       const checking = reportState && !reportState.error
                       const repository = String(item.repository)
-                      const coverageUnverified = String(item.status).toUpperCase() === 'COVERAGE_UNVERIFIED'
+                      const lifecycleStatus = String(item.status).toUpperCase()
                       return (
                         <li key={repository} className="rounded-lg border border-white/6 px-3 py-2 text-xs">
                           <div className="flex flex-wrap items-center justify-between gap-x-3">
                             <span className="text-slate-300">{repository}</span>
                             <span className="flex flex-wrap items-center gap-x-2 text-slate-400">
-                              <span className={coverageUnverified ? 'text-amber-200' : undefined}>
-                                {coverageUnverified ? 'Coverage not verified' : String(item.status)} · {String(item.evidence_count ?? 0)} evidence
-                              </span>
+                              <span>{String(item.evidence_count ?? 0)} evidence records</span>
                               {reportHref ? (
                                 <a
                                   href={`/api${reportHref}`}
@@ -944,6 +937,14 @@ export function OpsPage() {
                               )}
                             </span>
                           </div>
+                          <dl className="mt-1 grid gap-1 text-slate-300">
+                            <div><dt className="inline text-slate-400">Deployment: </dt><dd className="inline">{weeklyEvidenceLabel(item, 'deployment')}</dd></div>
+                            <div><dt className="inline text-slate-400">Required CI/security: </dt><dd className="inline">{weeklyEvidenceLabel(item, 'required_checks')}</dd></div>
+                            <div><dt className="inline text-slate-400">Coverage: </dt><dd className="inline">{weeklyEvidenceLabel(item, 'coverage')}</dd></div>
+                          </dl>
+                          {['SERVICE_BLOCKED', 'REVIEW_REQUIRED', 'RECOVERING'].includes(lifecycleStatus) && (
+                            <p className="mt-1 text-slate-400">Lifecycle: <StatusBadge compact status={lifecycleStatus} /></p>
+                          )}
                           {checking && <p role="status" className="mt-1 text-slate-300">Opening report…</p>}
                           {reportState?.error && <p role="alert" className="mt-1 text-rose-200">{reportState.error}</p>}
                         </li>

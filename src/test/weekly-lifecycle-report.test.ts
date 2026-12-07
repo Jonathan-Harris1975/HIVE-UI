@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { weeklyHistoryHtmlHref, weeklyReportHtmlHref, weeklyRepositoryReportHtmlHref } from '../lib/weekly-lifecycle-report'
+import { weeklyEvidenceLabel, weeklyHistoryHtmlHref, weeklyReportHtmlHref, weeklyRepositoryReportHtmlHref } from '../lib/weekly-lifecycle-report'
 
 describe('weekly lifecycle report link', () => {
   it('builds a route for a valid ISO year and week', () => {
@@ -70,4 +70,17 @@ it('opens the matching flat stored overview for the previous ISO week only', () 
   expect(weeklyHistoryHtmlHref({ period })).toBeNull()
   expect(weeklyHistoryHtmlHref({ period, html_r2_key: 'reports/weekly/2026-W10.html' })).toBeNull()
   expect(weeklyHistoryHtmlHref({ period, html_r2_key: 'reports/weekly/2026/09/overview.html' })).toBeNull()
+})
+
+it('keeps deployment, required checks and coverage independent', () => {
+  const row = { status: 'UNKNOWN', evidence_summary: { deployment: 'verified', required_checks: 'fail', coverage: 'unverified' } }
+  expect(weeklyEvidenceLabel(row, 'deployment')).toBe('Verified at observation')
+  expect(weeklyEvidenceLabel(row, 'required_checks')).toBe('Failed')
+  expect(weeklyEvidenceLabel(row, 'coverage')).toBe('Not verified')
+})
+
+it('does not infer deployment or check results from legacy aggregate status', () => {
+  expect(weeklyEvidenceLabel({ status: 'GREEN' }, 'deployment')).toBe('Not verified')
+  expect(weeklyEvidenceLabel({ evidence_summary: { deployment: 'pass' } }, 'deployment')).toBe('Not verified')
+  expect(weeklyEvidenceLabel({ evidence_summary: { required_checks: 'verified' } }, 'required_checks')).toBe('Not verified')
 })
