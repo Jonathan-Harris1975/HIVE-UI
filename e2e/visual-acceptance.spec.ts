@@ -360,6 +360,7 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
         repositories: [
           ...repositories.map((repository) => ({
             repository, status: 'COVERAGE_UNVERIFIED', evidence_count: 6, report_url: reportPath + repository,
+            evidence_summary: { deployment: 'verified', required_checks: repository === 'HIVE' ? 'unverified' : 'pass', coverage: 'unverified' },
           })),
           { repository: 'synthetic-owner/Example', status: 'UNKNOWN', evidence_count: 0, report_url: 'https://outside.example/report' },
         ] },
@@ -396,7 +397,11 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
 
     const weeklySection = page.getByRole('region', { name: /Weekly repository overview/ })
     await expect(weeklySection.getByRole('link', { name: /Open report for/ })).toHaveCount(8)
-    await expect(weeklySection.getByText('Coverage not verified · 6 evidence')).toHaveCount(8)
+    await expect(weeklySection.getByText('Verified at observation', { exact: true })).toHaveCount(8)
+    const hiveRow = weeklySection.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Open report for HIVE', exact: true }) })
+    await expect(hiveRow).toContainText('Deployment: Verified at observation')
+    await expect(hiveRow).toContainText('Required CI/security: Not verified')
+    await expect(hiveRow).toContainText('Coverage: Not verified')
     await expect(weeklySection.getByText('Report unavailable')).toBeVisible()
     await expect(weeklySection.getByRole('link', { name: 'Open overview for weekly-fixture-history' }))
       .toHaveAttribute('href', '/api/v1/system/lifecycle-reports/html?year=2026&week=48')
