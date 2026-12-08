@@ -523,6 +523,63 @@ test('HIVE outage returns an explicit unknown-state error instead of a cached su
   expect(response.headers.get('cache-control')).toContain('no-store')
 })
 
+test('authenticated health probe retries a sole backend once after timeout', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const upstream = vi.spyOn(globalThis, 'fetch')
+    .mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret, HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example',
+  } as Parameters<typeof gateway.fetch>[1]
+  const response = await gateway.fetch(new Request('https://hive.example/api/health', {
+    headers: { origin: 'https://hive.example', cookie: sessionCookie(token, 3600) },
+  }), env)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({ ok: true })
+  expect(upstream).toHaveBeenCalledTimes(2)
+  expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
+    'https://backend.example/health', 'https://backend.example/health',
+  ])
+  expect(response.headers.get('x-hive-backend-retry')).toBe('1')
+  expect(response.headers.get('x-hive-backend-failover')).toBeNull()
+})
+
+test('health retry remains bounded and never converts persistent timeout into success', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('Timed out', 'TimeoutError'))
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret, HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example',
+  } as Parameters<typeof gateway.fetch>[1]
+  const response = await gateway.fetch(new Request('https://hive.example/api/health', {
+    headers: { origin: 'https://hive.example', cookie: sessionCookie(token, 3600) },
+  }), env)
+  expect(response.status).toBe(504)
+  expect(await response.json()).toMatchObject({ code: 'backend_timeout' })
+  expect(upstream).toHaveBeenCalledTimes(2)
+})
+
+test('ordinary reads and mutations do not gain a same-origin retry', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('Timed out', 'TimeoutError'))
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret, HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example',
+  } as Parameters<typeof gateway.fetch>[1]
+  for (const method of ['GET', 'POST']) {
+    upstream.mockClear()
+    const response = await gateway.fetch(new Request('https://hive.example/api/v1/models', {
+      method, headers: { origin: 'https://hive.example', cookie: sessionCookie(token, 3600) },
+    }), env)
+    expect(response.status).toBe(method === 'GET' ? 504 : 502)
+    expect(upstream).toHaveBeenCalledTimes(1)
+  }
+})
+
 test('upstream HTTP 403 remains an explicit rejection with its request correlation', async () => {
   const secret = 'test-only-session-signing-secret'
   const { token } = await createSessionToken(secret, 3600, 1800, true, true)
