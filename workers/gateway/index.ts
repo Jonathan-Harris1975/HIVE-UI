@@ -939,13 +939,18 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   const timeoutMs = retrySafe && path === 'v1/system/production-manager'
     ? Math.max(60_000, backendTimeoutMs(env.HIVE_API_TIMEOUT_MS))
     : backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)
+  // A sole backend may be waking or briefly restarting. Only the exact,
+  // read-only health probe gets one additional attempt against that origin.
+  // Keep all ordinary proxy requests, especially mutations, unchanged.
+  const retryHealth = retrySafe && path === 'health' && backends.length === 1
+  const attempts = retryHealth ? [backends[0], backends[0]] : backends
   let lastFailure: unknown = null
 
-  for (let index = 0; index < backends.length; index += 1) {
-    const backend = backends[index]
+  for (let index = 0; index < attempts.length; index += 1) {
+    const backend = attempts[index]
     const upstreamUrl = new URL(`/${path}`, backend.origin)
     upstreamUrl.search = incomingUrl.search
-    const hasFallback = retrySafe && index < backends.length - 1
+    const hasFallback = retrySafe && index < attempts.length - 1
 
     try {
       const upstreamHeaders = buildUpstreamHeaders(request, adminToken, requestId)
@@ -965,15 +970,16 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
           status: upstream.status,
           backend: backend.host,
         })
-        if (hasFallback) {
+        if (hasFallback && !retryHealth) {
           await upstream.body?.cancel()
           continue
         }
+        await upstream.body?.cancel()
         return errorResponse('upstream_redirect_denied', 'The HIVE backend returned an unexpected redirect.', 502, requestId)
       }
 
-      if (hasFallback && isRetryableUpstreamStatus(upstream.status)) {
-        console.warn('HIVE read request is failing over to a secondary backend', {
+      if (hasFallback && !request.signal.aborted && isRetryableUpstreamStatus(upstream.status)) {
+        console.warn(retryHealth ? 'HIVE health probe is retrying its sole backend' : 'HIVE read request is failing over to a secondary backend', {
           request_id: requestId,
           path,
           status: upstream.status,
@@ -985,7 +991,7 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
 
       const responseHeaders = buildResponseHeaders(upstream.headers, requestId)
       responseHeaders.set('x-hive-backend-origin', backend.host)
-      if (index > 0) responseHeaders.set('x-hive-backend-failover', String(index))
+      if (index > 0) responseHeaders.set(retryHealth ? 'x-hive-backend-retry' : 'x-hive-backend-failover', String(index))
       return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: responseHeaders })
     } catch (error) {
       lastFailure = error
