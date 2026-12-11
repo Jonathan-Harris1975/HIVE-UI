@@ -32,7 +32,7 @@ import {
 import { isPrivilegedBrowserPath } from './proxy-policy'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
-import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError } from './upstream'
+import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
 import { handleTextBeeKdpOtpWebhook } from './textbee-webhook'
 export { NotificationPushHub } from './background-push'
 
