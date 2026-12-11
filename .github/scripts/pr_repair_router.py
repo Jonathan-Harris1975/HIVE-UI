@@ -332,22 +332,32 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
     markers = [c for c in comments if c.get("user", {}).get("login") == "github-actions[bot]" and
                "<!-- kilo-auto-repair:" in (c.get("body") or "")]
     matching_markers = [c for c in markers if marker in c["body"]]
-    if matching_markers and any("dispatch-state: rejected-http-" not in c["body"] for c in matching_markers):
-        # A webhook receipt is not evidence of an implemented repair.
+    def proven_rejected(comment: dict) -> bool:
+        # Accept legacy escaped newlines, but require one exact state line.
+        lines = comment["body"].replace(r"\n", "\n").splitlines()
+        states = [line for line in lines if line.startswith("dispatch-state:")]
+        if len(states) != 1:
+            return False
+        match = re.fullmatch(r"dispatch-state: rejected-http-(4[0-9]{2})", states[0])
+        return bool(match and match.group(1) not in {"408", "409"})
+
+    unconfirmed = [comment for comment in matching_markers if not proven_rejected(comment)]
+    if unconfirmed:
+        # Existing-PR repair has no expected sibling PR. Neither an unchanged
+        # head nor elapsed time proves that an accepted/ambiguous task stopped.
         from datetime import datetime, timezone
-        latest = max(str(c.get("created_at") or "") for c in matching_markers)
-        try:
-            age = (datetime.now(timezone.utc) - datetime.fromisoformat(
-                latest.replace("Z", "+00:00"))).total_seconds()
-        except (ValueError, TypeError):
-            age = 0
-        if age < 6 * 3600 or active_implementation(pr) is not None:
-            print(f"PR #{number} has a recent handoff or verified implementation; skipping.")
-            return 'already-requested'
-        print(f"::warning::PR #{number} Kilo handoff has no verified implementation after six hours.")
-        if len(matching_markers) >= 2:
-            print(f"::error::PR #{number} exhausted Kilo implementation recovery; human escalation required.")
-            return 'attempt-limit'
+        now = datetime.now(timezone.utc)
+        for comment in unconfirmed:
+            try:
+                issued = datetime.fromisoformat(str(comment.get("created_at") or "").replace("Z", "+00:00"))
+                stale = issued.tzinfo is not None and (now - issued).total_seconds() >= 6 * 3600
+            except (ValueError, TypeError):
+                stale = False
+            if stale:
+                print(f"::warning::PR #{number} Kilo handoff still unverified after six hours; "
+                      "reconcile provider state before retrying. No duplicate request sent.")
+                break
+        return 'already-requested'
     if matching_markers:
         print(f"PR #{number} has an explicit rejected handoff; a bounded retry is eligible.")
     exact_kind_marker = re.compile(rf"<!-- kilo-auto-repair:[0-9a-f]{40}:{re.escape(kind)} -->")
@@ -469,7 +479,7 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
             if response.status not in (200, 201, 202, 204):
                 raise RuntimeError(f"Kilo trigger returned HTTP {response.status}")
     except urllib.error.HTTPError as exc:
-        if 400 <= exc.code < 500:
+        if 400 <= exc.code < 500 and exc.code not in {408, 409}:
             try:
                 api("PATCH", f"/repos/{REPO}/issues/comments/{comment_id}", {"body":
                     f"{marker}\ndispatch-state: rejected-http-{exc.code}\n"

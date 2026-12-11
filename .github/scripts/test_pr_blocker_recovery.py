@@ -601,6 +601,30 @@ class Recovery(unittest.TestCase):
 
 
 
+    def test_old_same_head_handoffs_require_proven_rejection(self):
+        marker = "<!-- kilo-auto-repair:" + "a" * 40 + ":review -->"
+        for suffix in (
+            "", "dispatch-state: pending", "dispatch-state: accepted",
+            "dispatch-state: uncertain-transport", "dispatch-state: rejected-http-408",
+            "dispatch-state: rejected-http-409", "dispatch-state: rejected-http-403 extra",
+            "dispatch-state: rejected-http-403\ndispatch-state: pending",
+        ):
+            with (
+                self.subTest(suffix=suffix),
+                patch.object(m.router, "all_pages", return_value=[{
+                    "user": {"login": "github-actions[bot]"},
+                    "body": marker + r"\n" + suffix,
+                    "created_at": "2020-01-01T00:00:00Z",
+                }]),
+                patch.object(m.router, "api") as api,
+                patch.object(m.router.urllib.request, "urlopen") as trigger,
+                patch("builtins.print") as output,
+            ):
+                self.assertEqual(m.router.dispatch(self.pr, "review", ["finding"]), "already-requested")
+                api.assert_not_called()
+                trigger.assert_not_called()
+                self.assertIn("reconcile provider state", str(output.call_args_list))
+
     def test_explicit_http_rejection_allows_only_bounded_retry(self):
         comments = []
         events = []
