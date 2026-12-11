@@ -27,7 +27,7 @@ Secure
 SameSite=Strict
 ```
 
-The access key is used only for login verification. The session is HMAC-signed with the independent mandatory `HIVE_UI_SESSION_SECRET`; it does not fall back to or derive signing material from `HIVE_UI_ACCESS_KEY`. The raw access key is not stored in browser storage and is not forwarded to HIVE. Login also resumes the Koyeb HIVE service when it is in standby. The signed session records whether this UI session owns that wake-up so MAST-owned governance uptime is not accidentally paused on logout.
+The access key is used only for login verification. The session is HMAC-signed with the independent mandatory `HIVE_UI_SESSION_SECRET`; it does not fall back to or derive signing material from `HIVE_UI_ACCESS_KEY`. The raw access key is not stored in browser storage and is not forwarded to HIVE. After validating the key, the Worker makes a public `GET /readyz` request to HIVE. That incoming HTTP request wakes HIVE when Koyeb Scale-to-Zero has put it to sleep; the Worker waits for readiness before issuing the session. HIVE is left to Koyeb's idle policy, while the existing session ownership tracking continues to govern AIMS lifecycle actions.
 
 #### Failed-login limiter contract
 
@@ -61,7 +61,7 @@ Only genuine browser interaction calls this route. Background API polling does n
 POST /api/auth/logout
 ```
 
-Logout clears the signed cookie and pauses HIVE and/or AIMS when the current UI session owns the corresponding interactive wake-up. An idle-expired signed session is still accepted for this release step, but not for normal API access.
+Logout clears the signed cookie. HIVE is left to Koyeb Scale-to-Zero's idle policy; AIMS is paused only when the current UI session owns its interactive wake-up. An idle-expired signed session is still accepted for this release step, but not for normal API access.
 
 ### Proxy authentication flow
 

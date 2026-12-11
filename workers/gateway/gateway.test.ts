@@ -315,20 +315,24 @@ test('GitHub cross-site callback stages encrypted state without the Strict sessi
 
     const loginEnv = {
       ...env,
+      HIVE_API_BASE_URL: 'https://backend.example',
       LOGIN_RATE_LIMITER: {
         idFromName: () => 'rate-test',
         get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }),
       },
       KOYEB_TOKEN: 'test-operations-token',
-      KOYEB_SERVICE_ID_HIVE: 'test-hive',
       KOYEB_SERVICE_ID_AIMS: 'test-aims',
     } as unknown as typeof env
-    upstream.mockResolvedValueOnce(Response.json({ status: 'healthy' })).mockResolvedValueOnce(Response.json({ status: 'healthy' }))
+    const callsBeforeLogin = upstream.mock.calls.length
+    upstream.mockResolvedValueOnce(Response.json({ ready: true })).mockResolvedValueOnce(Response.json({ status: 'healthy' }))
     const login = await gateway.fetch(new Request('https://hive.example/api/auth/login', {
       method: 'POST', headers: { origin: 'https://hive.example', 'content-type': 'application/json', cookie: ownerCookie },
       body: JSON.stringify({ access_key: 'test-ui-access-key' }),
     }), loginEnv)
     expect(login.status).toBe(200)
+    const loginCalls = upstream.mock.calls.slice(callsBeforeLogin)
+    expect(String(loginCalls[0]?.[0])).toBe('https://backend.example/readyz')
+    expect(loginCalls.some(([url]) => String(url).includes('/services/test-hive'))).toBe(false)
     const newSession = login.headers.get('set-cookie')!.split(';')[0]
     expect(newSession).not.toBe(authenticated)
     upstream.mockResolvedValueOnce(Response.json({ login: 'Jonathan-Harris1975' }))

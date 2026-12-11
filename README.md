@@ -94,7 +94,7 @@ Required secret material includes:
 - `HIVE_UI_ACCESS_KEY` for login verification;
 - `HIVE_UI_SESSION_SECRET` for independent UI-session signing;
 - `HIVE_COMMS_HANDOFF_SECRET` for independent HIVE-to-AIMS hand-off signing; and
-- `KOYEB_TOKEN` when lifecycle control is enabled.
+- `KOYEB_TOKEN` for session-driven AIMS lifecycle control, when enabled.
 
 Required Cloudflare resource configuration includes the `LOGIN_RATE_LIMITER` Durable Object binding and its `LoginRateLimiter` SQLite migration. See `wrangler.toml`, `docs/DEPLOYMENT_CHECKLIST.md` and `SECURITY.md` for the production contract.
 
@@ -139,7 +139,7 @@ Before deployment:
 
 After deployment, verify `/health`, signed login, protected routes, logout, a deliberate invalid-login sequence, the expected 429/`Retry-After` behaviour at the configured threshold, and the HIVE/AIMS hand-off. Treat `login_rate_limiter_unavailable` 503 responses as an authentication-protection outage: restore the Durable Object binding/service rather than bypassing the limiter.
 
-Interactive HIVE/AIMS lifecycle control is session-driven: login can resume required services, user activity refreshes the idle window, and logout/idle handling pauses only services claimed by that UI session. Services already active for MAST governance remain under MAST ownership.
+HIVE is woken by a Worker-side `GET /readyz` during login and returns to Koyeb Scale-to-Zero after the configured idle period; it is not manually paused on logout. AIMS lifecycle control remains session-driven: login can resume AIMS, user activity refreshes the idle window, and logout/idle handling pauses it only if that UI session claimed the wake-up. Services already active for MAST governance remain under MAST ownership.
 
 The Ops view displays redacted provider/runtime events supplied by HIVE, including supported GitHub, Koyeb and Cloudflare failures. See `docs/OPERATIONAL_ALERTS.md` and `docs/OPERATIONS.md`.
 
