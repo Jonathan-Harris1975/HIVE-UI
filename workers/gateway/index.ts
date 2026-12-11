@@ -32,7 +32,7 @@ import {
 import { isPrivilegedBrowserPath } from './proxy-policy'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
-import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError } from './upstream'
+import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
 import { handleTextBeeKdpOtpWebhook } from './textbee-webhook'
 export { NotificationPushHub } from './background-push'
 
@@ -58,7 +58,6 @@ interface Env {
   HIVE_UI_SESSION_TTL_SECONDS?: string
   HIVE_UI_IDLE_TIMEOUT_SECONDS?: string
   KOYEB_TOKEN?: string
-  KOYEB_SERVICE_ID_HIVE?: string
   KOYEB_SERVICE_ID_AIMS?: string
   HIVE_COMMS_HANDOFF_SECRET?: string
   HIVE_COMMS_ACTOR?: string
@@ -252,22 +251,19 @@ async function readSessionForLogout(request: Request, secret: string): Promise<S
 }
 
 type KoyebServiceState = 'healthy' | 'starting' | 'standby' | 'down' | 'unknown'
-type LifecycleService = 'HIVE' | 'AIMS'
-
-function koyebConfig(env: Env, service: LifecycleService): { token: string; serviceId: string } | null {
+function koyebConfig(env: Env): { token: string; serviceId: string } | null {
   const token = env.KOYEB_TOKEN?.trim() ?? ''
-  const serviceId = service === 'HIVE'
-    ? env.KOYEB_SERVICE_ID_HIVE?.trim() ?? ''
-    : env.KOYEB_SERVICE_ID_AIMS?.trim() ?? ''
+  const serviceId = env.KOYEB_SERVICE_ID_AIMS?.trim() ?? ''
   return token && serviceId ? { token, serviceId } : null
 }
 
-async function getKoyebState(env: Env, service: LifecycleService): Promise<KoyebServiceState> {
-  const config = koyebConfig(env, service)
+async function getKoyebState(env: Env): Promise<KoyebServiceState> {
+  const config = koyebConfig(env)
   if (!config) return 'unknown'
   try {
     const response = await fetch(`https://app.koyeb.com/v1/services/${encodeURIComponent(config.serviceId)}`, {
       headers: { authorization: `Bearer ${config.token}`, accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
     })
     if (!response.ok) return 'unknown'
     const payload = await response.json().catch(() => ({})) as Record<string, unknown>
@@ -283,52 +279,93 @@ async function getKoyebState(env: Env, service: LifecycleService): Promise<Koyeb
   }
 }
 
-async function requestKoyebPower(env: Env, service: LifecycleService, action: 'resume' | 'pause', requestId: string): Promise<boolean> {
-  const config = koyebConfig(env, service)
+async function requestKoyebPower(env: Env, action: 'resume' | 'pause', requestId: string): Promise<boolean> {
+  const config = koyebConfig(env)
   if (!config) {
-    console.error(`${service} lifecycle control is not configured`, { request_id: requestId, action })
+    console.error(`AIMS lifecycle control is not configured`, { request_id: requestId, action })
     return false
   }
   try {
     const response = await fetch(`https://app.koyeb.com/v1/services/${encodeURIComponent(config.serviceId)}/${action}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${config.token}`, accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
     })
     if (!response.ok) {
-      console.error(`${service} Koyeb lifecycle request failed`, { request_id: requestId, action, status: response.status })
+      console.error(`AIMS Koyeb lifecycle request failed`, { request_id: requestId, action, status: response.status })
       return false
     }
     return true
   } catch (error) {
-    console.error(`${service} Koyeb lifecycle request failed`, { request_id: requestId, action, error: error instanceof Error ? error.message : String(error) })
+    console.error(`AIMS Koyeb lifecycle request failed`, { request_id: requestId, action, error: error instanceof Error ? error.message : String(error) })
     return false
   }
 }
 
-async function ensureServiceAwake(env: Env, service: LifecycleService, requestId: string): Promise<{ ok: boolean; owner: boolean; state: KoyebServiceState }> {
-  const before = await getKoyebState(env, service)
+async function ensureServiceAwake(env: Env, requestId: string): Promise<{ ok: boolean; owner: boolean; state: KoyebServiceState }> {
+  const before = await getKoyebState(env)
   if (before === 'healthy' || before === 'starting') return { ok: true, owner: false, state: before }
-  const resumed = await requestKoyebPower(env, service, 'resume', requestId)
+  const resumed = await requestKoyebPower(env, 'resume', requestId)
   if (resumed) return { ok: true, owner: true, state: 'starting' }
-  const after = await getKoyebState(env, service)
+  const after = await getKoyebState(env)
   if (after === 'healthy' || after === 'starting') return { ok: true, owner: false, state: after }
   return { ok: false, owner: false, state: after === 'unknown' ? before : after }
 }
 
+async function wakeHiveForLogin(env: Env, requestId: string): Promise<{ ok: boolean; state: KoyebServiceState }> {
+  // Koyeb wakes Scale-to-Zero services on HTTP traffic; manual scaling can override that policy.
+  const backend = validateBackendBaseUrl(env.HIVE_API_BASE_URL)
+  if (!backend) {
+    console.error('HIVE login wake failed: backend origin is not configured', { request_id: requestId })
+    return { ok: false, state: 'down' }
+  }
+  const readyUrl = new URL('/readyz', backend)
+  const timeoutMs = Math.min(backendTimeoutMs(env.HIVE_API_TIMEOUT_MS), 15_000)
+  let lastStatus: number | undefined
+  let lastError: string | undefined
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetch(readyUrl.toString(), {
+        method: 'GET',
+        headers: { accept: 'application/json', 'cache-control': 'no-store' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (response.ok) {
+        await response.body?.cancel()
+        return { ok: true, state: 'healthy' }
+      }
+      lastStatus = response.status
+      await response.body?.cancel()
+      if (!isRetryableUpstreamStatus(response.status)) break
+    } catch (error) {
+      lastError = error instanceof Error ? error.name : 'network_error'
+    }
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+
+  console.error('HIVE login wake/readiness request failed', {
+    request_id: requestId,
+    ...(lastStatus ? { status: lastStatus } : {}),
+    ...(lastError ? { error: lastError } : {}),
+  })
+  return { ok: false, state: 'down' }
+}
+
 async function releaseServiceIfOwned(
   env: Env,
-  service: LifecycleService,
   owned: boolean,
   requestId: string,
 ): Promise<'paused' | 'not-owned' | 'failed'> {
   if (!owned) return 'not-owned'
-  if (await requestKoyebPower(env, service, 'pause', requestId)) return 'paused'
-  return await getKoyebState(env, service) === 'standby' ? 'paused' : 'failed'
+  if (await requestKoyebPower(env, 'pause', requestId)) return 'paused'
+  return await getKoyebState(env) === 'standby' ? 'paused' : 'failed'
 }
 
 async function releaseSessionServices(env: Env, session: SessionPayload | null, requestId: string): Promise<{ aims: string; hive: string }> {
-  const aims = await releaseServiceIfOwned(env, 'AIMS', Boolean(session?.aims_owner), requestId)
-  const hive = await releaseServiceIfOwned(env, 'HIVE', Boolean(session?.hive_owner), requestId)
+  const aims = await releaseServiceIfOwned(env, Boolean(session?.aims_owner), requestId)
+  const hive = session?.hive_owner ? 'automatic-idle' : 'not-owned'
   return { aims, hive }
 }
 
@@ -531,13 +568,12 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     try { await clearLoginFailures(env, request) } catch {
       return errorResponse('login_rate_limiter_unavailable', 'Login protection is temporarily unavailable.', 503, requestId)
     }
-    const hiveLifecycle = await ensureServiceAwake(env, 'HIVE', requestId)
+    const hiveLifecycle = await wakeHiveForLogin(env, requestId)
     if (!hiveLifecycle.ok) {
-      return errorResponse('hive_wake_failed', 'HIVE could not be resumed. Try again shortly.', 503, requestId)
+      return errorResponse('hive_wake_failed', 'HIVE is not ready yet. Try again shortly.', 503, requestId)
     }
-    const aimsLifecycle = await ensureServiceAwake(env, 'AIMS', requestId)
+    const aimsLifecycle = await ensureServiceAwake(env, requestId)
     if (!aimsLifecycle.ok) {
-      if (hiveLifecycle.owner) await releaseServiceIfOwned(env, 'HIVE', true, requestId)
       return errorResponse('aims_wake_failed', 'AIMS could not be resumed. Try again shortly.', 503, requestId)
     }
     const ttlSeconds = parseSessionTtl(env.HIVE_UI_SESSION_TTL_SECONDS)
@@ -546,7 +582,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       sessionSecret,
       ttlSeconds,
       idleTimeoutSeconds,
-      hiveLifecycle.owner,
+      false,
       aimsLifecycle.owner,
     )
     return jsonResponse(

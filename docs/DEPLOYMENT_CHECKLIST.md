@@ -28,7 +28,6 @@ HIVE_API_BASE_URL             variable: live HIVE Koyeb HTTPS origin
 AIMS_API_BASE_URL             variable: live AIMS Koyeb HTTPS origin
 HIVE_UI_SESSION_TTL_SECONDS   variable: 43200
 HIVE_UI_IDLE_TIMEOUT_SECONDS  variable: 1800
-KOYEB_SERVICE_ID_HIVE         variable: live HIVE Koyeb service ID
 KOYEB_SERVICE_ID_AIMS         variable: live AIMS Koyeb service ID
 HIVE_COMMS_ACTOR              variable: hive-owner
 HIVE_COMMS_ROLE               variable: admin
@@ -40,7 +39,7 @@ HIVE_GITHUB_RISK_APPROVALS_ENABLED variable: keep false until owner acceptance b
 HIVE_GITHUB_OWNER_LOGIN        variable: exact owner login allowed to review governed PRs
 HIVE_GITHUB_OAUTH_CLIENT_ID    variable: OAuth App client ID (public-repository scope only)
 HIVE_GITHUB_OAUTH_CLIENT_SECRET secret: OAuth App client secret
-KOYEB_TOKEN                   secret: Koyeb service-control token
+KOYEB_TOKEN                   secret: Koyeb AIMS lifecycle-control token
 HIVE_COMMS_HANDOFF_SECRET     required secret: independent HIVE handoff-signing key
 TEXTBEE_WEBHOOK_SECRET        secret: TextBee webhook signing secret (20+ characters)
 AIMS_ADMIN_TOKEN              secret: matches AIMS `AIMS_API_KEY`
@@ -56,6 +55,8 @@ HIVE_UI_IDLE_TIMEOUT_SECONDS=1800
 The absolute session TTL supports 900 to 86400 seconds. Idle timeout supports 300 to 7200 seconds. Rotating `HIVE_UI_ACCESS_KEY` does not invalidate existing sessions because session and handoff signing use independent mandatory secrets. Missing dedicated signing secrets fail closed rather than falling back to the access key.
 
 The GitHub high-risk review queue is independently disabled in the HIVE backend (`GITHUB_RISK_APPROVALS_ENABLED=false`) and in the Worker (`HIVE_GITHUB_RISK_APPROVALS_ENABLED=false`). Do not enable either flag until the non-production end-to-end acceptance in `OPS_ACTION_BOUNDARY.md` passes. Register the OAuth App callback as `https://<HIVE-UI-host>/api/auth/github/callback`; the app requests only `public_repo`. The OAuth client secret belongs only in Cloudflare Worker secrets. The OAuth token is held in an AES-GCM-encrypted, host-only, HTTP-only cookie in the browser that connected it, is never exposed to JavaScript or logs, and is not stored by HIVE. A valid same-origin HIVE login remains required to use it.
+
+For production cost control, configure HIVE in Koyeb as a publicly exposed Standard CPU service with Scale-to-Zero enabled and minimum instances set to zero. Keep `/readyz` as its HTTP health check. The Worker sends this unauthenticated readiness request after validating the UI key, so no Koyeb token or HIVE service ID is needed for the HIVE wake-up.
 
 Configure Preview values separately only when preview deployments need working backend access. Do not expose production credentials to untrusted branch previews.
 
@@ -146,11 +147,11 @@ Expected results:
 8. Open `/chat`, send a short Auto route message and confirm streaming persists.
 9. Open `/files`, upload a small text file and use the shared file-chat flow.
 10. In a controlled canary/staging check, confirm failed logins are recorded by `LOGIN_RATE_LIMITER`, the fifth failure returns HTTP 429 with `Retry-After`, and an unavailable limiter produces fail-closed HTTP 503 rather than allowing login.
-11. Sign out and confirm the session cookie is cleared and HIVE returns to standby when the UI session woke it.
-12. Log in again and confirm HIVE and AIMS are automatically resumed without manual Wake/Sleep controls.
-13. Log out and confirm each service is paused only if the UI session woke it; services already active for MAST must remain untouched.
+11. Sign out and confirm the session cookie is cleared.
+12. Log in again and confirm the Worker requests HIVE `/readyz` and HIVE wakes from Scale-to-Zero; confirm AIMS is automatically resumed without manual Wake/Sleep controls.
+13. Log out and confirm HIVE returns to sleep through its Koyeb idle policy. AIMS is paused only if the UI session woke it; services already active for MAST must remain untouched.
 14. Confirm genuine clicks/typing/scrolling keep the session active while background polling alone does not.
-15. Confirm 30 minutes of no user interaction signs the UI out and returns UI-owned HIVE uptime to standby.
+15. Confirm 30 minutes of no user interaction signs the UI out; HIVE still follows Koyeb's configured idle policy.
 16. Confirm `/api/v1/...` requests without the cookie return `401` with `x-hive-auth-state: session-invalid`.
 17. Confirm unknown proxy paths return `404` and do not reach Koyeb.
 18. Check one mobile-width and one desktop-width layout.
