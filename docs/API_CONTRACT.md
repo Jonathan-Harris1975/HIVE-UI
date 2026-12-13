@@ -196,3 +196,23 @@ POST /v1/execution-reviews/{id}/decision
 ```
 
 The UI creates plans, previews and review decisions. When the backend reports `execution_adapters_enabled:true`, an approved review can move to an allow-listed production handoff; approval still does not auto-run repository mutations or background jobs.
+
+
+## Revision-bound GitHub reviews
+
+The authenticated gateway admits exactly these methods and paths (beneath `/api`):
+
+- `GET /v1/github-approvals?include_read_only=true` returns the current review queue.
+- `GET /v1/github-approvals/detail?repository=OWNER/REPO&number=N` returns the server-persisted review snapshot for that current PR revision.
+- `GET /v1/github-approvals/audit?limit=50` returns durable decisions and independently reconciled merge/deployment outcomes.
+- `POST /v1/github-approvals/decision` submits a decision against an exact snapshot.
+
+The detail envelope is `{ok, detail}`. Version 1 binds repository, PR number, head SHA, base SHA and repository-local policy version to a persisted `snapshot_id` and `snapshot_expires_at`. It includes changed files, checks, statuses, reviews, risk reasons, impact, rollback and explicit unavailable or blocking reasons. The page enables confirmation only for matching, unexpired, eligible evidence. The backend rechecks the saved snapshot, current head/base and policy immediately before the GitHub action.
+
+A decision includes `repository`, `number`, `expected_head_sha`, `expected_base_sha`, `expected_policy_version`, `review_snapshot_id`, `decision`, `note` and `idempotency_key`. Browser retry identity binds repository, PR, head, base, policy and decision; refreshing an otherwise identical snapshot does not create a new intent. An uncertain submission reuses that identity for reconciliation. A changed base or policy requires fresh evidence and a distinct intent.
+
+Audit items expose `outcome.decision`, `outcome.merge`, `outcome.deployment` and `outcome.evidence` separately. A recorded approval is never displayed as deployed success. An expired or invalidated receipt remains historical evidence and cannot restore current approval. The actual merge revision is distinct from the reviewed PR head, and a successful deployment requires evidence for the resulting revision. Reloading the page restores outcomes from the backend rather than a browser-only submission flag.
+
+While a recorded outcome is queued or awaiting deployment evidence, the page performs at most six reads fifteen seconds apart. This read-only reconciliation does not extend the login idle timeout or start another scheduler. Failed reads preserve the last displayed history with a freshness warning. A manual refresh restarts the bounded observation window.
+
+The new detail route retains the existing signed session, owner authorisation, same-origin and header-sanitisation boundaries. It does not expose a general GitHub proxy. Owner grants remain encrypted in the backend and are never returned to browser storage.

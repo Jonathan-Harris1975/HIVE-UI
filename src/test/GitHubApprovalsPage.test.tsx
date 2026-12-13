@@ -1,9 +1,10 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }))
-vi.mock('../lib/api', () => ({ apiFetch }))
+const { apiFetch, evidenceFetch } = vi.hoisted(() => ({ apiFetch: vi.fn(), evidenceFetch: vi.fn() }))
+vi.mock('../lib/api', () => ({ apiFetch: (...args: [string, RequestInit?]) =>
+  /\/github-approvals\/(detail|audit)/.test(args[0]) ? evidenceFetch(...args) : apiFetch(...args) }))
 
 import { GitHubApprovalsPage } from '../pages/GitHubApprovalsPage'
 
@@ -17,6 +18,24 @@ afterEach(() => {
 describe('GitHub high-risk review page', () => {
   beforeEach(() => {
     apiFetch.mockReset()
+    evidenceFetch.mockReset()
+    evidenceFetch.mockImplementation(async (path: string) => {
+      if (path.includes('/detail?')) {
+        const index = apiFetch.mock.calls.findLastIndex(([request]) => request === '/v1/github-approvals?include_read_only=true')
+        const current = index >= 0 ? (await apiFetch.mock.results[index].value).items[0] : item
+        return { ok: true, detail: detailFor(current) }
+      }
+      const index = apiFetch.mock.calls.findLastIndex(([request]) => request === '/v1/github-approvals/decision')
+      if (index < 0) return { ok: true, items: [] }
+      const result = await Promise.resolve(apiFetch.mock.results[index].value).catch(() => null)
+      if (!result?.ok || !result.audit_id || !result.review_id) return { ok: true, items: [] }
+      const request = JSON.parse(apiFetch.mock.calls[index][1].body)
+      return { ok: true, items: [{ id: result.audit_id, metadata: {
+        repository: request.repository, pull_request: request.number, head_sha: request.expected_head_sha,
+        authenticated_actor: 'owner', decision: request.decision,
+      }, outcome: result.outcome || { decision: { state: request.decision === 'approve' ? 'approved' : 'rejected', currently_valid: request.decision === 'approve' },
+        merge: { state: 'blocked' }, deployment: { state: 'awaiting_evidence' }, evidence: { state: 'current' } } }] }
+    })
   })
 
   it('keeps the review queue and OAuth connect action disabled before acceptance', async () => {
@@ -69,6 +88,14 @@ describe('GitHub high-risk review page', () => {
   const connected = { ok: true, enabled: true, connected: true, actor: 'owner' }
   const queue = { ok: true, items: [item] }
   const envelope = (decision: string) => ({ ok: true, decision, audit_id: 'github-pr-review:fixture', review_id: 4 })
+  const detailFor = (current = item) => ({
+    schema_version: 1, repository: current.repository, number: current.number, head_sha: current.head_sha,
+    base_sha: 'b'.repeat(40), snapshot_id: 'review-fixture', snapshot_expires_at: new Date(Date.now() + 600_000).toISOString(),
+    observed_at: new Date().toISOString(), risk: { status: 'current', risk: 'high', policy_version: 'policy-v1', reason: 'Sensitive deployment path' },
+    changed_paths: [{ path: 'backend/app/example.py', status: 'modified', additions: 2, deletions: 1 }],
+    checks: [{ name: 'ci-gate', conclusion: 'success', head_sha: current.head_sha, app: 'github-actions' }],
+    eligible_for_decision: true, evidence_state: 'current', blocked_reasons: [],
+  })
 
   it('confirms one exact-head approval and says repository automation handles the merge', async () => {
     apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
@@ -88,9 +115,10 @@ describe('GitHub high-risk review page', () => {
     const options = apiFetch.mock.calls.find(([path]) => path === '/v1/github-approvals/decision')?.[1]
     expect(JSON.parse(options.body)).toMatchObject({
       expected_head_sha: item.head_sha, decision: 'approve',
+      expected_base_sha: 'b'.repeat(40), expected_policy_version: 'policy-v1', review_snapshot_id: 'review-fixture',
       note: 'Approved by the owner through HIVE for this exact commit.',
     })
-    expect(screen.getByRole('button', { name: /^approve$/i })).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('button', { name: /^approve$/i })).toBeDisabled())
     expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(1)
   })
 
@@ -223,5 +251,186 @@ describe('GitHub high-risk review page', () => {
     const calls = apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')
     expect(calls).toHaveLength(2)
     expect(JSON.parse(calls[0][1].body)).toEqual(JSON.parse(calls[1][1].body))
+  })
+
+  it('keeps confirmation disabled until matching revision-bound evidence arrives', async () => {
+    let resolveDetail!: (value: unknown) => void
+    evidenceFetch.mockImplementation((path: string) => path.includes('/detail?')
+      ? new Promise(resolve => { resolveDetail = resolve }) : Promise.resolve({ ok: true, items: [] }))
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    expect(screen.getByRole('button', { name: /confirm approval/i })).toBeDisabled()
+    resolveDetail({ ok: true, detail: detailFor() })
+    await waitFor(() => expect(screen.getByRole('button', { name: /confirm approval/i })).toBeEnabled())
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(0)
+  })
+
+  it.each(['wrong_head', 'missing_policy', 'expired', 'blocked'])('does not approve %s evidence', async (kind) => {
+    const detail = detailFor()
+    if (kind === 'wrong_head') detail.head_sha = 'c'.repeat(40)
+    if (kind === 'missing_policy') detail.risk.policy_version = ''
+    if (kind === 'expired') detail.snapshot_expires_at = new Date(Date.now() - 1000).toISOString()
+    if (kind === 'blocked') detail.eligible_for_decision = false
+    evidenceFetch.mockImplementation(async (path: string) => path.includes('/detail?') ? { ok: true, detail } : { ok: true, items: [] })
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    expect(screen.getByRole('button', { name: /confirm approval/i })).toBeDisabled()
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(0)
+  })
+
+  it('loads durable history after reload and keeps merged separate from failed deployment', async () => {
+    const history = { ok: true, items: [{ id: 'old-receipt', metadata: {
+      repository: 'owner/HIVE', pull_request: 6, head_sha: 'd'.repeat(40), authenticated_actor: 'owner',
+    }, outcome: { decision: { state: 'expired', currently_valid: false }, merge: { state: 'merged', sha: 'e'.repeat(40) },
+      deployment: { state: 'failed', revision: 'e'.repeat(40), reason: 'Exact release smoke failed' }, evidence: { state: 'current' } } }] }
+    evidenceFetch.mockResolvedValue(history)
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce({ ok: true, items: [] })
+    const first = render(<GitHubApprovalsPage />)
+    expect(await screen.findByText('Exact release smoke failed')).toBeInTheDocument()
+    expect(screen.getByText('merged')).toBeInTheDocument()
+    expect(screen.getByText('expired')).toBeInTheDocument()
+    first.unmount()
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce({ ok: true, items: [] })
+    render(<GitHubApprovalsPage />)
+    expect(await screen.findByText('Exact release smoke failed')).toBeInTheDocument()
+    expect(screen.getByText('No open high-risk PRs found')).toBeInTheDocument()
+  })
+
+  it('does not label an idempotent historical replay as a currently valid approval', async () => {
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce({ ...envelope('approve'), replayed: true, outcome: { decision: { state: 'superseded', currently_valid: false } } })
+      .mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    await user.click(screen.getByRole('button', { name: /confirm approval/i }))
+    expect(await screen.findByText(/historical decision found/i)).toBeInTheDocument()
+    expect(screen.queryByText(/GitHub approval recorded/i)).not.toBeInTheDocument()
+  })
+
+  it('protects a decision against repeated clicks while the response is unresolved', async () => {
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue).mockImplementationOnce(() => new Promise(() => {}))
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    await user.dblClick(screen.getByRole('button', { name: /confirm approval/i }))
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(1)
+  })
+
+  it('restores the exact custom-note intent after an uncertain response and reload', async () => {
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockRejectedValueOnce(new Error('Response lost after GitHub accepted the review'))
+      .mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce(envelope('request_changes'))
+      .mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+    let detailNumber = 0
+    evidenceFetch.mockImplementation(async (path: string) => path.includes('/detail?')
+      ? { ok: true, detail: { ...detailFor(), snapshot_id: `snapshot-${++detailNumber}` } }
+      : { ok: true, items: [] })
+    const user = userEvent.setup()
+    const first = render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^request changes$/i }))
+    await user.type(screen.getByRole('textbox', { name: /reason/i }), 'Retain the original scanner before merging.')
+    await user.click(screen.getByRole('button', { name: /confirm request changes/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/response lost/i)
+    const original = JSON.parse(apiFetch.mock.calls.find(([path]) => path === '/v1/github-approvals/decision')![1].body)
+    first.unmount()
+
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^request changes$/i }))
+    const reason = screen.getByRole('textbox', { name: /reason/i })
+    await waitFor(() => expect(reason).toHaveValue(original.note))
+    expect(reason).toHaveAttribute('readonly')
+    await user.type(reason, 'Changed note must not create a new intent.')
+    await user.click(screen.getByRole('button', { name: /confirm request changes/i }))
+    await screen.findByText(/requested changes on owner\/hive#7/i)
+    const calls = apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')
+    expect(calls).toHaveLength(2)
+    expect(JSON.parse(calls[1][1].body)).toEqual(original)
+    expect(detailNumber).toBe(2)
+  })
+
+  it.each(['expired', 'superseded'])('allows an explicit fresh approval after the original intent is authoritatively %s', async (state) => {
+    const original = {
+      repository: item.repository, number: item.number, expected_head_sha: item.head_sha,
+      expected_base_sha: 'b'.repeat(40), expected_policy_version: 'policy-v1', review_snapshot_id: 'older-snapshot',
+      decision: 'approve', note: 'Original approval note', idempotency_key: 'original-intent-key-123',
+    }
+    const storageKey = `hive.github-review.pending:${item.repository}#${item.number}:${item.head_sha}:${original.expected_base_sha}:policy-v1:approve`
+    window.sessionStorage.setItem(storageKey, JSON.stringify(original))
+    evidenceFetch.mockImplementation(async (path: string) => path.includes('/detail?') ? { ok: true, detail: detailFor() } : {
+      ok: true, items: [{ id: `github-pr-review:${original.idempotency_key}`, metadata: {
+        repository: item.repository, pull_request: item.number, head_sha: item.head_sha,
+        base_sha: original.expected_base_sha, policy_version: original.expected_policy_version,
+        note: original.note, decision: 'approve', state: 'submitted', github_review_verified: true,
+      }, outcome: { decision: { state, currently_valid: false }, evidence: { state: 'current' } } }],
+    })
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockImplementationOnce(async (_path: string, init: RequestInit) => {
+        const intent = JSON.parse(String(init.body))
+        return { ...envelope('approve'), audit_id: `github-pr-review:${intent.idempotency_key}`,
+          outcome: { decision: { state: 'approved', currently_valid: true } } }
+      })
+      .mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await screen.findByText(state)
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: /^approve$/i }))
+    await user.click(screen.getByRole('button', { name: /confirm approval/i }))
+    await screen.findByText(/approved owner\/hive#7/i)
+    const request = JSON.parse(apiFetch.mock.calls.find(([path]) => path === '/v1/github-approvals/decision')![1].body)
+    expect(request.idempotency_key).not.toBe(original.idempotency_key)
+    expect(request.review_snapshot_id).toBe('review-fixture')
+    expect(request.note).toBe('Approved by the owner through HIVE for this exact commit.')
+    expect(window.sessionStorage.getItem(storageKey)).toBeNull()
+  })
+
+  it('does not retire an unresolved original intent because another receipt for the same head expired', async () => {
+    const original = {
+      repository: item.repository, number: item.number, expected_head_sha: item.head_sha,
+      expected_base_sha: 'b'.repeat(40), expected_policy_version: 'policy-v1', review_snapshot_id: 'original-snapshot',
+      decision: 'approve', note: 'Original unresolved intent', idempotency_key: 'unresolved-intent-key-123',
+    }
+    window.sessionStorage.setItem(`hive.github-review.pending:${item.repository}#${item.number}:${item.head_sha}:${original.expected_base_sha}:policy-v1:approve`, JSON.stringify(original))
+    evidenceFetch.mockImplementation(async (path: string) => path.includes('/detail?') ? { ok: true, detail: detailFor() } : {
+      ok: true, items: [{ id: 'github-pr-review:different-intent', metadata: {
+        repository: item.repository, pull_request: item.number, head_sha: item.head_sha,
+        base_sha: original.expected_base_sha, policy_version: 'policy-v1', decision: 'approve',
+        note: original.note, state: 'submitted', github_review_verified: true,
+      }, outcome: { decision: { state: 'expired', currently_valid: false } } }],
+    })
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue).mockImplementationOnce(() => new Promise(() => {}))
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    await user.click(screen.getByRole('button', { name: /confirm approval/i }))
+    const request = JSON.parse(apiFetch.mock.calls.find(([path]) => path === '/v1/github-approvals/decision')![1].body)
+    expect(request).toEqual(original)
+  })
+
+  it('replaces expired cached evidence before opening a fresh confirmation', async () => {
+    let detailNumber = 0
+    let resolveFresh!: (value: unknown) => void
+    evidenceFetch.mockImplementation((path: string) => {
+      if (!path.includes('/detail?')) return Promise.resolve({ ok: true, items: [] })
+      if (++detailNumber === 1) return Promise.resolve({ ok: true, detail: { ...detailFor(), snapshot_expires_at: new Date(Date.now() - 1000).toISOString() } })
+      return new Promise(resolve => { resolveFresh = resolve })
+    })
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^review evidence$/i }))
+    await screen.findByText(/review snapshot expires/i)
+    await user.click(screen.getByRole('button', { name: /^approve$/i }))
+    expect(screen.getByRole('button', { name: /confirm approval/i })).toBeDisabled()
+    resolveFresh({ ok: true, detail: detailFor() })
+    await waitFor(() => expect(screen.getByRole('button', { name: /confirm approval/i })).toBeEnabled())
+    expect(screen.queryByText(/this review snapshot has expired/i)).not.toBeInTheDocument()
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(0)
   })
 })

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import base64
+import hashlib
 import math
 import os
 import re
@@ -13,11 +15,35 @@ import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
+from pathlib import Path
 
 API = "https://api.github.com"
 CHECK_NAME = "Trusted autonomy admission"
 CHECKS_APP_SLUG = "github-actions"
 NATIVE_HANDOFF_PENDING = "Waiting for verified GitHub native auto-merge request"
+
+_CLASSIFICATIONS: dict[tuple[int, str], dict[str, Any]] = {}
+
+
+def record_risk_classification(pr: dict[str, Any], *, kind: str, eligibility: str,
+                               reason: str, paths: list[str]) -> None:
+    """Report the existing local decision without changing any admission gate."""
+    number, sha = int(pr["number"]), str(pr.get("head", {}).get("sha", ""))
+    files = ("trusted_automation.py", "routine_action_admission.py", "routine_dependency_admission.py")
+    root = Path(__file__).resolve().parent
+    policy = hashlib.sha256()
+    for name in files:
+        policy.update(name.encode())
+        policy.update((root / name).read_bytes())
+    policy.update(os.environ.get("REQUIRED_WORKFLOWS", "").encode())
+    _CLASSIFICATIONS[(number, sha)] = {
+        "schema_version": 1, "repository_slug": os.environ.get("REPO") or os.environ.get("GITHUB_REPOSITORY"),
+        "pr_number": number, "head_sha": sha, "base_sha": pr.get("base", {}).get("sha"),
+        "policy_version": policy.hexdigest(), "eligibility": eligibility,
+        "risk": "high" if eligibility == "required_owner" else "routine" if kind == "renovate" else "low_or_medium",
+        "reason": reason, "risk_paths": paths[:100],
+        "operation_type": "dependency_update" if kind == "renovate" else "repair" if kind in {"kilo", "cto", "carrier"} else "unclassified",
+    }
 
 
 def _retry_delay(
@@ -117,6 +143,12 @@ def set_admission_check(
     if conclusion == "pending" and summary != NATIVE_HANDOFF_PENDING:
         raise ValueError("Only a staged native handoff can mark admission pending")
 
+    evidence_summary = summary
+    classification = _CLASSIFICATIONS.get((number, sha))
+    if classification:
+        encoded = base64.b64encode(json.dumps(classification, sort_keys=True, separators=(",", ":")).encode()).decode()
+        evidence_summary = summary[:48000] + f"\n\n<!-- maintenance-classification-v1:{encoded} -->"
+
     repo = os.environ["REPO"]
     encoded_name = urllib.parse.quote(CHECK_NAME, safe="")
     runs = _request(
@@ -144,7 +176,7 @@ def set_admission_check(
             "title": NATIVE_HANDOFF_PENDING if conclusion == "pending" else (
                 "Trusted admission verified" if conclusion == "success" else "Trusted admission withheld"
             ),
-            "summary": summary[:65000],
+            "summary": evidence_summary[:65000],
         },
     }
     if conclusion != "pending":
