@@ -33,13 +33,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null)
 const DEFAULT_IDLE_TIMEOUT_SECONDS = 1_800
 const ACTIVITY_HEARTBEAT_MIN_MS = 60_000
-const HEALTH_WARMUP_ATTEMPTS = 18
-const HEALTH_WARMUP_DELAY_MS = 2_000
 const ACTIVITY_STORAGE_KEY = 'hive-ui-last-user-activity'
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms))
-}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('checking')
@@ -92,19 +86,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null)
   }, [])
 
-  const waitForHiveHealth = useCallback(async () => {
-    let lastError: unknown = null
-    for (let attempt = 0; attempt < HEALTH_WARMUP_ATTEMPTS; attempt += 1) {
-      try {
-        await refreshHealth()
-        return
-      } catch (caught) {
-        lastError = caught
-        if (attempt < HEALTH_WARMUP_ATTEMPTS - 1) await delay(HEALTH_WARMUP_DELAY_MS)
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error('HIVE did not become ready in time.')
-  }, [refreshHealth])
 
   const login = useCallback(async (accessKey: string) => {
     const cleanKey = accessKey.trim()
@@ -124,12 +105,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       lastServerActivityRef.current = Date.now()
       scheduleIdleLogout(appliedIdleTimeout)
 
-      try {
-        await waitForHiveHealth()
-      } catch (caught) {
-        const message = caught instanceof Error ? caught.message : 'HIVE could not be reached.'
-        setError(message)
-      }
+      // The Worker has already waited for HIVE readiness before issuing this session.
+      // Refresh the dashboard health signal in the background so a second probe
+      // cannot extend the bounded login wake window.
+      void refreshHealth().catch((caught) => {
+        setError(caught instanceof Error ? caught.message : 'HIVE could not be reached.')
+      })
     } catch (caught) {
       clearDevSession()
       const message = caught instanceof Error ? caught.message : 'HIVE access could not be verified.'
@@ -137,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStatus('signed-out')
       throw caught
     }
-  }, [scheduleIdleLogout, waitForHiveHealth])
+  }, [refreshHealth, scheduleIdleLogout])
 
   useEffect(() => {
     const handleUnauthorised = () => clearLocalAuthState()

@@ -80,6 +80,7 @@ interface LoginAttempt {
 const UI_VERSION = HIVE_UI_VERSION
 const LOGIN_WINDOW_MS = 10 * 60 * 1000
 const LOGIN_MAX_FAILURES = 5
+const HIVE_LOGIN_WAKE_TIMEOUT_MS = 95_000
 
 const REQUEST_HEADER_DENYLIST = new Set([
   'accept-encoding',
@@ -319,34 +320,47 @@ async function wakeHiveForLogin(env: Env, requestId: string): Promise<{ ok: bool
     console.error('HIVE login wake failed: backend origin is not configured', { request_id: requestId })
     return { ok: false, state: 'down' }
   }
+
   const readyUrl = new URL('/readyz', backend)
-  const timeoutMs = Math.min(backendTimeoutMs(env.HIVE_API_TIMEOUT_MS), 15_000)
+  const deadline = Date.now() + HIVE_LOGIN_WAKE_TIMEOUT_MS
+  const probeTimeoutMs = backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)
+  let retryDelayMs = 500
+  let attempts = 0
   let lastStatus: number | undefined
   let lastError: string | undefined
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  while (Date.now() < deadline) {
+    const remainingMs = deadline - Date.now()
+    attempts += 1
     try {
       const response = await fetch(readyUrl.toString(), {
         method: 'GET',
         headers: { accept: 'application/json', 'cache-control': 'no-store' },
         cache: 'no-store',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.min(probeTimeoutMs, remainingMs)),
       })
       if (response.ok) {
         await response.body?.cancel()
         return { ok: true, state: 'healthy' }
       }
+
       lastStatus = response.status
       await response.body?.cancel()
-      if (!isRetryableUpstreamStatus(response.status)) break
+      if (!isRetryableUpstreamStatus(response.status) && response.status !== 429) break
     } catch (error) {
       lastError = error instanceof Error ? error.name : 'network_error'
     }
-    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 500))
+
+    const timeLeftMs = deadline - Date.now()
+    if (timeLeftMs <= 0) break
+    await new Promise((resolve) => setTimeout(resolve, Math.min(retryDelayMs, timeLeftMs)))
+    retryDelayMs = Math.min(retryDelayMs * 2, 5_000)
   }
 
   console.error('HIVE login wake/readiness request failed', {
     request_id: requestId,
+    attempts,
+    elapsed_ms: HIVE_LOGIN_WAKE_TIMEOUT_MS - Math.max(0, deadline - Date.now()),
     ...(lastStatus ? { status: lastStatus } : {}),
     ...(lastError ? { error: lastError } : {}),
   })
