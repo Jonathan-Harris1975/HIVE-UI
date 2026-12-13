@@ -80,6 +80,7 @@ interface LoginAttempt {
 const UI_VERSION = HIVE_UI_VERSION
 const LOGIN_WINDOW_MS = 10 * 60 * 1000
 const LOGIN_MAX_FAILURES = 5
+const HIVE_LOGIN_WAKE_TIMEOUT_MS = 95_000
 
 const REQUEST_HEADER_DENYLIST = new Set([
   'accept-encoding',
@@ -321,7 +322,7 @@ async function wakeHiveForLogin(env: Env, requestId: string): Promise<{ ok: bool
   }
 
   const readyUrl = new URL('/readyz', backend)
-  const deadline = Date.now() + 95_000
+  const deadline = Date.now() + HIVE_LOGIN_WAKE_TIMEOUT_MS
   const probeTimeoutMs = backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)
   let retryDelayMs = 500
   let attempts = 0
@@ -359,7 +360,7 @@ async function wakeHiveForLogin(env: Env, requestId: string): Promise<{ ok: bool
   console.error('HIVE login wake/readiness request failed', {
     request_id: requestId,
     attempts,
-    elapsed_ms: 95_000 - Math.max(0, deadline - Date.now()),
+    elapsed_ms: HIVE_LOGIN_WAKE_TIMEOUT_MS - Math.max(0, deadline - Date.now()),
     ...(lastStatus ? { status: lastStatus } : {}),
     ...(lastError ? { error: lastError } : {}),
   })
