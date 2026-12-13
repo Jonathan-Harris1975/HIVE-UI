@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, ExternalLink, GitPullRequest, LoaderCircle, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { apiFetch } from '../lib/api'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { GitHubOutcome, GitHubReviewEvidence, evidenceTime, type GitHubAuditItem, type GitHubDecisionOutcome, type GitHubReviewDetail } from '../components/GitHubReviewEvidence'
 
 interface GitHubReviewItem {
   repository: string
@@ -49,6 +50,7 @@ interface ReviewResult {
   error_code?: string
   message?: string
   detail?: string
+  outcome?: GitHubDecisionOutcome
 }
 
 type Decision = 'approve' | 'request_changes'
@@ -61,6 +63,18 @@ const DEFAULT_REVIEW_NOTE: Record<Decision, string> = {
 interface PendingReview {
   item: GitHubReviewItem
   decision: Decision
+}
+
+interface DecisionIntent {
+  repository: string
+  number: number
+  expected_head_sha: string
+  expected_base_sha: string
+  expected_policy_version: string
+  review_snapshot_id: string
+  decision: Decision
+  note: string
+  idempotency_key: string
 }
 
 function shortSha(value: string): string {
@@ -91,23 +105,57 @@ function exactReviewKey(item: GitHubReviewItem): string {
   return `${item.repository}#${item.number}@${item.head_sha}`
 }
 
-function pendingIdempotencyKey(item: GitHubReviewItem, decision: Decision, fallback: Record<string, string>): string {
-  const intent = `${item.repository}#${item.number}:${item.head_sha}:${decision}`
-  const storageKey = `hive.github-review.pending:${intent}`
+function intentStorageKey(item: GitHubReviewItem, detail: GitHubReviewDetail, decision: Decision): string {
+  const intent = `${item.repository}#${item.number}:${item.head_sha}:${detail.base_sha}:${detail.risk.policy_version}:${decision}`
+  return `hive.github-review.pending:${intent}`
+}
+
+function readDecisionIntent(key: string, fallback: Record<string, DecisionIntent>): DecisionIntent | undefined {
+  let raw: string | null
   try {
-    const existing = window.sessionStorage.getItem(storageKey)
-    if (existing) return existing
-    const created = crypto.randomUUID()
-    window.sessionStorage.setItem(storageKey, created)
-    return created
+    raw = window.sessionStorage.getItem(key)
   } catch {
-    return fallback[intent] || (fallback[intent] = crypto.randomUUID())
+    return fallback[key]
   }
+  if (!raw) return fallback[key]
+  let value: DecisionIntent
+  try { value = JSON.parse(raw) as DecisionIntent } catch { throw new Error('The saved review intent is incomplete. Reconcile the existing audit receipt before submitting another decision.') }
+  if (!value || typeof value !== 'object' || !/^[A-Za-z0-9_-]{16,80}$/.test(value.idempotency_key)
+    || typeof value.note !== 'string' || !value.note.trim() || value.note.length > 1000
+    || typeof value.review_snapshot_id !== 'string' || !value.review_snapshot_id
+    || !['approve', 'request_changes'].includes(value.decision)
+    || key !== `hive.github-review.pending:${value.repository}#${value.number}:${value.expected_head_sha}:${value.expected_base_sha}:${value.expected_policy_version}:${value.decision}`) {
+    throw new Error('The saved review intent does not match this revision. Reconcile the existing audit receipt before submitting another decision.')
+  }
+  return value
+}
+
+function saveDecisionIntent(key: string, intent: DecisionIntent, fallback: Record<string, DecisionIntent>) {
+  fallback[key] = intent
+  try { window.sessionStorage.setItem(key, JSON.stringify(intent)) } catch { /* Retain the original intent for this mounted session. */ }
+}
+
+function retireDecisionIntent(key: string, fallback: Record<string, DecisionIntent>) {
+  delete fallback[key]
+  try { window.sessionStorage.removeItem(key) } catch { /* An unavailable store cannot replace the in-memory receipt. */ }
+}
+
+function resolvedDecision(outcome?: GitHubDecisionOutcome): boolean {
+  return ['approved', 'rejected', 'expired', 'superseded'].includes(outcome?.decision?.state || '')
+}
+
+function resolvedIntentReceipt(history: GitHubAuditItem[], intent: DecisionIntent): boolean {
+  return history.some(row => row.id === `github-pr-review:${intent.idempotency_key}`
+    && row.metadata?.state === 'submitted' && row.metadata.github_review_verified === true
+    && row.metadata.repository === intent.repository && row.metadata.pull_request === intent.number
+    && row.metadata.head_sha === intent.expected_head_sha && row.metadata.base_sha === intent.expected_base_sha
+    && row.metadata.policy_version === intent.expected_policy_version && row.metadata.decision === intent.decision
+    && row.metadata.note === intent.note && resolvedDecision(row.outcome))
 }
 
 function staleReview(message: string, code?: string): boolean {
-  return /stale|head_changed|no_longer|base_changed/i.test(code ?? '')
-    || /head changed|no longer (open|labelled)|targeting main|do not retry|reconcile.*before retrying/i.test(message)
+  return /stale|head_changed|no_longer|base_changed|policy_changed|snapshot_expired/i.test(code ?? '')
+    || /head changed|no longer (open|labelled)|targeting main|do not retry|reconcile.*before retrying|policy.*changed|snapshot.*expired|refresh review details/i.test(message)
 }
 
 export function GitHubApprovalsPage() {
@@ -123,12 +171,40 @@ export function GitHubApprovalsPage() {
   const [reason, setReason] = useState('')
   const [reviewError, setReviewError] = useState<string | null>(null)
   const [reviewStale, setReviewStale] = useState(false)
-  const [submitted, setSubmitted] = useState<Record<string, Decision | undefined>>({})
+  const [pendingIntent, setPendingIntent] = useState<DecisionIntent | null>(null)
+  const [intentReady, setIntentReady] = useState(false)
+  const [details, setDetails] = useState<Record<string, GitHubReviewDetail>>({})
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [detailBusy, setDetailBusy] = useState<string | null>(null)
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const [history, setHistory] = useState<GitHubAuditItem[]>([])
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyReady, setHistoryReady] = useState(false)
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
   const [writeScope, setWriteScope] = useState<GitHubQueueResponse['write_scope']>()
   const reviewInFlight = useRef(false)
   const refreshSequence = useRef(0)
-  const fallbackIdempotencyKeys = useRef<Record<string, string>>({})
+  const fallbackIntents = useRef<Record<string, DecisionIntent>>({})
+  const restoredIntentKey = useRef<string | null>(null)
+  const detailController = useRef<AbortController | null>(null)
+  const historySequence = useRef(0)
+  const outcomePolls = useRef(0)
+
+  const refreshHistory = useCallback(async () => {
+    const sequence = ++historySequence.current
+    try {
+      const result = await apiFetch<{ ok: boolean; items?: GitHubAuditItem[]; message?: string; history_complete?: boolean }>('/v1/github-approvals/audit?limit=50')
+      if (sequence !== historySequence.current) return
+      if (!result.ok || !Array.isArray(result.items)) throw new Error(result.message || 'Recorded outcomes are unavailable.')
+      setHistory(result.items)
+      setHistoryReady(true)
+      setHistoryError(result.history_complete === false ? 'Showing the bounded recent history. Older outcomes remain in the audit records.' : null)
+    } catch (caught) {
+      if (sequence !== historySequence.current) return
+      setHistoryReady(false)
+      setHistoryError(caught instanceof Error ? caught.message : 'Recorded outcomes could not be refreshed.')
+    }
+  }, [])
 
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current
@@ -137,6 +213,11 @@ export function GitHubApprovalsPage() {
     setWriteScope(undefined)
     setQueueReady(false)
     setError(null)
+    setDetails({})
+    setDetailError(null)
+    detailController.current?.abort()
+    setDetailBusy(null)
+    outcomePolls.current = 0
     let checkedOwner = false
     try {
       const status = await apiFetch<GitHubOwnerStatus>('/auth/github/status')
@@ -145,6 +226,8 @@ export function GitHubApprovalsPage() {
       setOwner(status)
       if (status.enabled === false) {
         setItems([])
+        setHistory([])
+        setHistoryReady(false)
         return
       }
       const queue = await apiFetch<GitHubQueueResponse>('/v1/github-approvals?include_read_only=true')
@@ -158,6 +241,7 @@ export function GitHubApprovalsPage() {
         setQueueReady(true)
         setCheckedAt(queue.checked_at && Number.isFinite(Date.parse(queue.checked_at)) ? queue.checked_at : null)
       }
+      await refreshHistory()
     } catch (caught) {
       if (sequence !== refreshSequence.current) return
       if (!checkedOwner) setOwner(null)
@@ -166,9 +250,67 @@ export function GitHubApprovalsPage() {
     } finally {
       if (sequence === refreshSequence.current) setLoading(false)
     }
-  }, [])
+  }, [refreshHistory])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    void refresh()
+    return () => {
+      refreshSequence.current += 1
+      historySequence.current += 1
+      detailController.current?.abort()
+    }
+  }, [refresh])
+
+  useEffect(() => {
+    const awaitingOutcome = history.some(item => item.outcome?.merge?.state === 'queued'
+      || (item.outcome?.merge?.state === 'merged' && ['awaiting_evidence', 'running'].includes(item.outcome?.deployment?.state || '')))
+    if (!awaitingOutcome || !historyReady || pending || loading || outcomePolls.current >= 6) return
+    const timer = window.setTimeout(() => {
+      outcomePolls.current += 1
+      void refreshHistory()
+    }, 15_000)
+    return () => window.clearTimeout(timer)
+  }, [history, historyReady, pending, loading, refreshHistory])
+
+  const pendingDetail = pending ? details[exactReviewKey(pending.item)] : undefined
+  useEffect(() => {
+    if (!pending || !pendingDetail || detailBusy || !pendingDetail.risk?.policy_version) return
+    const key = intentStorageKey(pending.item, pendingDetail, pending.decision)
+    if (restoredIntentKey.current === key) return
+    try {
+      let intent = readDecisionIntent(key, fallbackIntents.current)
+      // A new explicit review may renew a resolved expired/superseded receipt.
+      // Unknown or partially persisted submissions must keep their original key
+      // and full body, including the note and original snapshot.
+      if (intent && historyReady && resolvedIntentReceipt(history, intent)) {
+        retireDecisionIntent(key, fallbackIntents.current)
+        intent = undefined
+      }
+      setPendingIntent(intent || null)
+      if (intent) setReason(intent.note)
+      setIntentReady(true)
+    } catch (caught) {
+      setIntentReady(false)
+      setReviewStale(true)
+      setReviewError(caught instanceof Error ? caught.message : 'The original review intent cannot be recovered.')
+    }
+    restoredIntentKey.current = key
+  }, [pending, pendingDetail, detailBusy, history, historyReady])
+
+  useEffect(() => {
+    if (!pendingDetail) return
+    const delay = Date.parse(pendingDetail.snapshot_expires_at) - Date.now()
+    const expire = () => {
+      setReviewStale(true)
+      setReviewError('This review snapshot has expired. Refresh review details before confirming.')
+    }
+    if (!Number.isFinite(delay) || delay <= 0) {
+      expire()
+      return
+    }
+    const timer = window.setTimeout(expire, delay)
+    return () => window.clearTimeout(timer)
+  }, [pendingDetail])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -214,6 +356,35 @@ export function GitHubApprovalsPage() {
     }
   }
 
+  async function loadDetail(item: GitHubReviewItem) {
+    detailController.current?.abort()
+    const controller = new AbortController()
+    detailController.current = controller
+    const key = exactReviewKey(item)
+    setDetails(current => { const copy = { ...current }; delete copy[key]; return copy })
+    setDetailBusy(key)
+    setDetailError(null)
+    try {
+      const query = new URLSearchParams({ repository: item.repository, number: String(item.number) })
+      const result = await apiFetch<{ ok: boolean; detail?: GitHubReviewDetail; message?: string }>(`/v1/github-approvals/detail?${query}`, { signal: controller.signal })
+      if (controller.signal.aborted) return
+      const detail = result.detail
+      if (!result.ok || !detail || detail.schema_version !== 1
+        || detail.repository !== item.repository || detail.number !== item.number
+        || detail.head_sha !== item.head_sha || !/^[0-9a-f]{40}$/i.test(detail.base_sha)
+        || !detail.snapshot_id || !Number.isFinite(Date.parse(detail.snapshot_expires_at))) {
+        throw new Error(result.message || 'Current review evidence does not match this PR head. Refresh the queue.')
+      }
+      setDetails(current => ({ ...current, [key]: detail }))
+    } catch (caught) {
+      if (controller.signal.aborted) return
+      setDetails(current => { const copy = { ...current }; delete copy[key]; return copy })
+      setDetailError(caught instanceof Error ? caught.message : 'Review evidence is unavailable.')
+    } finally {
+      if (!controller.signal.aborted) setDetailBusy(null)
+    }
+  }
+
   function openReview(item: GitHubReviewItem, decision: Decision) {
     if (!owner?.connected || item.review_in_hive !== true) return
     if (isOwnPullRequest(item, owner) && (decision !== 'approve' || writeScope !== 'governed')) return
@@ -221,6 +392,10 @@ export function GitHubApprovalsPage() {
     setReason('')
     setReviewError(null)
     setReviewStale(false)
+    setPendingIntent(null)
+    setIntentReady(false)
+    restoredIntentKey.current = null
+    void loadDetail(item)
   }
 
   const pendingStillCurrent = owner?.connected === true && pending !== null && items.some(
@@ -229,9 +404,16 @@ export function GitHubApprovalsPage() {
       && (!isOwnPullRequest(item, owner) || (pending.decision === 'approve' && writeScope === 'governed')),
   )
   const canConfirm = pendingStillCurrent && !reviewStale && !loading && owner?.connected === true && owner.enabled !== false
+    && pendingDetail?.eligible_for_decision === true && pendingDetail.risk?.status === 'current'
+    && Boolean(pendingDetail.risk.policy_version) && detailBusy === null && intentReady
 
   async function decide() {
-    if (!pending || !canConfirm || reviewInFlight.current) return
+    if (!pending || !pendingDetail || !canConfirm || reviewInFlight.current) return
+    if (Date.parse(pendingDetail.snapshot_expires_at) <= Date.now()) {
+      setReviewStale(true)
+      setReviewError('This review snapshot has expired. Refresh review details before confirming.')
+      return
+    }
     const { item, decision } = pending
     const key = `${item.repository}#${item.number}`
     const note = reason.trim() || DEFAULT_REVIEW_NOTE[decision]
@@ -239,18 +421,19 @@ export function GitHubApprovalsPage() {
     setBusy(`${key}:${decision}`)
     setReviewError(null)
     setNotice(null)
-    const idempotencyKey = pendingIdempotencyKey(item, decision, fallbackIdempotencyKeys.current)
     try {
+      const storageKey = intentStorageKey(item, pendingDetail, decision)
+      const intent = pendingIntent || readDecisionIntent(storageKey, fallbackIntents.current) || {
+        repository: item.repository, number: item.number, expected_head_sha: item.head_sha,
+        expected_base_sha: pendingDetail.base_sha, expected_policy_version: pendingDetail.risk.policy_version!,
+        review_snapshot_id: pendingDetail.snapshot_id, decision, note, idempotency_key: crypto.randomUUID(),
+      }
+      saveDecisionIntent(storageKey, intent, fallbackIntents.current)
+      setPendingIntent(intent)
+      setReason(intent.note)
       const result = await apiFetch<ReviewResult>('/v1/github-approvals/decision', {
         method: 'POST',
-        body: JSON.stringify({
-          repository: item.repository,
-          number: item.number,
-          expected_head_sha: item.head_sha,
-          decision,
-          note,
-          idempotency_key: idempotencyKey,
-        }),
+        body: JSON.stringify(intent),
       })
       if (!result.ok) {
         const message = result.message || result.detail || 'GitHub did not accept the owner review.'
@@ -265,8 +448,12 @@ export function GitHubApprovalsPage() {
         setReviewStale(true)
         return
       }
-      setSubmitted((current) => ({ ...current, [exactReviewKey(item)]: decision }))
-      setNotice(decision === 'approve'
+      if (result.audit_id === `github-pr-review:${intent.idempotency_key}` && resolvedDecision(result.outcome)) {
+        retireDecisionIntent(storageKey, fallbackIntents.current)
+      }
+      setNotice(result.replayed && result.outcome?.decision?.currently_valid !== true
+        ? `Historical decision found for ${key}. Its current validity, merge and deployment are shown in recorded outcomes.`
+        : decision === 'approve'
         ? `Approved ${key} at ${shortSha(item.head_sha)}. GitHub approval recorded. Repository automation handles the merge when all gates pass.`
         : `Requested changes on ${key} at ${shortSha(item.head_sha)}. GitHub review recorded.`)
       setPending(null)
@@ -391,7 +578,10 @@ export function GitHubApprovalsPage() {
         <div className="space-y-4">
           {items.map((item) => {
             const key = `${item.repository}#${item.number}`
-            const recordedDecision = submitted[exactReviewKey(item)]
+            const receipt = historyReady ? history.find(row => row.metadata?.repository === item.repository
+              && row.metadata.pull_request === item.number && row.metadata.head_sha === item.head_sha) : undefined
+            const recordedDecision = receipt?.outcome?.decision?.currently_valid === true ? 'approve'
+              : receipt?.outcome?.decision?.state === 'rejected' ? 'request_changes' : undefined
             const hasExactHead = /^[0-9a-f]{40}$/i.test(item.head_sha)
             const selfAuthored = isOwnPullRequest(item, owner)
             const gitHubOnly = item.review_in_hive !== true || (selfAuthored && writeScope !== 'governed')
@@ -415,6 +605,16 @@ export function GitHubApprovalsPage() {
                   </div>
                 </div>
                 {item.labels.length > 0 && <p className="mt-2 break-words text-xs text-slate-400">GitHub labels: {item.labels.join(', ')}</p>}
+                <button type="button" className="mt-3 text-sm text-cyan-200 underline underline-offset-4 hover:text-white"
+                  aria-expanded={expanded === key} onClick={() => {
+                    setExpanded(expanded === key ? null : key)
+                    if (expanded !== key) void loadDetail(item)
+                  }}>Review evidence</button>
+                {expanded === key && <section aria-label={`Review evidence for ${key}`} className="mt-3 rounded-xl border border-white/10 p-4">
+                  {detailBusy === exactReviewKey(item) ? <p role="status">Loading revision-bound review evidence…</p>
+                    : details[exactReviewKey(item)] ? <GitHubReviewEvidence detail={details[exactReviewKey(item)]} />
+                      : <p role="alert">{detailError || 'Review evidence is unavailable.'}</p>}
+                </section>}
                 {recordedDecision && (
                   <p className="mt-3 text-sm text-slate-300">
                     {recordedDecision === 'approve'
@@ -462,6 +662,21 @@ export function GitHubApprovalsPage() {
         </div>
       )}
 
+      {owner?.enabled !== false && <section aria-labelledby="github-outcomes-heading" className="space-y-4 rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:p-5">
+        <h2 id="github-outcomes-heading" className="text-lg font-medium text-white">Recorded decisions and outcomes</h2>
+        <p className="text-sm text-slate-300">Decisions remain here after a PR leaves the queue. Approval, protected merge and verified deployment have separate receipts.</p>
+        {historyError && <p role="alert" className="text-sm text-amber-100">{historyError} Previously loaded receipts may be stale.</p>}
+        {!history.length && <p className="text-sm text-slate-400">{historyReady ? 'No recorded owner decisions were found.' : 'Recorded outcomes have not been verified.'}</p>}
+        {history.map(row => <article key={row.id} className="space-y-3 rounded-xl border border-white/10 p-4">
+          <h3 className="break-words text-sm font-medium text-white">
+            {row.metadata?.repository ? `${row.metadata.repository}#${row.metadata.pull_request ?? '?'}` : row.title || 'Recorded owner decision'}
+          </h3>
+          <p className="break-all font-mono text-xs text-slate-400">Reviewed head: {row.metadata?.head_sha || 'unavailable'}</p>
+          <GitHubOutcome outcome={row.outcome} stale={!historyReady} />
+          <p className="text-xs text-slate-400">Decision by {row.metadata?.authenticated_actor || 'unverified actor'} · Recorded {evidenceTime(row.updated_at)}</p>
+        </article>)}
+      </section>}
+
       {pending && (
         <ConfirmDialog
           open
@@ -484,14 +699,22 @@ export function GitHubApprovalsPage() {
             onChange: (value) => setReason(value.slice(0, 1000)),
             placeholder: 'Tell the author what needs to change.',
             multiline: true,
+            readOnly: pendingIntent !== null,
           } : undefined}
         >
           <p><span className="font-semibold text-slate-100">Exact commit:</span> <code className="break-all">{pending.item.head_sha}</code></p>
+          {pendingIntent && <p role="status">
+            Reconcile the earlier submission using its original note and request identity.
+            Its saved intent remains unchanged until a verified receipt resolves it.
+          </p>}
+          {detailBusy ? <p role="status">Loading revision-bound review evidence…</p>
+            : pendingDetail ? <GitHubReviewEvidence detail={pendingDetail} />
+              : <p role="alert">{detailError || 'Review evidence is required before confirmation.'}</p>}
           <p>
             <span className="font-semibold text-slate-100">{isOwnPullRequest(pending.item, owner) ? 'HIVE audit note:' : 'GitHub review note:'}</span>{' '}
-            {reason.trim() || DEFAULT_REVIEW_NOTE[pending.decision]}
+            {pendingIntent?.note || reason.trim() || DEFAULT_REVIEW_NOTE[pending.decision]}
           </p>
-          {(!pendingStillCurrent || reviewStale) && (
+          {(!pendingStillCurrent || reviewStale || detailError || pendingDetail?.eligible_for_decision === false) && (
             <button
               type="button"
               className="text-cyan-200 underline underline-offset-4 hover:text-white"

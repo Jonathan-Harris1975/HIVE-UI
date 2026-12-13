@@ -15,6 +15,7 @@ export interface ConfirmDialogTextInput {
   placeholder?: string
   multiline?: boolean
   required?: boolean
+  readOnly?: boolean
 }
 
 interface ConfirmDialogProps {
@@ -38,9 +39,22 @@ interface ConfirmDialogProps {
 function focusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(
     container.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      'button:not([disabled]), [href], summary, input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ),
-  ).filter((element) => !element.hasAttribute('aria-hidden'))
+  ).filter((element) => {
+    if (element.getAttribute('tabindex') === '-1') return false
+    for (let ancestor: HTMLElement | null = element; ancestor; ancestor = ancestor.parentElement) {
+      const style = window.getComputedStyle(ancestor)
+      if (ancestor.hidden || ancestor.getAttribute('aria-hidden') === 'true'
+        || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false
+      if (ancestor.tagName === 'DETAILS' && !ancestor.hasAttribute('open')) {
+        const summary = Array.from(ancestor.children).find(child => child.tagName === 'SUMMARY')
+        if (!summary?.contains(element)) return false
+      }
+      if (ancestor === container) break
+    }
+    return true
+  })
 }
 
 export function ConfirmDialog({
@@ -95,9 +109,12 @@ export function ConfirmDialog({
       if (!busy) onCancel()
       return
     }
-    if (event.key === 'Enter' && !textInput?.multiline) {
+    if (event.key === 'Enter' && !event.defaultPrevented && !event.nativeEvent.isComposing && !textInput?.multiline) {
       const target = event.target as HTMLElement
-      if (target.tagName !== 'BUTTON' && !confirmDisabled && !busy && tone !== 'destructive') {
+      // Enter belongs to the focused evidence control. In particular, opening
+      // a review disclosure or following a receipt link must never approve it.
+      const interactive = target.closest('button, a[href], summary, input, textarea, select, [tabindex], [role="button"], [role="link"], [contenteditable]:not([contenteditable="false"])')
+      if (!interactive && !confirmDisabled && !busy && tone !== 'destructive') {
         event.preventDefault()
         onConfirm()
       }
@@ -178,6 +195,7 @@ export function ConfirmDialog({
                 onChange={(event) => textInput.onChange(event.target.value)}
                 placeholder={textInput.placeholder}
                 required={textInput.required}
+                readOnly={textInput.readOnly}
                 rows={4}
                 className={
                   "mt-2 w-full resize-y rounded-xl border border-white/8 bg-hive-canvas px-3 py-3 text-sm " +
@@ -190,6 +208,7 @@ export function ConfirmDialog({
                 onChange={(event) => textInput.onChange(event.target.value)}
                 placeholder={textInput.placeholder}
                 required={textInput.required}
+                readOnly={textInput.readOnly}
                 className="mt-2 h-11 w-full rounded-xl border border-white/8 bg-hive-canvas px-3 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-cyan-300/40"
               />
             )}

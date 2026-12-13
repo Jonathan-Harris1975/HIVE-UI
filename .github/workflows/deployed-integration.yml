@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 20
     env:
       EXPECTED_DEPLOYMENT_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.expected_deployment_sha }}
+      HIVE_APPROVAL_SCOPE_EVIDENCE_PATH: ${{ runner.temp }}/hive-approval-scope.json
     steps:
       - name: Validate exact deployment SHA
         env:
@@ -85,8 +86,21 @@ jobs:
           npm run test:e2e -- --grep "HIVE-UI deployed gateway"
       - name: Record deployed-integration attestation
         run: |
-          printf '{"repository":"%s","sha":"%s","workflow_run":"%s","event":"%s","status":"deployed-integration-green"}\n' \
-            "$GITHUB_REPOSITORY" "$EXPECTED_DEPLOYMENT_SHA" "$GITHUB_RUN_ID" "$GITHUB_EVENT_NAME" > deployed-integration-attestation.json
+          python3 - <<'PY'
+          import json, os
+          with open(os.environ["HIVE_APPROVAL_SCOPE_EVIDENCE_PATH"], encoding="utf-8") as source:
+              scope = json.load(source)
+          if (scope.get("schema_version") != 1 or scope.get("verified") is not True
+                  or scope.get("worker_source_sha") != os.environ["EXPECTED_DEPLOYMENT_SHA"]
+                  or scope.get("owner_journey_proof") is not False or scope.get("review_submitted") is not False):
+              raise SystemExit("Exact-release read-only approval scope evidence is missing or incompatible")
+          attestation = {"repository": os.environ["GITHUB_REPOSITORY"], "sha": os.environ["EXPECTED_DEPLOYMENT_SHA"],
+              "workflow_run": os.environ["GITHUB_RUN_ID"], "event": os.environ["GITHUB_EVENT_NAME"],
+              "status": "deployed-integration-green", "approval_scope": scope}
+          with open("deployed-integration-attestation.json", "w", encoding="utf-8") as output:
+              json.dump(attestation, output, sort_keys=True)
+              output.write("\n")
+          PY
       - name: Retain deployed-integration attestation
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

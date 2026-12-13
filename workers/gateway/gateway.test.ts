@@ -460,6 +460,40 @@ test('GitHub high-risk queue stays disabled until both sides have been accepted'
   expect(upstream).not.toHaveBeenCalled()
 })
 
+test('GitHub review detail uses the authenticated read lane and strips forged owner credentials', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true, detail: {} }))
+  const response = await gateway.fetch(new Request('https://hive.example/api/v1/github-approvals/detail?repository=owner%2FHIVE&number=7', {
+    headers: { origin: 'https://hive.example', cookie: sessionCookie(token, 3600), 'x-hive-github-owner-token': 'forged-browser-token' },
+  }), {
+    HIVE_GITHUB_RISK_APPROVALS_ENABLED: 'true', HIVE_UI_SESSION_SECRET: secret,
+    HIVE_ADMIN_TOKEN: 'test-only-admin-token', HIVE_API_BASE_URL: 'https://backend.example',
+  } as Parameters<typeof gateway.fetch>[1])
+  expect(response.status).toBe(200)
+  const [url, init] = upstream.mock.calls[0] as [URL | string, RequestInit]
+  expect(String(url)).toBe('https://backend.example/v1/github-approvals/detail?repository=owner%2FHIVE&number=7')
+  const headers = new Headers(init.headers)
+  expect(headers.get('authorization')).toBe('Bearer test-only-admin-token')
+  expect(headers.has('x-hive-github-owner-token')).toBe(false)
+  expect(headers.has('cookie')).toBe(false)
+})
+
+test.each([
+  ['detail', 'GET', 401], ['detail', 'POST', 403], ['detail/admin', 'GET', 403],
+  ['%64etail', 'GET', 403], ['detail', 'DELETE', 403],
+])('GitHub review detail boundary rejects %s %s without an authorised route/session', async (path, method, status) => {
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Must not reach upstream'))
+  const response = await gateway.fetch(new Request(`https://hive.example/api/v1/github-approvals/${path}`, {
+    method, headers: { origin: 'https://hive.example' },
+  }), {
+    HIVE_GITHUB_RISK_APPROVALS_ENABLED: 'true', HIVE_UI_SESSION_SECRET: 'test-only-session-signing-secret',
+    HIVE_ADMIN_TOKEN: 'test-only-admin-token', HIVE_API_BASE_URL: 'https://backend.example',
+  } as Parameters<typeof gateway.fetch>[1])
+  expect(response.status).toBe(status)
+  expect(upstream).not.toHaveBeenCalled()
+})
+
 test('GitHub approval decision forwards only the session-bound owner token to HIVE', async () => {
   const secret = 'test-only-session-signing-secret'
   const { token, payload } = await createSessionToken(secret, 3600, 1800, true, true)
