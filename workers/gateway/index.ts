@@ -891,9 +891,10 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   }
   const githubApprovalRoute = path === 'v1/github-approvals' && request.method === 'GET'
     || path === 'v1/github-approvals/audit' && request.method === 'GET'
+    || path === 'v1/github-approvals/detail' && request.method === 'GET'
     || path === 'v1/github-approvals/decision' && request.method === 'POST'
   if (path.startsWith('v1/github-approvals') && !githubApprovalRoute) {
-    return errorResponse('privileged_operation_denied', 'Only the live high-risk queue, audit read and owner-authenticated decision routes are available.', 403, requestId)
+    return errorResponse('privileged_operation_denied', 'Only the live high-risk queue, review detail, audit read and owner-authenticated decision routes are available.', 403, requestId)
   }
   if (githubApprovalRoute && env.HIVE_GITHUB_RISK_APPROVALS_ENABLED?.trim().toLowerCase() !== 'true') {
     return errorResponse('github_risk_approvals_disabled', 'Owner-authenticated GitHub reviews remain disabled pending production acceptance.', 503, requestId)

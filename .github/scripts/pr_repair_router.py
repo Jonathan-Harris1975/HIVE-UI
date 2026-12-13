@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 from kilo_webhook_url import valid_kilo_webhook_url
 from kilo_failure_classifier import repairable_failed_steps
+from maintenance_operation_evidence import repair_origin_receipt
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 TOKEN = os.environ["GH_TOKEN"]
@@ -465,9 +466,10 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
                "kind": kind, "task": instruction, "findings": findings[:12],
                "repair_mode": "existing-pr-only", "target_branch": head_ref,
                "target_base_sha": expected_base, "allow_new_pull_request": False}
+    origin_receipt = repair_origin_receipt(pr, kind)
     reservation = api("POST", f"/repos/{REPO}/issues/{number}/comments", {"body":
         f"{marker}\ndispatch-state: pending\nKilo repair handoff reserved for the current {kind} findings. "
-        "If delivery outcome is uncertain, inspect Kilo before retrying; the source PR remains governed by its normal checks."})
+        "If delivery outcome is uncertain, inspect Kilo before retrying; the source PR remains governed by its normal checks.\n" + origin_receipt})
     comment_id = reservation.get("id") if isinstance(reservation, dict) else None
     if not isinstance(comment_id, int) or comment_id <= 0:
         raise RuntimeError("Could not persist the Kilo repair deduplication marker")
@@ -484,7 +486,7 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
                 api("PATCH", f"/repos/{REPO}/issues/comments/{comment_id}", {"body":
                     f"{marker}\ndispatch-state: rejected-http-{exc.code}\n"
                     f"Kilo explicitly rejected this repair handoff with HTTP {exc.code}; "
-                    "one bounded retry remains available after correcting or clearing the rejection."})
+                    "one bounded retry remains available after correcting or clearing the rejection.\n" + origin_receipt})
             except Exception:
                 print("::warning::Kilo rejected the repair handoff, but its reservation could not be marked retryable; automatic retry remains suppressed.")
         raise RuntimeError(f"Kilo trigger returned HTTP {exc.code}") from None
@@ -497,13 +499,13 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
         api("PATCH", f"/repos/{REPO}/issues/comments/{comment_id}", {"body":
             f"{marker}\ndispatch-state: accepted\nKilo accepted the repair request for the current {kind} findings. "
             "No human reply or @kilocode-bot command is required. "
-            "The source PR remains governed by its normal checks."})
+            "The source PR remains governed by its normal checks.\n" + origin_receipt})
     except Exception as exc:
         try:
             api("PATCH", f"/repos/{REPO}/issues/comments/{comment_id}", {"body":
                 f"{marker}\ndispatch-state: accepted-ack-failed\n"
                 f"Kilo accepted the repair request, but recording the acknowledgement failed ({type(exc).__name__}); "
-                "automatic retry remains suppressed to prevent duplicate dispatch."})
+                "automatic retry remains suppressed to prevent duplicate dispatch.\n" + origin_receipt})
         except Exception:
             print(f"::warning::Kilo accepted PR #{number} repair request but its marker acknowledgement could not be updated ({type(exc).__name__}); the accepted-ack-failed marker still suppresses duplicates.")
     print(f"Sent {kind} repair for PR #{number} at {sha[:12]} to Kilo.")

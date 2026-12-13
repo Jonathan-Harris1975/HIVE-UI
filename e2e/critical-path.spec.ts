@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { writeFile } from 'node:fs/promises'
 
 // End-to-end coverage for the path the readiness audit found completely
 // unverified: login through the edge layer, a session cookie, one streamed
@@ -17,6 +18,67 @@ import { expect, test } from '@playwright/test'
 // stack end to end.
 
 const usingRealDeployment = Boolean(process.env.HIVE_UI_E2E_BASE_URL)
+// Authenticated response bodies and credentials must not enter trace files.
+// The approval scope receipt below retains only explicitly selected fields.
+if (usingRealDeployment) test.use({ trace: 'off' })
+
+function approvalScopeReceipt(ownerResponse: unknown, queueResponse: unknown, deployedSha: unknown) {
+  const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {}
+  const owner = record(ownerResponse)
+  const queue = record(queueResponse)
+  const scope = ['governed', 'pilot', 'read_only'].includes(String(queue.write_scope)) ? String(queue.write_scope) : 'unknown'
+  const checkedAt = typeof queue.checked_at === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(queue.checked_at)
+    && Number.isFinite(Date.parse(queue.checked_at)) ? new Date(queue.checked_at).toISOString() : null
+  const sourceSha = typeof deployedSha === 'string' && /^[a-f0-9]{40}$/.test(deployedSha) ? deployedSha : null
+  const connected = typeof owner.connected === 'boolean' ? owner.connected : null
+  const repositoriesChecked = typeof queue.repositories_checked === 'number' && Number.isInteger(queue.repositories_checked)
+    && queue.repositories_checked >= 0 && queue.repositories_checked <= 100 ? queue.repositories_checked : null
+  return {
+    schema_version: 1,
+    evidence_kind: 'authenticated_read_only_approval_scope',
+    observed_at: new Date().toISOString(),
+    worker_source_sha: sourceSha,
+    worker: { ok: owner.ok === true, enabled: owner.enabled === true, connected },
+    backend: { ok: queue.ok === true, write_scope: scope, live_github_read: queue.source === 'live_github_api',
+      repositories_checked: repositoriesChecked, checked_at: checkedAt },
+    verified: owner.ok === true && owner.enabled === true && connected !== null && queue.ok === true
+      && scope === 'governed' && queue.source === 'live_github_api' && repositoriesChecked === 8
+      && checkedAt !== null && sourceSha !== null,
+    owner_journey_proof: false,
+    review_submitted: false,
+  }
+}
+
+test.describe('HIVE approval scope evidence contract', () => {
+  const sha = 'a'.repeat(40)
+  const owner = { ok: true, enabled: true, connected: false }
+  const queue = { ok: true, write_scope: 'governed', source: 'live_github_api', repositories_checked: 8,
+    checked_at: '2026-12-13T16:00:00+00:00' }
+
+  test('keeps a strict nonsecret allowlist and makes no owner-journey claim', () => {
+    const receipt = approvalScopeReceipt({ ...owner, connected: true, token: 'private-owner-value', actor: 'private-actor' },
+      { ...queue, items: [{ title: 'private-pr-title' }], access_token: 'private-backend-value' }, sha)
+    expect(receipt.verified).toBe(true)
+    expect(receipt.worker.connected).toBe(true)
+    expect(receipt.owner_journey_proof).toBe(false)
+    expect(receipt.review_submitted).toBe(false)
+    expect(JSON.stringify(receipt)).not.toContain('private-')
+  })
+
+  test('disabled, pilot, partial, missing and undated evidence cannot certify governed scope', () => {
+    for (const changedOwner of [{ ...owner, enabled: false }, { ...owner, connected: undefined }, null]) {
+      expect(approvalScopeReceipt(changedOwner, queue, sha).verified).toBe(false)
+    }
+    for (const changedQueue of [{ ...queue, ok: false }, { ...queue, write_scope: 'pilot' },
+      { ...queue, write_scope: 'read_only' }, { ...queue, repositories_checked: 7 },
+      { ...queue, source: 'cached' }, { ...queue, checked_at: '2026-12-13T16:00:00' }, null]) {
+      expect(approvalScopeReceipt(owner, changedQueue, sha).verified).toBe(false)
+    }
+    expect(approvalScopeReceipt(owner, queue, 'development').verified).toBe(false)
+  })
+})
 
 test.describe('HIVE-UI critical path', () => {
   test.skip(
@@ -160,7 +222,8 @@ test.describe('HIVE-UI deployed gateway', () => {
     }
   })
 
-  test('real Worker login, session, HIVE proxy, communications handoff and AIMS delegation', async ({ request, baseURL }) => {
+  test('real Worker login, session, HIVE proxy, communications handoff and AIMS delegation', async ({ request, baseURL }, testInfo) => {
+    test.setTimeout(120_000)
     const accessKey = process.env.HIVE_UI_E2E_ACCESS_KEY?.trim() ?? ''
     expect(accessKey, 'HIVE_UI_E2E_ACCESS_KEY must be configured for deployed integration').not.toBe('')
     expect(baseURL).toBeTruthy()
@@ -193,6 +256,23 @@ test.describe('HIVE-UI deployed gateway', () => {
       expect(backendHealth.status()).toBe(200)
       const backendHealthBody = await backendHealth.json()
       expect(backendHealthBody.ok === true || backendHealthBody.status === 'healthy').toBe(true)
+
+      const ownerStatus = await request.get('/api/auth/github/status', { headers: { origin: hiveOrigin }, timeout: 20_000 })
+      expect(ownerStatus.status()).toBe(200)
+      const approvalQueue = await request.get('/api/v1/github-approvals?include_read_only=true', {
+        headers: { origin: hiveOrigin }, timeout: 20_000,
+      })
+      expect(approvalQueue.status()).toBe(200)
+      // Malformed private responses must fail as unavailable without echoing their bodies.
+      const approvalScope = approvalScopeReceipt(await ownerStatus.json().catch(() => null),
+        await approvalQueue.json().catch(() => null), healthBody.source_sha)
+      const scopeJson = JSON.stringify(approvalScope, null, 2) + '\n'
+      await testInfo.attach('github-approval-scope', { body: Buffer.from(scopeJson), contentType: 'application/json' })
+      console.info('Authenticated GitHub approval scope:', JSON.stringify(approvalScope))
+      expect(approvalScope.verified, 'Live approval enablement and all-eight governed backend scope must be evidenced').toBe(true)
+      if (process.env.HIVE_APPROVAL_SCOPE_EVIDENCE_PATH) {
+        await writeFile(process.env.HIVE_APPROVAL_SCOPE_EVIDENCE_PATH, scopeJson, { encoding: 'utf8', mode: 0o600 })
+      }
 
       const handoff = await request.get('/api/auth/comms-handoff?format=json', { headers: { origin: hiveOrigin } })
       expect(handoff.status()).toBe(200)

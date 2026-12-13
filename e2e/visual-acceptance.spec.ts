@@ -29,16 +29,27 @@ async function swipeContentToReach(page: Page, target: ReturnType<Page['locator'
   try {
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
     const x = Math.floor(bounds.x + bounds.width / 2)
-    const startY = Math.floor(bounds.y + bounds.height * 0.79)
-    const endY = Math.floor(bounds.y + bounds.height * 0.23)
+    const top = bounds.y + 12
+    const bottom = bounds.y + bounds.height - 12
+    const maximumDistance = Math.floor(bounds.height / 2)
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const box = await target.boundingBox()
-      if (box && box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height) break
+      if (!box) throw new Error('The swipe target is unavailable')
+      if (box.y >= top && box.y + box.height <= bottom) break
+      const distance = Math.max(-maximumDistance, Math.min(maximumDistance,
+        box.y + box.height / 2 - (top + bottom) / 2))
+      const startY = Math.floor(bounds.y + bounds.height * (distance > 0 ? 0.79 : 0.23))
+      const endY = Math.round(startY - distance)
       await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: startY }] })
       for (let step = 1; step <= 8; step += 1) {
         const y = Math.round(startY + (endY - startY) * step / 8)
         await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] })
+        // These delays define a finger's movement and hold, not an application wait.
+        // Instant event bursts produce a fling that can hide the target again.
+        await page.waitForTimeout(40)
       }
+      await page.waitForTimeout(150)
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: endY }] })
       await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     }
     await expect(target).toBeInViewport({ ratio: 1 })
@@ -226,6 +237,19 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
 
   test('synthetic high-risk approval confirms the exact commit in the existing dialog at desktop, tablet and phone widths', async ({ page }) => {
     const sha = 'a'.repeat(40)
+    await page.route('**/api/v1/github-approvals/audit?*', route => route.fulfill({ json: { ok: true, items: [] } }))
+    await page.route('**/api/v1/github-approvals/detail?*', route => route.fulfill({ json: { ok: true, detail: {
+      schema_version: 1, repository: 'fixture-owner/Example', number: 42, head_sha: sha, base_sha: 'b'.repeat(40),
+      snapshot_id: 'fixture-review-snapshot', snapshot_expires_at: new Date(Date.now() + 600_000).toISOString(),
+      observed_at: new Date().toISOString(), eligible_for_decision: true, evidence_state: 'current', blocked_reasons: [],
+      risk: { status: 'current', risk: 'high', policy_version: 'fixture-policy-v1', reason: 'Deployment workflow changes require owner approval.' },
+      change_summary: 'One deployment verification change at the displayed revision.',
+      changed_paths: [{ path: 'scripts/deployment-verification.ts', status: 'modified', additions: 8, deletions: 2 }],
+      checks: [{ name: 'ci-gate', conclusion: 'success', head_sha: sha, app: 'github-actions' }], statuses: [], reviews: [],
+      independent_review_requirements: { status: 'unavailable', reason: 'Repository review requirements remain enforced by native merge.' },
+      deployment_impact: { status: 'unavailable', reason: 'No repository impact receipt is available in this isolated fixture.' },
+      rollback: { status: 'unavailable', reason: 'No revision-bound rollback receipt is available in this isolated fixture.' },
+    } } }))
     await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
     await page.route('**/api/auth/activity', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
     await page.route('**/api/health', (route) => route.fulfill({ json: { ok: true, env: 'synthetic' } }))
@@ -255,6 +279,10 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
       await expect(dialog.getByText(sha, { exact: true })).toBeVisible()
       await expect(dialog.getByRole('textbox')).toHaveCount(0)
       await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+      const changedPaths = dialog.locator('summary').filter({ hasText: 'Changed paths' })
+      await changedPaths.press('Enter')
+      await expect(dialog.getByText('scripts/deployment-verification.ts', { exact: true })).toBeVisible()
+      expect(submissions).toHaveLength(0)
       await checkViewport(page, 'Synthetic high-risk approval ' + width)
       await checkControlNames(page, 'Synthetic high-risk approval ' + width)
       const screenshot = test.info().outputPath('synthetic-github-approval-' + width + '.png')

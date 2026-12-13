@@ -5,3 +5,8 @@ a0492736cc5411ed9c5a60579cae9264a5ce1c7d:scripts/secret_scan.py:aws-access-token
 # the disposable test container in the same step; it was never a live credential.
 # The workflow now uses frontend checks and no longer contains that fixture.
 e90d7fd4a0a746dbe4bf8978f82d10623a40ad33:.github/workflows/ci.yml:curl-auth-header:149
+
+# Exact historical unit-test idempotency fixture in superseded PR #353.
+# The value was a local synthetic operation identifier, never a credential;
+# current source uses a low-entropy fixture. Keep full-history scanning active.
+887392714633393bf1fe010107b9814e8deeecbb:src/test/GitHubApprovalsPage.test.tsx:generic-api-key:397
