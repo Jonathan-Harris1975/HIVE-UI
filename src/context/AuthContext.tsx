@@ -35,10 +35,6 @@ const DEFAULT_IDLE_TIMEOUT_SECONDS = 1_800
 const ACTIVITY_HEARTBEAT_MIN_MS = 60_000
 const ACTIVITY_STORAGE_KEY = 'hive-ui-last-user-activity'
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms))
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('checking')
   const [health, setHealth] = useState<HealthResponse | null>(null)
