@@ -22,18 +22,18 @@ jobs:
   integration:
     if: >-
       ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-          (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+          (github.event_name == 'workflow_run' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       EXPECTED_DEPLOYMENT_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.expected_deployment_sha }}
-      HIVE_APPROVAL_SCOPE_EVIDENCE_PATH: ${{ runner.temp }}/hive-approval-scope.json
     steps:
       - name: Validate exact deployment SHA
         env:
           SELECTED_MAIN_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          printf 'HIVE_APPROVAL_SCOPE_EVIDENCE_PATH=%s/hive-approval-scope.json\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           [[ "$EXPECTED_DEPLOYMENT_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "Expected deployment SHA must be a lowercase 40-character Git commit SHA" >&2
             exit 1
