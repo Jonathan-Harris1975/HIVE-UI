@@ -33,8 +33,10 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null)
 const DEFAULT_IDLE_TIMEOUT_SECONDS = 1_800
 const ACTIVITY_HEARTBEAT_MIN_MS = 60_000
-const HEALTH_WARMUP_ATTEMPTS = 18
-const HEALTH_WARMUP_DELAY_MS = 2_000
+const HEALTH_WARMUP_TIMEOUT_MS = 95_000
+const HEALTH_PROBE_TIMEOUT_MS = 30_000
+const HEALTH_RETRY_BASE_DELAY_MS = 1_000
+const HEALTH_RETRY_MAX_DELAY_MS = 8_000
 const ACTIVITY_STORAGE_KEY = 'hive-ui-last-user-activity'
 
 function delay(ms: number): Promise<void> {
@@ -93,18 +95,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const waitForHiveHealth = useCallback(async () => {
+    const deadline = Date.now() + HEALTH_WARMUP_TIMEOUT_MS
+    let retryDelayMs = HEALTH_RETRY_BASE_DELAY_MS
     let lastError: unknown = null
-    for (let attempt = 0; attempt < HEALTH_WARMUP_ATTEMPTS; attempt += 1) {
+
+    while (Date.now() < deadline) {
+      const remainingMs = deadline - Date.now()
       try {
-        await refreshHealth()
+        const result = await apiFetch<HealthResponse>('/health', {
+          signal: AbortSignal.timeout(Math.min(HEALTH_PROBE_TIMEOUT_MS, remainingMs)),
+        })
+        setHealth(result)
+        setError(null)
         return
       } catch (caught) {
         lastError = caught
-        if (attempt < HEALTH_WARMUP_ATTEMPTS - 1) await delay(HEALTH_WARMUP_DELAY_MS)
+        const retryable = caught instanceof ApiError
+          ? caught.status === 0 || caught.status === 429 || caught.status >= 500
+          : caught instanceof Error && (caught.name === 'TimeoutError' || caught.name === 'AbortError')
+        if (!retryable) throw caught
+
+        const timeLeftMs = deadline - Date.now()
+        if (timeLeftMs <= 0) break
+        await delay(Math.min(retryDelayMs, timeLeftMs))
+        retryDelayMs = Math.min(retryDelayMs * 2, HEALTH_RETRY_MAX_DELAY_MS)
       }
     }
-    throw lastError instanceof Error ? lastError : new Error('HIVE did not become ready in time.')
-  }, [refreshHealth])
+
+    const timeoutError = new Error('HIVE is still waking. It did not become ready within 95 seconds.')
+    if (lastError instanceof Error) timeoutError.cause = lastError
+    throw timeoutError
+  }, [])
 
   const login = useCallback(async (accessKey: string) => {
     const cleanKey = accessKey.trim()
