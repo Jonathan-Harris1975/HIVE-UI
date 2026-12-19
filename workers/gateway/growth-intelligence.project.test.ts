@@ -48,6 +48,19 @@ describe('commercial costs evidence boundary', () => {
 })
 
 describe('brand metric type boundary', () => {
+  test('separates unavailable and malformed handoff evidence from measured zero', () => {
+    const base = { schemaVersion: 1, month: '2026-11', status: 'partial' }
+    expect(projectBrandReport(base, '2026-11')).not.toHaveProperty('handoff')
+    for (const [status, observedAt, expected] of [
+      ['unavailable', '2026-12-01T09:00:00Z', 'unavailable'],
+      ['complete', '2026-11-31T09:00:00Z', 'invalid'],
+      ['complete', '2099-01-01T00:00:00Z', 'invalid'],
+      ['partial', 'unsafe-marker', 'invalid'],
+    ]) {
+      const row = projectBrandReport({ ...base, handoff: { status, observedAt, pendingReview: 0, alreadyQueued: 9, held: 5 } }, '2026-11')
+      expect(row?.handoff).toEqual({ status: expected, observedAt: null, pendingReview: null, alreadyQueued: null, held: null })
+    }
+  })
   test('accepts only safe integers and rejects fractional or unsafe values', () => {
     const report = projectBrandReport({
       schemaVersion: 1,

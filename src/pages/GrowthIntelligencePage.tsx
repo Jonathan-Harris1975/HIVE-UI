@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Card, PageHeader } from '../components/ui'
 import { apiFetch } from '../lib/api'
+import { formatDate } from '../lib/format'
 import { validGrowthMonth, type BrandReport, type CommercialReport, type MetricValue } from '../../shared/growth-intelligence'
 
 const formatPounds = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' })
@@ -39,9 +40,17 @@ function Totals({ items }: { items: [string, string][] }) {
 }
 
 function BrandEvidence({ report }: { report: BrandReport }) {
+  const collection = report.collection
+  const handoff = report.handoff
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-400">Coverage: {report.status}. Trends use the retained comparable observation, where available.</p>
+      {collection && (
+        <p className="text-sm text-slate-400">
+          Automated collection: {collection.status}.
+          {collection.observedAt && <> Last observed <time dateTime={collection.observedAt}>{formatDate(collection.observedAt)}</time>.</>}
+        </p>
+      )}
       {report.brands.map((brand) => (
         <div key={brand.id} className="space-y-2">
           <h4 className="font-semibold text-white">{brand.label}</h4>
@@ -73,6 +82,19 @@ function BrandEvidence({ report }: { report: BrandReport }) {
           ['Earned backlinks observed', metric(report.opportunities.outcomes.earnedBacklinks)],
         ]} />
       </div>
+      {handoff && <div className="space-y-2">
+        <h4 className="font-semibold text-white">Outreach review queue</h4>
+        <p className="text-sm text-slate-400">
+          Review only. No messages are sent by this handoff.
+          {handoff.observedAt && <> Last observed <time dateTime={handoff.observedAt}>{formatDate(handoff.observedAt)}</time>.</>}
+        </p>
+        <Totals items={[
+          ['Handoff coverage', handoff.status],
+          ['Added for review', metric(handoff.pendingReview)],
+          ['Already in review', metric(handoff.alreadyQueued)],
+          ['Held by safeguards', metric(handoff.held)],
+        ]} />
+      </div>}
       <div className="space-y-2">
         <h4 className="font-semibold text-white">Facebook groups · manual activity</h4>
         <p className="text-sm text-slate-400">Reporting only. This console does not publish or moderate group posts.</p>
