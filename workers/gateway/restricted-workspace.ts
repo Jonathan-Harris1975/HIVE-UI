@@ -13,7 +13,9 @@ export async function readRestrictedStatus(backend: string | undefined, bearer: 
     const response = await fetch(new URL(restrictedCapabilityPath, base), {
       method: 'GET',
       headers: { accept: 'application/json', authorization: `Bearer ${bearer.trim()}` },
-      redirect: 'error',
+      // Workers before the redirect-error compatibility flag reject 'error'
+      // before sending the request. Manual never follows; only HTTP 200 is accepted below.
+      redirect: 'manual',
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]),
     })
     if (response.status !== 200 || !response.headers.get('content-type')?.includes('application/json')
