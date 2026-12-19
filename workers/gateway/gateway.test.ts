@@ -712,7 +712,7 @@ test('document policy allows bundled notification audio only from this origin', 
   expect(csp).toContain("object-src 'none';")
 })
 
-test('only the read-only production evidence route gets its bounded collection timeout', async () => {
+test('keeps the production evidence timeout separate from ordinary reads', async () => {
   const secret = 'test-only-session-signing-secret'
   const { token } = await createSessionToken(secret, 3600, 1800, true, true)
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true }))
@@ -728,5 +728,79 @@ test('only the read-only production evidence route gets its bounded collection t
     }), env)
     expect(response.status).toBe(200)
     expect(timeout).toHaveBeenCalledWith(path.endsWith('production-manager') ? 60_000 : 10_000)
+  }
+})
+
+test('only the two interactive chat POSTs receive the bounded generation budget without replay', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('test timeout', 'TimeoutError'))
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret, HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example', HIVE_API_FALLBACK_URLS: 'https://secondary.example',
+    HIVE_API_TIMEOUT_MS: '10000',
+  } as Parameters<typeof gateway.fetch>[1]
+  for (const [path, budget] of [
+    ['v1/chat/with-file', 120_000],
+    ['v1/chat/stream', 120_000],
+    ['v1/chat/conversations/sample/auto-title', 10_000],
+    ['v1/files/upload-text', 10_000],
+  ] as const) {
+    timeout.mockClear()
+    upstream.mockClear()
+    const response = await gateway.fetch(new Request(`https://hive.example/api/${path}`, {
+      method: 'POST',
+      headers: { origin: 'https://hive.example', cookie: sessionCookie(token, 3600), 'content-type': 'application/json' },
+      body: '{}',
+    }), env)
+    expect(timeout).toHaveBeenCalledWith(budget)
+    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({ code: 'backend_write_outcome_unknown' })
+  }
+})
+
+test('closing interactive chat aborts the one upstream request immediately', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const controller = new AbortController()
+  let upstreamSignal: AbortSignal | null | undefined
+  const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+    upstreamSignal = init?.signal
+    controller.abort()
+    expect(upstreamSignal?.aborted).toBe(true)
+    throw upstreamSignal?.reason
+  })
+  const headers = { origin: 'https://hive.example', cookie: sessionCookie(token, 3600) }
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret, HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example', HIVE_API_FALLBACK_URLS: 'https://secondary.example',
+  } as Parameters<typeof gateway.fetch>[1]
+  const response = await gateway.fetch(new Request('https://hive.example/api/v1/chat/stream', {
+    method: 'POST', headers, signal: controller.signal, body: '{}',
+  }), env)
+  expect(upstreamSignal?.aborted).toBe(true)
+  expect(upstream).toHaveBeenCalledTimes(1)
+  expect(await response.json()).toMatchObject({ code: 'backend_write_outcome_unknown' })
+})
+
+test('reads at interactive chat paths keep the ordinary gateway deadline', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 405 }))
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  const headers = { origin: 'https://hive.example', cookie: sessionCookie(token, 3600) }
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret, HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example', HIVE_API_TIMEOUT_MS: '10000',
+  } as Parameters<typeof gateway.fetch>[1]
+  for (const method of ['GET', 'HEAD']) {
+    for (const path of ['v1/chat/stream', 'v1/chat/with-file']) {
+      timeout.mockClear()
+      const response = await gateway.fetch(new Request(`https://hive.example/api/${path}`, { method, headers }), env)
+      expect(response.status).toBe(405)
+      expect(timeout).toHaveBeenCalledWith(10_000)
+    }
   }
 })

@@ -86,7 +86,7 @@ test.describe('HIVE-UI critical path', () => {
     'Route mocks are for the local-preview mode only; against a real preview deployment this suite should run unmocked.',
   )
 
-  test('login, one chat turn, and one file upload', async ({ page }) => {
+  test('login, streamed chat, and grounded chat with a newly uploaded file', async ({ page }) => {
     await page.route('**/api/auth/session', (route) =>
       route.fulfill({ status: 401, json: { detail: 'no session' } }),
     )
@@ -118,13 +118,27 @@ test.describe('HIVE-UI critical path', () => {
         body: 'event: token\ndata: {"message":"Hi there!"}\n\nevent: done\ndata: {"message":""}\n\n',
       }),
     )
-    await page.route('**/api/v1/files/upload*', (route) =>
-      route.fulfill({
-        status: 200,
-        json: { ok: true, file: { object_key: 'uploads/e2e-test.txt' } },
-      }),
+    const fixtureFile = { object_key: 'uploads/e2e-test.txt', filename: 'e2e-test.txt', content_type: 'text/plain' }
+    let uploaded = false
+    await page.route('**/api/v1/files/r2-lanes', (route) =>
+      route.fulfill({ json: { ok: true, lanes: [
+        { lane: 'uploads', configured: true, primary_upload_lane: true, readable: true, writable: true, chat_supported: true },
+      ] } }),
     )
-
+    await page.route('**/api/v1/files/r2/uploads/objects?*', (route) =>
+      route.fulfill({ json: { ok: true, files: uploaded ? [fixtureFile] : [], prefixes: [] } }),
+    )
+    await page.route('**/api/v1/files/upload?*', (route) => {
+      uploaded = true
+      return route.fulfill({ json: { ok: true, file: fixtureFile } })
+    })
+    await page.route('**/api/v1/chat/with-file', (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({
+        message: 'What does the synthetic file say?',
+        files: [{ lane: 'uploads', object_key: fixtureFile.object_key }],
+      })
+      return route.fulfill({ json: { ok: true, reply: 'The synthetic reference is VIOLET-8421.' } })
+    })
 
     await page.goto('/')
 
@@ -151,17 +165,20 @@ test.describe('HIVE-UI critical path', () => {
     await page.getByRole('button', { name: 'Send message' }).click()
     await expect(page.getByText('Hi there!')).toBeVisible({ timeout: 15_000 })
 
-    // --- One file upload (navigate to Files) ---
-    await page.goto('/files')
-    const fileInput = page.locator('input[type="file"]')
-    if (await fileInput.count()) {
-      await fileInput.setInputFiles({
-        name: 'e2e-test.txt',
-        mimeType: 'text/plain',
-        buffer: Buffer.from('hello from playwright'),
-      })
-      await expect(page.getByText(/uploaded/i)).toBeVisible({ timeout: 15_000 })
-    }
+    // Same SPA session; verify the upload refreshes the unchanged root listing without clicking Refresh.
+    await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Files', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Folder is empty' })).toBeVisible()
+    await page.getByRole('button', { name: 'Upload a file', exact: true }).click()
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'e2e-test.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('The synthetic reference is VIOLET-8421.'),
+    })
+    await expect(page.getByRole('heading', { name: 'e2e-test.txt', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Chat', exact: true }).click()
+    await page.getByRole('textbox', { name: 'Ask about the attached files' }).fill('What does the synthetic file say?')
+    await page.getByRole('button', { name: 'Send message' }).click()
+    await expect(page.getByText('The synthetic reference is VIOLET-8421.', { exact: true })).toBeVisible()
   })
 })
 

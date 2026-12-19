@@ -1008,11 +1008,18 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   const incomingUrl = new URL(request.url)
   const retrySafe = request.method === 'GET' || request.method === 'HEAD'
   const requestBody = retrySafe ? undefined : await request.arrayBuffer()
-  // This read-only report has a bounded 40-second GitHub evidence budget.
-  // Keep ordinary requests on their configured timeout.
-  const timeoutMs = retrySafe && path === 'v1/system/production-manager'
-    ? Math.max(60_000, backendTimeoutMs(env.HIVE_API_TIMEOUT_MS))
-    : backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)
+  const defaultTimeoutMs = backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)
+  // File chat does retrieval, model generation and persistence before returning JSON.
+  // The streaming route needs room for the body as well as the first response headers.
+  // Keep an absolute limit, caller cancellation and the no-replay policy on both.
+  const interactiveChat = request.method === 'POST' && (
+    path === 'v1/chat/with-file' || path === 'v1/chat/stream'
+  )
+  const timeoutMs = interactiveChat
+    ? 120_000
+    : retrySafe && path === 'v1/system/production-manager'
+      ? Math.max(60_000, defaultTimeoutMs)
+      : defaultTimeoutMs
   // A sole backend may be waking or briefly restarting. Only the exact,
   // read-only health probe gets one additional attempt against that origin.
   // Keep all ordinary proxy requests, especially mutations, unchanged.
