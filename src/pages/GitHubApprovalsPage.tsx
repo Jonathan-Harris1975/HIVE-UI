@@ -572,7 +572,9 @@ export function GitHubApprovalsPage() {
       ) : !owner || !queueReady ? null : items.length === 0 ? (
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-6">
           <p className="font-medium text-white">No open high-risk PRs found</p>
-          <p className="mt-1 text-sm text-slate-400">The queue reads the governed repositories directly from GitHub. Ordinary PRs do not appear here.</p>
+          <p className="mt-1 text-sm text-slate-400">This queue only shows high-risk reviews.{' '}
+            <a className="text-cyan-200 underline" href="/repositories#live-github-status">See recent PRs across all repositories</a>.
+          </p>
         </div>
       ) : (
         <div className="space-y-4">

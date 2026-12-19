@@ -92,6 +92,19 @@ it('expires an old green decision instead of leaving it green indefinitely', asy
   expect(screen.getByText('Release decision: Not verified')).toBeInTheDocument()
 })
 
+it('rechecks production automatically and replaces a previously green decision', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  request.mockResolvedValueOnce(report()).mockImplementationOnce(async () => ({
+    ...report(), state: 'BLOCKED', release_decision: 'BLOCK',
+  }))
+  render(<EcosystemProductionPanel />)
+  await act(async () => { await Promise.resolve() })
+  expect(screen.getByText('Release decision: Allowed')).toBeInTheDocument()
+  await act(async () => { vi.advanceTimersByTime(90_000) })
+  expect(screen.getByText('Release decision: Blocked')).toBeInTheDocument()
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
 it('reports a failed fetch as unknown without certifying any repository', async () => {
   request.mockRejectedValue(new Error('Evidence unavailable'))
   render(<EcosystemProductionPanel />)
