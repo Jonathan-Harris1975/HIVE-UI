@@ -46,7 +46,7 @@ test('only signed same-origin GET may see the fixed, sanitized readiness shape',
   expect(forward).toHaveBeenCalledTimes(1)
   const [destination, init] = forward.mock.calls[0]!
   expect(String(destination)).toBe('https://backend.example/v1/system/restricted-workspace/capability')
-  expect(init?.redirect).toBe('error')
+  expect(init?.redirect).toBe('manual')
   expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
     accept: 'application/json', authorization: 'Bearer test-only-hive-token',
   })
@@ -55,6 +55,7 @@ test('only signed same-origin GET may see the fixed, sanitized readiness shape',
 
 test.each([
   ['missing status', () => new Response(null, { status: 404 })],
+  ['redirect', () => Response.redirect('https://must-not-follow.example/elsewhere', 302)],
   ['enabled value', () => Response.json({ ...off, enabled: true, mode: 'online' })],
   ['unknown schema', () => Response.json({ ...off, schema: 'restricted-workspace/v2' })],
   ['missing proof', () => Response.json({ ...off, reason: 'other_fixture' })],
@@ -63,7 +64,9 @@ test.each([
   ['timeout', () => { throw new DOMException('test-only timeout detail', 'TimeoutError') }],
 ] as const)('unavailable, always off for %s', async (_label, response) => {
   const forward = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response())
-  expect(await (await gateway.fetch(await authenticated(), env)).json()).toEqual(unavailable)
+  const result = await gateway.fetch(await authenticated(), env)
+  expect(await result.json()).toEqual(unavailable)
+  expect(result.headers.get('location')).toBeNull()
   expect(forward).toHaveBeenCalledTimes(1)
 })
 
