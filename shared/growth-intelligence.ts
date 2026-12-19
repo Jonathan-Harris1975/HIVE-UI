@@ -70,7 +70,7 @@ function signed(value: unknown): MetricValue {
 }
 
 function metricValue(value: unknown, allowNegative: boolean): MetricValue {
-  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
+  return typeof value === 'number' && Number.isFinite(value) && Number.isSafeInteger(value)
     && (allowNegative || value >= 0) ? value : null
 }
 
