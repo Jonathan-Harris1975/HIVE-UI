@@ -98,6 +98,7 @@ export function FilesPage() {
   const [activeSearch, setActiveSearch] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [currentCursor, setCurrentCursor] = useState<string | null>(null);
+  const [listingRevision, setListingRevision] = useState(0);
   const [listedNextCursor, setNextCursor] = useState<string | null>(null);
   const [cursorHistory, setCursorHistory] = useState<Array<string | null>>([]);
   const [lanesOpen, setLanesOpen] = useState(false);
@@ -126,7 +127,7 @@ export function FilesPage() {
     () => lanes.find((lane) => lane.lane === selectedLane),
     [lanes, selectedLane],
   );
-  const queryKey = JSON.stringify([selectedLane, prefix, activeSearch, currentCursor, Boolean(activeLane?.readable)]);
+  const queryKey = JSON.stringify([selectedLane, prefix, activeSearch, currentCursor, Boolean(activeLane?.readable), listingRevision]);
   const [listingKey, setListingKey] = useState("");
   const latestQuery = useRef(queryKey);
   const listingRequest = useRef<AbortController | null>(null);
@@ -350,6 +351,8 @@ export function FilesPage() {
       setCurrentCursor(null);
       setCursorHistory([]);
       setSelectedObjects({});
+      // A successful upload can leave the lane, prefix and search unchanged.
+      setListingRevision((revision) => revision + 1);
       await loadLanes();
       setSelectedAction(null);
     } catch (caught) {
@@ -384,6 +387,8 @@ export function FilesPage() {
       setCurrentCursor(null);
       setCursorHistory([]);
       setSelectedObjects({});
+      // A successful upload can leave the lane, prefix and search unchanged.
+      setListingRevision((revision) => revision + 1);
       await loadLanes();
       setSelectedAction(null);
     } catch (caught) {
