@@ -335,16 +335,19 @@ export function ChatPage() {
     return typeof event.message === 'string' && event.message ? event.message : null
   }
   function streamWarning(event: StreamEvent): string | null {
-    if (event.completion_truncated) {
-      if (event.finish_reason === 'stream_timeout') {
-        return 'The provider stream paused before it formally finished. The partial answer was saved; send “continue” if you want HIVE to carry on from here.'
-      }
-      return 'The reply reached the configured token limit. The answer was saved; send “continue” if you want the rest.'
-    }
+    const stopped = event.completion_truncated
+      ? event.finish_reason === 'stream_timeout'
+        ? 'The provider stream paused before it finished.'
+        : 'The reply reached the configured token limit.'
+      : null
     if (event.db_recorded === false) {
-      return `Reply shown but not saved to persistent history${event.db_error ? `: ${event.db_error}` : '.'}`
+      return [stopped, 'This reply was not saved to history. Copy it before reloading or leaving this chat.'].filter(Boolean).join(' ')
     }
-    return null
+    if (!stopped) return null
+    if (event.db_recorded === true) {
+      return stopped + ' The partial answer was saved; send “continue” if you want the rest.'
+    }
+    return stopped + ' HIVE could not confirm it was saved. Copy it before reloading or leaving this chat.'
   }
 
 
