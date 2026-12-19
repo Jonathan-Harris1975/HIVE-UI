@@ -10,6 +10,9 @@ import { InspectorProvider } from './context/InspectorContext'
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((module) => ({ default: module.OverviewPage })))
 const ChatPage = lazy(() => import('./pages/ChatPage').then((module) => ({ default: module.ChatPage })))
 const RestrictedWorkspacePage = lazy(() => import('./pages/RestrictedWorkspacePage').then((module) => ({ default: module.RestrictedWorkspacePage })))
+const RedactedAnalysisPage = lazy(() =>
+  import('./pages/RedactedAnalysisPage').then((module) => ({ default: module.RedactedAnalysisPage })),
+)
 const FilesPage = lazy(() => import('./pages/FilesPage').then((module) => ({ default: module.FilesPage })))
 const LlmSpendPage = lazy(() => import('./pages/LlmSpendPage').then((module) => ({ default: module.LlmSpendPage })))
 const GrowthIntelligencePage = lazy(() => import('./pages/GrowthIntelligencePage').then((module) => ({ default: module.GrowthIntelligencePage })))
@@ -65,6 +68,7 @@ export default function App() {
               <Route path="chat" element={<ChatPage />} />
               <Route path="files" element={<FilesPage />} />
               <Route path="restricted-workspace" element={<RestrictedWorkspacePage />} />
+              <Route path="redacted-analysis" element={<RedactedAnalysisPage />} />
               <Route path="memory" element={<LegacyRepositoriesRedirect />} />
               <Route path="repositories" element={<RepositoriesPage />} />
               <Route path="intelligence" element={<LegacyRepositoriesRedirect />} />

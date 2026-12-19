@@ -13,10 +13,17 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const capability = '/api/v1/system/restricted-workspace/capability'
+const analysis = '/api/v1/system/redacted-analysis'
+const redactedSchema = 'redacted-analysis/v1'
+const redactedReady = { schema: redactedSchema, enabled: true, mode: 'redacted_only', reason: 'ready' }
+const redactedOff = { schema: redactedSchema, enabled: false, mode: 'off', reason: 'unverified' }
+const redactedDisabled = { ...redactedOff, reason: 'disabled' }
+const redactedSuccess = { schema: redactedSchema, ok: true, result: 'Synthetic result.' }
+const redactedInput = { schema: redactedSchema, acknowledged: true, text: 'Synthetic redacted input.' }
 const denied = { schema: 'restricted-workspace/v1', enabled: false, mode: 'off', reason: 'policy_unavailable' }
 const verifiedOff = { ...denied, reason: 'processor_unverified' }
 
-test('restricted readiness reaches its primary on the deployed Workerd date, but never follows a redirect', {
+test('restricted status and isolated redacted analysis use the primary on the deployed Workerd date without redirect or fallback', {
   timeout: 25_000,
 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hive-restricted-workerd-'))
@@ -39,8 +46,13 @@ export default {
       const { token } = await createSessionToken(env.HIVE_UI_SESSION_SECRET, 3600, 1800, true, true)
       return new Response(null, { status: 204, headers: { 'set-cookie': sessionCookie(token, 3600) } })
     }
-    const selected = request.headers.get('x-test-redirect') === '1' ? 'redirect.stub.invalid' : 'normal.stub.invalid'
-    return gateway.fetch(request, { ...env, HIVE_API_BASE_URL: 'https://' + selected })
+    const advertised = request.headers.get('x-test-primary')
+    const allowedPrimaries = new Set(['redirect.stub.invalid', 'analysis-redirect.stub.invalid'])
+    const selected = allowedPrimaries.has(advertised) ? advertised : 'normal.stub.invalid'
+    return gateway.fetch(request, { ...env,
+      HIVE_API_BASE_URL: 'https://' + selected, HIVE_API_FALLBACK_URLS: 'https://fallback.stub.invalid',
+      HIVE_REDACTED_ANALYSIS_ENABLED: request.headers.get('x-test-enable') === '1' ? 'true' : undefined,
+    })
   },
 }
 `)
@@ -48,9 +60,33 @@ export default {
 export default {
   async fetch(request) {
     const url = new URL(request.url)
-    if (url.hostname === 'must-not-follow.invalid') {
-      console.error('fixture-redirect-target-reached')
+    if (['must-not-follow.invalid', 'fallback.stub.invalid'].includes(url.hostname)) {
+      console.error('fixture-redirect-or-fallback-target-reached')
       return Response.json(${JSON.stringify(verifiedOff)})
+    }
+    if (url.pathname.startsWith('/v1/system/redacted-analysis/')) {
+      if (url.search || request.headers.get('authorization') !== 'Bearer fixture-hive-bearer'
+          || request.headers.get('accept') !== 'application/json' || request.headers.has('cookie')
+          || request.headers.has('origin') || request.headers.has('x-test-enable')
+          || request.headers.has('x-test-primary') || request.headers.has('x-test-do-not-forward')) {
+        console.error('fixture-unexpected-redacted-request')
+        return new Response(null, { status: 422 })
+      }
+      if (request.method === 'GET' && url.pathname.endsWith('/readiness') && !request.body) {
+        console.log('fixture-redacted-readiness')
+        if (url.hostname === 'redirect.stub.invalid') return Response.redirect('https://must-not-follow.invalid/target', 301)
+        return Response.json(${JSON.stringify(redactedReady)})
+      }
+      if (request.method === 'POST' && url.pathname.endsWith('/analyse')) {
+        console.log('fixture-redacted-analysis')
+        if (url.hostname === 'analysis-redirect.stub.invalid') return Response.redirect('https://must-not-follow.invalid/target', 307)
+        if (request.headers.get('content-type') !== 'application/json'
+            || JSON.stringify(await request.json()) !== ${JSON.stringify(JSON.stringify(redactedInput))}) {
+          return new Response(null, { status: 422 })
+        }
+        return Response.json(${JSON.stringify(redactedSuccess)}, { headers: { 'x-internal': 'discard' } })
+      }
+      return new Response(null, { status: 422 })
     }
     if (request.method !== 'GET' || url.pathname !== '/v1/system/restricted-workspace/capability'
         || url.search || request.headers.get('authorization') !== 'Bearer fixture-hive-bearer'
@@ -119,11 +155,43 @@ const config :Workerd.Config = (
     const ready = await fetch(base + capability, { headers: { cookie }, signal: AbortSignal.timeout(5000) })
     assert.equal(ready.status, 200)
     assert.deepEqual(await ready.json(), verifiedOff)
-    const redirect = await fetch(base + capability, { headers: { cookie, 'x-test-redirect': '1' }, signal: AbortSignal.timeout(5000) })
+    const redirect = await fetch(base + capability, { headers: { cookie, 'x-test-primary': 'redirect.stub.invalid' }, signal: AbortSignal.timeout(5000) })
     assert.equal(redirect.status, 200)
     assert.deepEqual(await redirect.json(), denied)
     assert.equal(redirect.headers.get('location'), null)
-    assert.doesNotMatch(output, /fixture-redirect-target-reached/)
+    assert.equal((await fetch(base + analysis + '/readiness')).status, 401)
+    assert.deepEqual(await (await fetch(base + analysis + '/readiness', { headers: { cookie } })).json(), redactedDisabled)
+    const redactedHeaders = { cookie, 'x-test-enable': '1', 'x-test-do-not-forward': 'synthetic' }
+    const check = await fetch(base + analysis + '/readiness', { headers: redactedHeaders })
+    assert.equal(check.status, 200)
+    assert.deepEqual(await check.json(), redactedReady)
+    const unverified = await fetch(base + analysis + '/readiness', {
+      headers: { ...redactedHeaders, 'x-test-primary': 'redirect.stub.invalid' },
+    })
+    assert.equal(unverified.status, 200)
+    assert.deepEqual(await unverified.json(), redactedOff)
+    assert.equal(unverified.headers.get('location'), null)
+    const analyse = (input, extraHeaders = {}) => fetch(base + analysis + '/analyse', {
+      method: 'POST', headers: { ...redactedHeaders, origin: base, 'content-type': 'application/json', ...extraHeaders },
+      body: JSON.stringify(input),
+    })
+    assert.equal((await analyse({ ...redactedInput, text: 'Bearer ' + 'a'.repeat(20) })).status, 400)
+    const received = await analyse(redactedInput)
+    assert.equal(received.status, 200)
+    assert.deepEqual(await received.json(), redactedSuccess)
+    assert.equal(received.headers.get('x-internal'), null)
+    assert.match(received.headers.get('cache-control') ?? '', /no-store/)
+    const deniedRedirect = await analyse(redactedInput, { 'x-test-primary': 'analysis-redirect.stub.invalid' })
+    assert.equal(deniedRedirect.status, 503)
+    assert.deepEqual(await deniedRedirect.json(), { schema: redactedSchema, ok: false, reason: 'processor_unavailable' })
+    assert.equal(deniedRedirect.headers.get('location'), null)
+    // Worker output travels on a separate pipe from the HTTP responses.
+    for (let attempt = 0; attempt < 10 && (output.match(/fixture-redacted-analysis/g) ?? []).length < 2; attempt += 1) {
+      await delay(25)
+    }
+    assert.equal((output.match(/fixture-redacted-readiness/g) ?? []).length, 4)
+    assert.equal((output.match(/fixture-redacted-analysis/g) ?? []).length, 2)
+    assert.doesNotMatch(output, /fixture-(?:redirect-or-fallback-target-reached|unexpected-redacted-request)/)
   } finally {
     if (processHandle?.pid && processHandle.exitCode === null && processHandle.signalCode === null) {
       const stopped = once(processHandle, 'exit')

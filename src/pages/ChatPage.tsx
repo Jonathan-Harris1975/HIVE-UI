@@ -654,6 +654,9 @@ export function ChatPage() {
             Chat drafts and analyses; it does not apply changes. Use redacted material and keep secrets out.{' '}
             <Link to="/restricted-workspace" className="text-cyan-200 underline underline-offset-2">
               Restricted workspace status
+            </Link>{' · '}
+            <Link to="/redacted-analysis" className="text-cyan-200 underline underline-offset-2">
+              Redacted text analysis
             </Link>
           </p>
           {hasAttachedFiles && (
