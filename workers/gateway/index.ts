@@ -36,6 +36,8 @@ import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTime
 import { handleTextBeeKdpOtpWebhook } from './textbee-webhook'
 import { validGrowthMonth } from '../../shared/growth-intelligence'
 import { readGrowthIntelligence } from './growth-intelligence'
+import { restrictedCapabilityPath } from '../../shared/restricted-workspace'
+import { readRestrictedStatus } from './restricted-workspace'
 export { NotificationPushHub } from './background-push'
 
 interface Env {
@@ -938,6 +940,20 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
       'x-hive-auth-state': 'session-invalid',
       'set-cookie': clearSessionCookie(),
     })
+  }
+
+  const restrictedNamespace = decodedPath.toLowerCase().split('/').filter(Boolean).slice(0, 3).join('/')
+  if (restrictedNamespace === 'v1/system/restricted-workspace') {
+    // Shared HIVE UI sessions can read only inert readiness, never authorize processing.
+    if (path !== restrictedCapabilityPath.slice(1) || decodedPath !== path || new URL(request.url).search) {
+      return errorResponse('restricted_path_denied', 'Unknown restricted workspace status route.', 404, requestId)
+    }
+    if (request.method !== 'GET') {
+      return errorResponse('method_not_allowed', 'Use GET for restricted workspace status.', 405, requestId, { allow: 'GET' })
+    }
+    const reason = await readRestrictedStatus(env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN, request)
+    return jsonResponse({ schema: 'restricted-workspace/v1', enabled: false, mode: 'off', reason },
+      200, requestId, { 'cache-control': 'no-store' })
   }
 
   const intelligencePrefix = 'v1/system/growth-intelligence/'

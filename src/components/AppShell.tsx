@@ -83,6 +83,7 @@ const pageMeta: Record<string, { title: string; subtitle: string }> = {
   '/overview': { title: 'Overview', subtitle: 'Ecosystem command centre' },
   '/chat': { title: 'Chat', subtitle: 'Private model routing and persistent conversations' },
   '/files': { title: 'Files', subtitle: 'Authenticated files and storage' },
+  '/restricted-workspace': { title: 'Restricted workspace', subtitle: 'Read-only availability information' },
   '/repositories': { title: 'Repositories', subtitle: 'Automated repository estate overview' },
   '/memory': { title: 'Repositories', subtitle: 'Automated repository estate overview' },
   '/intelligence': { title: 'Repositories', subtitle: 'Automated repository estate overview' },

@@ -32,7 +32,7 @@ import {
   type DragEvent,
   type FormEvent,
 } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
 import { StatusBadge } from "../components/StatusBadge";
@@ -747,6 +747,12 @@ export function FilesPage() {
                 Governed operational and evidence R2 lanes can be browsed, uploaded
                 to and opened inline when server-side credentials allow it. Static
                 delivery buckets stay outside HIVE.
+              </p>
+              <p className="mt-2 text-xs text-slate-400">
+                Use redacted material here.{" "}
+                <Link to="/restricted-workspace" className="text-cyan-200 underline underline-offset-2">
+                  Restricted workspace status
+                </Link>
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

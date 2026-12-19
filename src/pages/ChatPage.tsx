@@ -651,7 +651,10 @@ export function ChatPage() {
       >
         <form onSubmit={handleSubmit} aria-busy={streaming} className="mx-auto max-w-4xl">
           <p className="mb-2 text-xs text-slate-400">
-            Chat drafts and analyses; it does not apply changes. Use redacted material and keep secrets out.
+            Chat drafts and analyses; it does not apply changes. Use redacted material and keep secrets out.{' '}
+            <Link to="/restricted-workspace" className="text-cyan-200 underline underline-offset-2">
+              Restricted workspace status
+            </Link>
           </p>
           {hasAttachedFiles && (
             <p className="mb-2 text-xs text-amber-200">
