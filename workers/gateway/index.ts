@@ -34,6 +34,8 @@ import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
 import { handleTextBeeKdpOtpWebhook } from './textbee-webhook'
+import { validGrowthMonth } from '../../shared/growth-intelligence'
+import { readGrowthIntelligence } from './growth-intelligence'
 export { NotificationPushHub } from './background-push'
 
 interface Env {
@@ -936,6 +938,27 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
       'x-hive-auth-state': 'session-invalid',
       'set-cookie': clearSessionCookie(),
     })
+  }
+
+  const intelligencePrefix = 'v1/system/growth-intelligence/'
+  if (decodedPath.startsWith(intelligencePrefix)) {
+    // This is an exact, read-only owner-console route, not an open AIMS proxy.
+    const kind = path.slice(intelligencePrefix.length)
+    if (decodedPath !== path || (kind !== 'brand' && kind !== 'commercial')) {
+      return errorResponse('growth_path_denied', 'Unknown growth evidence route.', 404, requestId)
+    }
+    if (request.method !== 'GET') return errorResponse('method_not_allowed', 'Use GET for growth evidence.', 405, requestId, { allow: 'GET' })
+    if (env.HIVE_COMMS_ROLE?.trim().toLowerCase() !== 'admin') {
+      return errorResponse('growth_access_denied', 'This report is only available to the configured HIVE admin console.', 403, requestId)
+    }
+    const url = new URL(request.url)
+    const month = url.searchParams.get('month') ?? ''
+    if (!validGrowthMonth(month) || [...url.searchParams].length !== 1) {
+      return errorResponse('growth_month_invalid', 'Supply one reporting month in YYYY-MM format.', 400, requestId)
+    }
+    const report = await readGrowthIntelligence(kind, month, env.AIMS_API_BASE_URL, env.AIMS_ADMIN_TOKEN, url.origin)
+    if (!report) return errorResponse('growth_evidence_unavailable', 'Dated aggregate evidence is unavailable.', 503, requestId)
+    return jsonResponse({ ok: true, kind, report }, 200, requestId)
   }
 
   let ownerToken: string | null = null

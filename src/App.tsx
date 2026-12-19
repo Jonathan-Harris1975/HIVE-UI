@@ -11,6 +11,7 @@ const OverviewPage = lazy(() => import('./pages/OverviewPage').then((module) => 
 const ChatPage = lazy(() => import('./pages/ChatPage').then((module) => ({ default: module.ChatPage })))
 const FilesPage = lazy(() => import('./pages/FilesPage').then((module) => ({ default: module.FilesPage })))
 const LlmSpendPage = lazy(() => import('./pages/LlmSpendPage').then((module) => ({ default: module.LlmSpendPage })))
+const GrowthIntelligencePage = lazy(() => import('./pages/GrowthIntelligencePage').then((module) => ({ default: module.GrowthIntelligencePage })))
 const OpsPage = lazy(() => import('./pages/OpsPage').then((module) => ({ default: module.OpsPage })))
 
 const RepositoriesPage = lazy(() =>
@@ -74,6 +75,7 @@ export default function App() {
               <Route path="monthly-review" element={<Navigate to="/ops" replace />} />
               <Route path="models" element={<Navigate to="/llm-spend" replace />} />
               <Route path="ops" element={<OpsPage />} />
+              <Route path="growth-intelligence" element={<GrowthIntelligencePage />} />
               <Route path="llm-spend" element={<LlmSpendPage />} />
               <Route path="communications" element={<CommunicationsPage />} />
               <Route path="*" element={<Navigate to="/chat" replace />} />
