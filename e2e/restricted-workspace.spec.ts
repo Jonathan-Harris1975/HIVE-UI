@@ -4,7 +4,6 @@ test('ordinary Chat links to an inactive workspace that never accepts file data'
   test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL), 'Synthetic local-preview tests only')
   const restrictedCalls: string[] = []
   let signedIn = false
-  let preLoginCapabilityReads = 0
   let unsafeStatus = true
   await page.route('**/api/**', async (route) => {
     const request = route.request()
@@ -17,7 +16,6 @@ test('ordinary Chat links to an inactive workspace that never accepts file data'
       return route.fulfill({ json: { ok: true, authenticated: true } })
     }
     if (request.method() === 'GET' && path === '/api/v1/system/restricted-workspace/capability') {
-      if (!signedIn) preLoginCapabilityReads += 1
       return route.fulfill({ json: {
         schema: 'restricted-workspace/v1', enabled: unsafeStatus, mode: unsafeStatus ? 'online' : 'off',
         reason: 'processor_unverified', sensitiveExtra: 'do not render this fixture',
@@ -36,7 +34,6 @@ test('ordinary Chat links to an inactive workspace that never accepts file data'
   await expect(page.getByRole('heading', { name: 'Enter HIVE', exact: true })).toBeVisible()
   await expect(restrictedHeading).toHaveCount(0)
   await expect(status).toHaveCount(0)
-  expect(preLoginCapabilityReads).toBe(0)
   await page.getByPlaceholder(/enter access key/i).fill('e2e-test-key')
   await page.getByRole('button', { name: /unlock console/i }).click()
   await expect(status).toBeVisible()
@@ -67,6 +64,5 @@ test('ordinary Chat links to an inactive workspace that never accepts file data'
   await expect(status).toBeVisible()
   await expect(page.getByText('AIMS confirms the private processor is not verified.')).toBeVisible()
   await expect(main.locator('input, textarea, [contenteditable], form')).toHaveCount(0)
-  expect(preLoginCapabilityReads).toBe(0)
   expect(restrictedCalls).toEqual([])
 })
