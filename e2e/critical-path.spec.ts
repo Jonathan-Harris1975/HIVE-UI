@@ -294,6 +294,10 @@ test.describe('HIVE-UI deployed gateway', () => {
       expect(healthBody.source_sha).toBe(expectedSha)
     }
 
+    const restrictedCapability = '/api/v1/system/restricted-workspace/capability'
+    const anonymousRestricted = await request.get(restrictedCapability, { maxRedirects: 0, timeout: 10_000 })
+    expect(anonymousRestricted.status(), 'restricted capability requires a UI session').toBe(401)
+
     const login = await request.post('/api/auth/login', {
       headers: { origin: hiveOrigin },
       data: { access_key: accessKey },
@@ -305,6 +309,21 @@ test.describe('HIVE-UI deployed gateway', () => {
       const session = await request.get('/api/auth/session', { headers: { origin: hiveOrigin } })
       expect(session.status()).toBe(200)
       expect((await session.json()).authenticated).toBe(true)
+
+      const restricted = await request.get(restrictedCapability, {
+        headers: { origin: hiveOrigin }, maxRedirects: 0, timeout: 10_000,
+      })
+      expect(restricted.status()).toBe(200)
+      expect(restricted.headers()['cache-control']?.includes('no-store')).toBe(true)
+      const restrictedValue: unknown = await restricted.json().catch(() => null)
+      const status = restrictedValue && typeof restrictedValue === 'object' && !Array.isArray(restrictedValue)
+        ? restrictedValue as Record<string, unknown> : null
+      // Never print a malformed response body; unavailable is not verified policy.
+      expect(status !== null && Object.keys(status).length === 4
+        && status.schema === 'restricted-workspace/v1' && status.enabled === false
+        && status.mode === 'off' && status.reason === 'processor_unverified',
+      'Restricted workspace must remain off and have verified HIVE/AIMS policy evidence').toBe(true)
+      console.info('Verified authenticated restricted readiness (inactive; no file or model request)')
 
       const backendHealth = await request.get('/api/health', { headers: { origin: hiveOrigin } })
       expect(backendHealth.status()).toBe(200)
