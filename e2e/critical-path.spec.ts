@@ -111,13 +111,25 @@ test.describe('HIVE-UI critical path', () => {
     await page.route('**/api/v1/workflow-presets', (route) =>
       route.fulfill({ status: 200, json: { presets: [] } }),
     )
-    await page.route('**/api/v1/chat/stream', (route) =>
-      route.fulfill({
+    await page.route('**/api/v1/chat/stream', (route) => {
+      const message = route.request().postDataJSON().message
+      const fixtures = {
+        'Test truncated unsaved': { text: 'Unsaved visible answer', finish_reason: 'length', db_recorded: false },
+        'Test paused unknown': { text: 'Paused visible answer', finish_reason: 'stream_timeout' },
+        'Test truncated saved': { text: 'Saved visible answer', finish_reason: 'length', db_recorded: true },
+      }
+      const fixture = fixtures[message as keyof typeof fixtures]
+      const token = JSON.stringify({ message: fixture?.text ?? 'Hi there!' })
+      const timedOut = fixture?.finish_reason === 'stream_timeout'
+      const done = JSON.stringify(fixture
+        ? { ok: !timedOut, completion_truncated: true, partial_response: timedOut, ...fixture }
+        : { message: '' })
+      return route.fulfill({
         status: 200,
         contentType: 'text/event-stream',
-        body: 'event: token\ndata: {"message":"Hi there!"}\n\nevent: done\ndata: {"message":""}\n\n',
-      }),
-    )
+        body: 'event: token\ndata: ' + token + '\n\nevent: done\ndata: ' + done + '\n\n',
+      })
+    })
     const fixtureFile = { object_key: 'uploads/e2e-test.txt', filename: 'e2e-test.txt', content_type: 'text/plain' }
     let uploaded = false
     await page.route('**/api/v1/files/r2-lanes', (route) =>
@@ -164,6 +176,24 @@ test.describe('HIVE-UI critical path', () => {
     await chatInput.fill('Hello HIVE')
     await page.getByRole('button', { name: 'Send message' }).click()
     await expect(page.getByText('Hi there!')).toBeVisible({ timeout: 15_000 })
+
+    await chatInput.fill('Test truncated unsaved')
+    await page.getByRole('button', { name: 'Send message' }).click()
+    await expect(page.getByText('Unsaved visible answer', { exact: true })).toBeVisible()
+    await expect(page.getByText(/token limit.*not saved to history.*Copy it before reloading/)).toBeVisible()
+    await expect(page.getByText(/partial answer was saved; send/)).toHaveCount(0)
+
+    await chatInput.fill('Test paused unknown')
+    await page.getByRole('button', { name: 'Send message' }).click()
+    await expect(page.getByText('Paused visible answer', { exact: true })).toBeVisible()
+    await expect(page.getByText(/stream paused.*could not confirm it was saved/)).toBeVisible()
+    await expect(page.getByText(/partial answer was saved; send/)).toHaveCount(0)
+
+    await chatInput.fill('Test truncated saved')
+    await page.getByRole('button', { name: 'Send message' }).click()
+    await expect(page.getByText('Saved visible answer', { exact: true })).toBeVisible()
+    await expect(page.getByText(/partial answer was saved; send/)).toBeVisible()
+
 
     // Same SPA session; verify the upload refreshes the unchanged root listing without clicking Refresh.
     await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Files', exact: true }).click()
