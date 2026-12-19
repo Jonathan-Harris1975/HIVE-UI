@@ -31,7 +31,7 @@ test('signed redacted lane refuses entry until readiness and sends only acknowle
     }
     return route.fulfill({ json: { ok: true, conversations: [], models: [], presets: [] } })
   })
-  await page.goto('/redacted-analysis?enabled=true')
+  await page.goto('/redacted-analysis')
   await expect(page.getByRole('heading', { name: 'Enter HIVE', exact: true })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Redacted text', exact: true })).toHaveCount(0)
   await page.getByPlaceholder(/enter access key/i).fill('e2e-test-key')
