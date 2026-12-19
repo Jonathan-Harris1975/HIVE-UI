@@ -51,7 +51,7 @@ const navigationGroups = [
     label: 'System',
     items: [
       { to: '/execution', label: 'Execution', icon: Workflow, routes: ['/execution', '/execution-reviews', '/github-approvals', '/execution-simulation'] },
-      { to: '/ops', label: 'Operations', icon: Activity, routes: ['/ops', '/llm-spend', '/integrations'] },
+      { to: '/ops', label: 'Operations', icon: Activity, routes: ['/ops', '/llm-spend', '/integrations', '/growth-intelligence'] },
     ],
   },
 ]
@@ -69,10 +69,11 @@ const sectionTabs = [
     ],
   },
   {
-    routes: ['/ops', '/llm-spend', '/integrations'],
+    routes: ['/ops', '/llm-spend', '/integrations', '/growth-intelligence'],
     items: [
       { to: '/ops', label: 'System' },
       { to: '/llm-spend', label: 'LLM spend' },
+      { to: '/growth-intelligence', label: 'Growth intelligence' },
       { to: '/integrations', label: 'Integrations' },
     ],
   },
@@ -89,6 +90,7 @@ const pageMeta: Record<string, { title: string; subtitle: string }> = {
   '/execution-reviews': { title: 'Execution', subtitle: 'Plan, preview and review controlled production work' },
   '/github-approvals': { title: 'Execution', subtitle: 'Owner-authenticated GitHub high-risk PR reviews' },
   '/execution-simulation': { title: 'Execution', subtitle: 'Plan, preview and review controlled production work' },
+  '/growth-intelligence': { title: 'Operations', subtitle: 'Dated brand and commercial evidence' },
   '/llm-spend': { title: 'Operations', subtitle: 'Daily LLM spend and evidence coverage' },
   '/ops': { title: 'Operations', subtitle: 'Live runtime health, infrastructure and integrations' },
   '/integrations': { title: 'Operations', subtitle: 'Live runtime health, infrastructure and integrations' },
