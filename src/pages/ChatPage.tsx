@@ -334,7 +334,7 @@ export function ChatPage() {
     }
     return typeof event.message === 'string' && event.message ? event.message : null
   }
-  function streamWarning(event: StreamEvent): string | null {
+  function replyWarning(event: Pick<StreamEvent, 'completion_truncated' | 'finish_reason' | 'db_recorded'>): string | null {
     const stopped = event.completion_truncated
       ? event.finish_reason === 'stream_timeout'
         ? 'The provider stream paused before it finished.'
@@ -384,7 +384,7 @@ export function ChatPage() {
     if (event.event === 'done') {
       flushTokenBuffer(assistantId)
       if (event.conversation_id) setCurrentConversationId(event.conversation_id)
-      const warning = streamWarning(event)
+      const warning = replyWarning(event)
       setMessages((current) => current.map((message) =>
         message.id === assistantId
           ? {
@@ -458,7 +458,13 @@ export function ChatPage() {
                 provider: response.provider,
                 usage: response.usage,
                 sourceCitation: response.source_citation,
+                warning: replyWarning({
+                  completion_truncated: response.completion_truncated,
+                  finish_reason: response.raw_finish_reason ?? undefined,
+                  db_recorded: response.db_recorded,
+                }) ?? undefined,
                 metadata: {
+                  file_evidence_bounded: true,
                   retrieval_summary: response.retrieval_summary,
                   source_chunks: response.source_chunks,
                 },
@@ -644,6 +650,14 @@ export function ChatPage() {
         }
       >
         <form onSubmit={handleSubmit} aria-busy={streaming} className="mx-auto max-w-4xl">
+          <p className="mb-2 text-xs text-slate-400">
+            Chat drafts and analyses; it does not apply changes. Use redacted material and keep secrets out.
+          </p>
+          {hasAttachedFiles && (
+            <p className="mb-2 text-xs text-amber-200">
+              File answers use excerpts, not an exhaustive review. Ask section by section and check the sources.
+            </p>
+          )}
           {(hasAttachedFiles || error) && (
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {hasAttachedFiles && (

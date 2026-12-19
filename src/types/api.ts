@@ -244,6 +244,8 @@ export interface FileChatResponse {
   source_citations?: SourceCitation[]
   source_chunks?: Array<Record<string, unknown>>
   retrieval_summary?: Record<string, unknown> | string | null
+  completion_truncated?: boolean
+  raw_finish_reason?: string | null
   db_recorded?: boolean
   db_error?: string | null
   message?: string

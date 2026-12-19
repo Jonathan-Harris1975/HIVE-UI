@@ -149,7 +149,7 @@ test.describe('HIVE-UI critical path', () => {
         message: 'What does the synthetic file say?',
         files: [{ lane: 'uploads', object_key: fixtureFile.object_key }],
       })
-      return route.fulfill({ json: { ok: true, reply: 'The synthetic reference is VIOLET-8421.' } })
+      return route.fulfill({ json: { ok: true, reply: 'The synthetic reference is VIOLET-8421.', completion_truncated: true, db_recorded: false } })
     })
 
     await page.goto('/')
@@ -209,6 +209,13 @@ test.describe('HIVE-UI critical path', () => {
     await page.getByRole('textbox', { name: 'Ask about the attached files' }).fill('What does the synthetic file say?')
     await page.getByRole('button', { name: 'Send message' }).click()
     await expect(page.getByText('The synthetic reference is VIOLET-8421.', { exact: true })).toBeVisible()
+    await expect(page.getByText(/File answers use excerpts, not an exhaustive review/)).toBeVisible()
+    await expect(page.getByText(/Chat drafts and analyses; it does not apply changes/)).toBeVisible()
+    const fileReply = page.getByText('The synthetic reference is VIOLET-8421.', { exact: true })
+    const fileMessage = page.getByRole('article').filter({ has: fileReply })
+    await expect(fileMessage.getByText(/not saved to history/)).toBeVisible()
+    await expect(fileMessage.getByText(/based on selected excerpts/)).toBeVisible()
+
   })
 })
 
