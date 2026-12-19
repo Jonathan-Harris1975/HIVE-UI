@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Test suppressed-push main recovery
         run: python3 -B -m unittest discover -s .github/scripts -p 'test_recover_main_ci.py'
@@ -51,6 +53,20 @@ jobs:
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
+
+      - name: Install locked offline Workerd fixture binaries
+        run: npm ci --prefix .github/workerd-fixture --ignore-scripts --no-audit --no-fund
+
+      - name: Test restricted workspace in Workerd (offline)
+        run: |
+          set -euo pipefail
+          tools_dir="$PWD/.github/workerd-fixture/node_modules"
+          workerd="$tools_dir/@cloudflare/workerd-linux-64/bin/workerd"
+          esbuild="$tools_dir/@esbuild/linux-x64/bin/esbuild"
+          env -i "$workerd" --version | grep -Fx 'workerd 2026-12-17'
+          test "$(env -i "$esbuild" --version)" = "0.28.2"
+          env -i PATH="$PATH" WORKERD_BIN="$workerd" ESBUILD_BIN="$esbuild" \
+            node --test scripts/test-restricted-workspace-workerd.mjs
 
       - name: Verify vendored dependency advisories
         env:
