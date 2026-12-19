@@ -50,7 +50,6 @@ interface Env {
   HIVE_API_FALLBACK_URLS?: string
   HIVE_API_TIMEOUT_MS?: string
   HIVE_REDACTED_ANALYSIS_ENABLED?: string
-  REDACTED_ANALYSIS?: Fetcher
   AIMS_API_BASE_URL?: string
   AIMS_ADMIN_TOKEN?: string
   TEXTBEE_WEBHOOK_SECRET?: string
@@ -961,7 +960,9 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     if (action === 'analyse' && request.headers.get('origin') !== url.origin) {
       return errorResponse('cross_origin_denied', 'Same-origin analysis is required.', 403, requestId)
     }
-    const response = await handleRedactedAnalysis(request, action, env.HIVE_REDACTED_ANALYSIS_ENABLED, env.REDACTED_ANALYSIS)
+    const response = await handleRedactedAnalysis(
+      request, action, env.HIVE_REDACTED_ANALYSIS_ENABLED, env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN,
+    )
     return new Response(response.body, {
       status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId),
     })
