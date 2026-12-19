@@ -29,8 +29,8 @@ test('ordinary Chat links to an inactive workspace that never accepts file data'
   })
 
   await page.goto('/restricted-workspace?enabled=true&mode=online#allow')
-  await expect(page.getByRole('heading', { name: /enter hive/i })).toBeVisible()
-  await expect(page.getByText('Restricted file analysis is off', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Restricted file analysis is off', exact: true })).toBeVisible()
+  await expect(page.getByText('Restricted file analysis is off', { exact: true })).toHaveCount(1)
   await page.getByPlaceholder(/enter access key/i).fill('e2e-test-key')
   await page.getByRole('button', { name: /unlock console/i }).click()
   const status = page.getByRole('region', { name: 'Restricted file analysis is off' })

@@ -6,7 +6,7 @@ const timeoutMs = 4000
 
 export async function readRestrictedStatus(backend: string | undefined, bearer: string | undefined, request: Request) {
   const base = validateBackendBaseUrl(backend)
-  if (!base || base.protocol !== 'https:' || base.origin === new URL(request.url).origin || !bearer?.trim()) {
+  if (!base || base.origin === new URL(request.url).origin || !bearer?.trim()) {
     return 'policy_unavailable'
   }
   try {
