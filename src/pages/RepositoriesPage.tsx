@@ -9,6 +9,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { EcosystemProductionPanel, ScheduledWorkPanel } from '../components/EcosystemProductionPanel'
+import { RepositoryGitHubStatus } from '../components/RepositoryGitHubStatus'
 import { StatusBadge } from '../components/StatusBadge'
 import { apiFetch } from '../lib/api'
 import { formatBytes, formatDate } from '../lib/format'
@@ -221,6 +222,8 @@ export function RepositoriesPage() {
             {error}
           </div>
         )}
+
+        <RepositoryGitHubStatus initialRepository={selectedRepository} />
 
         <EcosystemProductionPanel renderRepositoryDetails={(repositoryId) => {
           const repo = summariesById.get(repositoryId)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { LoaderCircle, RefreshCcw } from 'lucide-react'
 import { apiFetch } from '../lib/api'
 import { formatDate } from '../lib/format'
@@ -35,6 +35,7 @@ type ProductionReport = {
 }
 
 const STALE_AFTER_MS = 120_000
+const REFRESH_AFTER_MS = 90_000
 const tone = (state?: string) => state === 'GREEN' ? 'ready' : state === 'BLOCKED' ? 'error' : state === 'DEGRADED' ? 'warning' : 'unknown'
 const productionLabel = (state?: string) => state === 'GREEN' ? 'Ready' : state === 'BLOCKED' ? 'Blocked' : state === 'DEGRADED' ? 'Degraded' : 'Unknown'
 const runtimeLabel = (state?: string) => state === 'GREEN' ? 'Ok' : productionLabel(state)
@@ -94,26 +95,54 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, initialQuery
   const [filter, setFilter] = useState<'all' | 'attention' | 'ready' | 'unknown'>('all')
   const [sortBy, setSortBy] = useState<'attention' | 'name'>('attention')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const request = useRef<AbortController | null>(null)
+  const lastStarted = useRef(0)
   const load = useCallback(async () => {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    lastStarted.current = Date.now()
     setLoading(true)
     setError(null)
-    setReport(null)
     try {
-      const result = await apiFetch<ProductionReport>('/v1/system/production-manager', { signal: AbortSignal.timeout(65_000) })
+      const result = await apiFetch<ProductionReport>('/v1/system/production-manager', {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
+      })
+      if (controller.signal.aborted) return
       if (result.ok !== true || !Array.isArray(result.repositories)) throw new Error('Production evidence is unavailable.')
       setReport(result)
       setNow(Date.now())
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Production evidence could not be loaded.')
+      if (!controller.signal.aborted) {
+        setReport(null)
+        setError(caught instanceof Error ? caught.message : 'Production evidence could not be loaded.')
+      }
     } finally {
-      setLoading(false)
+      if (request.current === controller) {
+        request.current = null
+        setLoading(false)
+      }
     }
   }, [])
-  useEffect(() => { void load() }, [load])
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 15_000)
-    return () => window.clearInterval(timer)
-  }, [])
+    void load()
+    const refreshVisible = () => {
+      const currentTime = Date.now()
+      setNow(currentTime)
+      if (document.visibilityState === 'visible' && currentTime - lastStarted.current >= REFRESH_AFTER_MS) void load()
+    }
+    const timer = window.setInterval(refreshVisible, 15_000)
+    document.addEventListener('visibilitychange', refreshVisible)
+    window.addEventListener('focus', refreshVisible)
+    return () => {
+      const controller = request.current
+      request.current = null
+      controller?.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+      window.removeEventListener('focus', refreshVisible)
+    }
+  }, [load])
   const observed = Date.parse(report?.generated_at || '')
   const stale = !Number.isFinite(observed) || now - observed > STALE_AFTER_MS || observed > now + 60_000
   const byId = useMemo(
@@ -176,7 +205,7 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, initialQuery
       <div role="status" aria-live="polite" className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-400">
         <StatusBadge
           status={current ? (report?.state === 'DEGRADED' ? 'unknown' : tone(report?.state)) : 'unknown'}
-          label={loading ? 'Checking' : current
+          label={loading && !current ? 'Checking' : current
             ? (report?.state === 'DEGRADED' ? 'Verification or runtime evidence incomplete' : productionLabel(report?.state))
             : 'Unknown'}
         />
@@ -187,7 +216,7 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, initialQuery
       <p className="mt-2 max-w-4xl text-xs leading-5 text-slate-500">
         Runtime health means the service responded. Release gates and snapshot freshness are independent evidence.
       </p>
-      {loading && (
+      {loading && !current && (
         <p role="status" aria-live="polite" className="mt-3 text-xs text-slate-300">
           Checking live runtime and release evidence. No status is inferred until the complete report is current.
         </p>
