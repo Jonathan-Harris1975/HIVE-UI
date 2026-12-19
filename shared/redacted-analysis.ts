@@ -37,10 +37,9 @@ function isHiddenCharacter(char: string): boolean {
 }
 
 export function redactedTextIssue(value: unknown): RedactedIssue | null {
-  if (typeof value !== 'string' || value.length > redactedMaxTextBytes
-    || !value.trim() || redactedBytes(value) > redactedMaxTextBytes) return 'invalid'
+  if (typeof value !== 'string' || !value.trim() || redactedBytes(value) > redactedMaxTextBytes) return 'invalid'
   const candidate = value.normalize('NFKC')
-  if (candidate.length > redactedMaxTextBytes || [...candidate].some(isHiddenCharacter)) {
+  if (redactedBytes(candidate) > redactedMaxTextBytes || [...candidate].some(isHiddenCharacter)) {
     return 'invalid'
   }
   if (keyPatterns.some(pattern => pattern.test(candidate))

@@ -7,6 +7,18 @@ import {
   redactedSchema, redactedTextIssue, verifiedRedactedReadiness,
 } from '../../shared/redacted-analysis'
 
+function trimTextToBytes(value: string, maxBytes: number): string {
+  let bytes = 0
+  let end = 0
+  for (const ch of value) {
+    const n = redactedBytes(ch)
+    if (bytes + n > maxBytes) break
+    bytes += n
+    end += ch.length
+  }
+  return value.slice(0, end)
+}
+
 export function RedactedAnalysisPage() {
   const [status, setStatus] = useState<'checking' | 'ready' | 'off'>('checking')
   const [acknowledged, setAcknowledged] = useState(false)
@@ -14,8 +26,8 @@ export function RedactedAnalysisPage() {
   const [result, setResult] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [bytes, setBytes] = useState(0)
   const active = useRef<AbortController | null>(null)
-  const bytes = redactedBytes(text)
 
   useEffect(() => {
     const readiness = new AbortController()
@@ -54,6 +66,12 @@ export function RedactedAnalysisPage() {
       window.removeEventListener('pagehide', discard)
     }
   }, [])
+
+  const setSnippet = (next: string) => {
+    const trimmed = trimTextToBytes(next, redactedMaxTextBytes)
+    setText(trimmed)
+    setBytes(redactedBytes(trimmed))
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -125,7 +143,7 @@ export function RedactedAnalysisPage() {
           </p>}
           {status === 'ready' && <form onSubmit={submit} className="mt-4 space-y-4" aria-busy={busy}>
             <label className="block text-sm text-slate-200" htmlFor="redacted-snippet">Redacted text</label>
-            <textarea id="redacted-snippet" value={text} onChange={event => setText(event.target.value)}
+            <textarea id="redacted-snippet" value={text} onChange={event => setSnippet(event.target.value)}
               autoComplete="off" spellCheck={false} autoCorrect="off" disabled={busy} maxLength={redactedMaxTextBytes}
               aria-describedby="redacted-size" rows={8}
               className="w-full rounded-lg border border-white/15 bg-hive-panel px-3 py-2 text-sm text-white" />
