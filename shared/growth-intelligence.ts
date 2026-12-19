@@ -16,6 +16,14 @@ export interface BrandMetric {
 export interface BrandReport {
   month: string
   status: EvidenceStatus
+  collection?: { status: EvidenceStatus; observedAt: string | null }
+  handoff?: {
+    status: EvidenceStatus
+    observedAt: string | null
+    pendingReview: MetricValue
+    alreadyQueued: MetricValue
+    held: MetricValue
+  }
   brands: { id: string; label: string; sources: BrandMetric[] }[]
   opportunities: {
     status: EvidenceStatus
@@ -84,6 +92,21 @@ function labelRow(row: Record<string, unknown>) {
   return id && label ? { id, label, status: evidenceStatus(row.status) } : null
 }
 
+function evidencedObservation(row: Record<string, unknown>) {
+  const status = evidenceStatus(row.status)
+  const timestamp = row.observedAt
+  if (!hasEvidence(status)) return { status, observedAt: null }
+  if (typeof timestamp !== 'string' || !/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(timestamp)) {
+    return { status: 'invalid' as const, observedAt: null }
+  }
+  const parsed = new Date(timestamp)
+  const normalised = timestamp.replace(/(?:\.(\d{1,3}))?Z$/, (_whole, ms?: string) => '.' + (ms ?? '').padEnd(3, '0') + 'Z')
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString() !== normalised || parsed.getTime() > Date.now() + 60_000) {
+    return { status: 'invalid' as const, observedAt: null }
+  }
+  return { status, observedAt: parsed.toISOString() }
+}
+
 export function projectBrandReport(payload: unknown, month: string): BrandReport | null {
   const report = object(payload)
   if (report.schemaVersion !== 1 || report.month !== month || !statuses.has(String(report.status))) return null
@@ -94,9 +117,19 @@ export function projectBrandReport(payload: unknown, month: string): BrandReport
   const facebook = object(report.facebookGroups)
   const opportunityStatus = available ? evidenceStatus(opportunities.status) : status
   const facebookStatus = available ? evidenceStatus(facebook.status) : status
+  const handoffRow = object(report.handoff)
+  const handoff = evidencedObservation(handoffRow)
+  const handoffObserved = hasEvidence(handoff.status)
   return {
     month,
     status,
+    ...(report.collection !== undefined ? { collection: evidencedObservation(object(report.collection)) } : {}),
+    ...(report.handoff !== undefined ? { handoff: {
+      ...handoff,
+      pendingReview: handoffObserved ? count(handoffRow.pendingReview) : null,
+      alreadyQueued: handoffObserved ? count(handoffRow.alreadyQueued) : null,
+      held: handoffObserved ? count(handoffRow.held) : null,
+    } } : {}),
     brands: available ? aggregateRows(report.brands).flatMap(brand => {
       const label = labelRow(brand)
       return label ? [{

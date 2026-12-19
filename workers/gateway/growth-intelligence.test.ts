@@ -48,6 +48,8 @@ test('brand projection keeps measured zero and strips raw data; upstream credent
       ],
     }],
     opportunities: { status: 'complete', qualifiedForReview: 0, corroborated: 0, outcomes: { reply_received: 0, published: 3 }, recipient: 'unsafe marker' },
+    collection: { status: 'partial', observedAt: '2026-12-01T09:00:00.000Z', objectKey: 'unsafe marker' },
+    handoff: { status: 'complete', observedAt: '2026-12-01T09:00:00Z', pendingReview: 0, alreadyQueued: 2, held: null, items: ['unsafe marker'] },
     facebookGroups: { status: 'partial', posted: 0, engaged: null, moderationActions: 1 },
     sources: [{ id: 'search', label: 'Search', status: 'unavailable' }],
     raw: 'unsafe marker',
@@ -61,6 +63,8 @@ test('brand projection keeps measured zero and strips raw data; upstream credent
   expect(JSON.parse(body)).toMatchObject({ kind: 'brand', report: {
     brands: [{ sources: [{ value: 0, previousValue: 3, delta: -3 }, { value: null, previousValue: null, delta: null }] }],
     opportunities: { outcomes: { replied: 0, published: 3, accepted: null } },
+    collection: { status: 'partial', observedAt: '2026-12-01T09:00:00.000Z' },
+    handoff: { status: 'complete', observedAt: '2026-12-01T09:00:00.000Z', pendingReview: 0, alreadyQueued: 2, held: null },
     facebookGroups: { posted: 0, engaged: null, moderationActions: 1 },
   } })
   expect(upstream).toHaveBeenCalledTimes(1)

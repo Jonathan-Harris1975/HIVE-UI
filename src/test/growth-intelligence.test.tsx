@@ -12,6 +12,8 @@ test('report view starts no automatic requests and displays verified zero and a 
     if (path.includes('/commercial?')) throw new Error('Ignore private upstream details')
     return { ok: true, kind: 'brand', report: {
       month: '2026-11', status: 'partial', brands: [], sources: [],
+      collection: { status: 'partial', observedAt: '2026-12-01T09:00:00.000Z' },
+      handoff: { status: 'partial', observedAt: '2026-12-01T09:00:00.000Z', pendingReview: 0, alreadyQueued: 2, held: null },
       opportunities: { status: 'complete', qualifiedForReview: 0, corroborated: 0, outcomes: { replied: 0, accepted: 0, published: 0, earnedBacklinks: 0 } },
       facebookGroups: { status: 'partial', posted: 0, engaged: null, moderationActions: 1 },
     } }
@@ -29,6 +31,12 @@ test('report view starts no automatic requests and displays verified zero and a 
   const manual = screen.getByRole('heading', { name: 'Facebook groups · manual activity' }).parentElement!
   expect(within(manual).getByText('0')).toBeVisible()
   expect(within(manual).getByText('Unavailable')).toBeVisible()
+  const review = screen.getByRole('heading', { name: 'Outreach review queue' }).parentElement!
+  expect(within(review).getByText('0')).toBeVisible()
+  expect(within(review).getByText('2')).toBeVisible()
+  expect(within(review).getByText('Unavailable')).toBeVisible()
+  expect(within(review).getByText(/No messages are sent by this handoff/)).toBeVisible()
+  expect(within(review).queryByRole('button')).not.toBeInTheDocument()
   expect(screen.getByText('Retained evidence is unavailable for this report. No zero values have been inferred.')).toBeVisible()
   expect(screen.queryByText('Ignore private upstream details')).not.toBeInTheDocument()
 })
