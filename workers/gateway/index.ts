@@ -38,6 +38,8 @@ import { validGrowthMonth } from '../../shared/growth-intelligence'
 import { readGrowthIntelligence } from './growth-intelligence'
 import { restrictedCapabilityPath } from '../../shared/restricted-workspace'
 import { readRestrictedStatus } from './restricted-workspace'
+import { redactedGatewayBase } from '../../shared/redacted-analysis'
+import { handleRedactedAnalysis } from './redacted-analysis'
 export { NotificationPushHub } from './background-push'
 
 interface Env {
@@ -47,6 +49,8 @@ interface Env {
   HIVE_API_BASE_URL: string
   HIVE_API_FALLBACK_URLS?: string
   HIVE_API_TIMEOUT_MS?: string
+  HIVE_REDACTED_ANALYSIS_ENABLED?: string
+  REDACTED_ANALYSIS?: Fetcher
   AIMS_API_BASE_URL?: string
   AIMS_ADMIN_TOKEN?: string
   TEXTBEE_WEBHOOK_SECRET?: string
@@ -943,6 +947,25 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   }
 
   const restrictedNamespace = decodedPath.toLowerCase().split('/').filter(Boolean).slice(0, 3).join('/')
+  if (restrictedNamespace === redactedGatewayBase.slice(1)) {
+    const url = new URL(request.url)
+    const prefix = redactedGatewayBase.slice(1) + '/'
+    const action = path.slice(prefix.length)
+    if (decodedPath !== path || !path.startsWith(prefix) || url.search || (action !== 'readiness' && action !== 'analyse')) {
+      return errorResponse('redacted_path_denied', 'Unknown redacted analysis route.', 404, requestId)
+    }
+    const method = action === 'readiness' ? 'GET' : 'POST'
+    if (request.method !== method) {
+      return errorResponse('method_not_allowed', 'Unsupported redacted analysis method.', 405, requestId, { allow: method })
+    }
+    if (action === 'analyse' && request.headers.get('origin') !== url.origin) {
+      return errorResponse('cross_origin_denied', 'Same-origin analysis is required.', 403, requestId)
+    }
+    const response = await handleRedactedAnalysis(request, action, env.HIVE_REDACTED_ANALYSIS_ENABLED, env.REDACTED_ANALYSIS)
+    return new Response(response.body, {
+      status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId),
+    })
+  }
   if (restrictedNamespace === 'v1/system/restricted-workspace') {
     // Shared HIVE UI sessions can read only inert readiness, never authorize processing.
     if (path !== restrictedCapabilityPath.slice(1) || decodedPath !== path || new URL(request.url).search) {

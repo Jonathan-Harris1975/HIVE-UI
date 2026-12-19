@@ -1,0 +1,13 @@
+# Redacted text analysis
+
+This is a separate, single-pass tool in HIVE-UI. It is off by default and does not change ordinary HIVE Chat, the disabled unredacted workspace, or any ecosystem production route. It accepts only manually redacted text, up to 4,096 UTF-8 bytes in an 8,192-byte JSON envelope. URLs, file entry and recognised credentials are refused. The recogniser is a safety net, not proof that text was redacted.
+
+The browser uses the existing signed HIVE console session. It has no model credentials or destination override. The gateway uses one exact, private service binding with no injected user cookies, broad API keys, or public URL configuration. Before enabling entry and again before a submission, the gateway requires exact, affirmative processor readiness. It submits no more than once and never falls back. The UI, gateway and page do not save submissions or results to chat history or browser storage. UI copies are in memory and cleared when leaving the page; infrastructure can still retain content-free invocation metadata.
+
+The versioned private service contract is:
+
+- GET /v1/redacted/readiness -> {"schema":"redacted-analysis/v1","enabled":true,"mode":"redacted_only","reason":"ready"} to report exact readiness. Every other response holds the interface off.
+- POST /v1/redacted/analyse takes {"schema":"redacted-analysis/v1","acknowledged":true,"text":"..."}; successful output is {"schema":"redacted-analysis/v1","ok":true,"result":"..."}.
+- Fixed errors are disabled, unverified, invalid, secret_detected, quota_exhausted and processor_unavailable. Raw provider errors, response headers and redirects are never surfaced by the gateway.
+
+Activation is a separate operational change. Do not configure the REDACTED_ANALYSIS binding or HIVE_REDACTED_ANALYSIS_ENABLED unless the exact private AIMS-managed transport, provider free-only entitlement, fail-closed shared budget, and no-fallback/retention controls are verified. Do not bind to a demo service, reuse broader credentials, expose a public processor route or install any model credential in HIVE-UI. If the private transport is absent or policy is uncertain, keep the feature off. This path is never for keys, unredacted files, or production traffic.
