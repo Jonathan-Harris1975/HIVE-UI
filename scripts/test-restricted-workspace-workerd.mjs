@@ -1,4 +1,4 @@
-// Local Workerd regression; no live accounts or upstreams.
+// Offline CI uses the isolated binary lockfile under .github/workerd-fixture.
 // WORKERD_BIN=/path/to/workerd ESBUILD_BIN=/path/to/esbuild node --test scripts/test-restricted-workspace-workerd.mjs
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -78,15 +78,18 @@ const config :Workerd.Config = (
     )),
     (name = "fixture-outbound", worker = (
       modules = [(name = "outbound.mjs", esModule = embed "outbound.mjs")],
-      compatibilityDate = "${compatibilityDate}"
-    ))
+      compatibilityDate = "${compatibilityDate}", globalOutbound = "internet"
+    )),
+    (name = "internet", network = (allow = []))
   ],
   sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "gateway")]
 );
 `)
+    // Binaries need only search paths. Do not inherit keys, proxies or CI credentials.
+    const fixtureEnv = { PATH: process.env.PATH }
     const build = spawnSync(process.env.ESBUILD_BIN ?? 'esbuild', [
       entry, '--bundle', '--platform=browser', '--format=esm', '--target=es2022', '--outfile=' + join(dir, 'gateway.mjs'),
-    ], { encoding: 'utf8', timeout: 7_000 })
+    ], { encoding: 'utf8', timeout: 7_000, env: fixtureEnv })
     assert.equal(build.status, 0, build.error?.message ?? build.stderr)
 
     const socket = createServer().listen(0, '127.0.0.1')
@@ -94,7 +97,7 @@ const config :Workerd.Config = (
     const { port } = socket.address()
     await new Promise((resolve, reject) => socket.close(error => error ? reject(error) : resolve()))
     processHandle = spawn(process.env.WORKERD_BIN ?? 'workerd',
-      ['serve', '-s', `http=127.0.0.1:${port}`, 'fixture.capnp'], { cwd: dir })
+      ['serve', '-s', `http=127.0.0.1:${port}`, 'fixture.capnp'], { cwd: dir, env: fixtureEnv })
     let startupError
     processHandle.on('error', (error) => { startupError = error })
     for (const stream of [processHandle.stdout, processHandle.stderr]) {
