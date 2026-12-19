@@ -127,7 +127,9 @@ export function FilesPage() {
     () => lanes.find((lane) => lane.lane === selectedLane),
     [lanes, selectedLane],
   );
-  const queryKey = JSON.stringify([selectedLane, prefix, activeSearch, currentCursor, Boolean(activeLane?.readable), listingRevision]);
+  const queryKey = JSON.stringify([
+    selectedLane, prefix, activeSearch, currentCursor, Boolean(activeLane?.readable),
+  ]);
   const [listingKey, setListingKey] = useState("");
   const latestQuery = useRef(queryKey);
   const listingRequest = useRef<AbortController | null>(null);
@@ -262,7 +264,7 @@ export function FilesPage() {
 
   useEffect(() => {
     void loadObjects();
-  }, [loadObjects]);
+  }, [loadObjects, listingRevision]);
 
   const breadcrumbs = useMemo(() => {
     const root = rootPrefixForLane(activeLane);
