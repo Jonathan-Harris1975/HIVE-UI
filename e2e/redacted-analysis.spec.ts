@@ -37,6 +37,7 @@ test('signed redacted lane refuses entry until readiness and sends only acknowle
   await page.getByPlaceholder(/enter access key/i).fill('e2e-test-key')
   await page.getByRole('button', { name: /unlock console/i }).click()
   await expect(page.getByText(/Redacted analysis is off/)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Redact text on this device' })).toHaveAttribute('href', '/tools/device-redaction.html')
   await expect(page.locator('#hive-main-content input, #hive-main-content textarea')).toHaveCount(0)
 
   ready = true
@@ -60,11 +61,15 @@ test('signed redacted lane refuses entry until readiness and sends only acknowle
   })
   expect(blocked).toEqual([true, true])
   await input.fill('Bearer ' + 'a'.repeat(20))
+  await expect(acknowledge).not.toBeChecked()
+  await acknowledge.check()
   await send.click()
   await expect(page.getByText(/possible credential was blocked/i)).toBeVisible()
   expect(requests).toEqual([])
 
   await input.fill('The redacted note shows three test checks.')
+  await expect(acknowledge).not.toBeChecked()
+  await acknowledge.check()
   await send.click()
   await expect(page.getByText('Three synthetic checks.')).toBeVisible()
   await expect(input).toHaveValue('')

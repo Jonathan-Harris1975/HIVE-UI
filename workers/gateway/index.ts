@@ -1264,7 +1264,7 @@ function handleHealth(request: Request, env: Env): Response {
   }), { status: 200, headers: healthHeaders() })
 }
 
-function secureAssetResponse(response: Response): Response {
+function secureAssetResponse(response: Response, isDeviceRedaction: boolean): Response {
   const headers = new Headers(response.headers)
   headers.set('cache-control', response.headers.get('cache-control') || 'no-store, max-age=0')
   headers.set('cross-origin-opener-policy', 'same-origin')
@@ -1280,7 +1280,9 @@ function secureAssetResponse(response: Response): Response {
   if (contentType.includes('text/html')) {
     headers.set(
       'content-security-policy',
-      [
+      isDeviceRedaction
+        ? "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'"
+        : [
         "default-src 'self';",
         "script-src 'self';",
         "script-src-attr 'none';",
@@ -1322,7 +1324,7 @@ async function serveAssets(request: Request, env: Env): Promise<Response> {
       response = await env.ASSETS.fetch(new Request(url.toString(), request))
     }
   }
-  return secureAssetResponse(response)
+  return secureAssetResponse(response, new URL(request.url).pathname === '/tools/device-redaction.html')
 }
 
 export class LoginRateLimiter {
