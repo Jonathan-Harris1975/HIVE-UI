@@ -159,3 +159,49 @@ test('sanitizes quotas, malformed output and redirects with no retry', async () 
     vi.restoreAllMocks()
   }
 })
+
+const paid = { ...reviewed, mode: 'paid_zdr' }
+const paidPath = base + '/paid/analyse'
+function paidRequest(value: unknown, options: { origin?: boolean } = {}) {
+  return signed(paidPath, { method: 'POST', body: JSON.stringify(value) }, options)
+}
+
+test('paid analysis is separately off by default, and only signed same-origin explicit paid input can leave the gateway', async () => {
+  const { fetch, env } = setup()
+  const paidEnv = { ...env, HIVE_REDACTED_ANALYSIS_PAID_ENABLED: 'true' }
+  const availability = await gateway.fetch(await signed(base + '/paid/availability'), env)
+  expect(await availability.json()).toEqual({ schema: redactedSchema, available: false, mode: 'paid_zdr' })
+  expect((await gateway.fetch(await paidRequest(paid), env)).status).toBe(503)
+  expect((await gateway.fetch(new Request(origin + base + '/paid/availability'), paidEnv)).status).toBe(401)
+  expect((await gateway.fetch(await paidRequest(paid, { origin: false }), paidEnv)).status).toBe(403)
+  expect((await gateway.fetch(await signed(base + '/paid/availability?enabled=true'), paidEnv)).status).toBe(404)
+  expect((await gateway.fetch(await signed(paidPath), paidEnv)).status).toBe(405)
+  for (const body of [reviewed, { ...paid, mode: 'free' }, { ...paid, text: 'Bearer ' + 'a'.repeat(20) }, { ...paid, files: [] }]) {
+    expect((await gateway.fetch(await paidRequest(body), paidEnv)).status).toBe(400)
+  }
+  const ambiguous = '{"mode":"free",' + JSON.stringify(paid).slice(1)
+  expect((await gateway.fetch(await signed(paidPath, { method: 'POST', body: ambiguous }), paidEnv)).status).toBe(400)
+  expect((await gateway.fetch(await submitRequest(paid), paidEnv)).status).toBe(400)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+test('one explicitly selected paid POST uses only the paid HIVE path, even if free is off, with no retry on failure', async () => {
+  const { fetch, env } = setup()
+  const paidEnv = { ...env, HIVE_REDACTED_ANALYSIS_ENABLED: 'false', HIVE_REDACTED_ANALYSIS_PAID_ENABLED: 'true' }
+  const availability = await gateway.fetch(await signed(base + '/paid/availability'), paidEnv)
+  expect(await availability.json()).toEqual({ schema: redactedSchema, available: true, mode: 'paid_zdr' })
+  fetch.mockReset().mockResolvedValueOnce(say({ schema: redactedSchema, ok: false, reason: 'unverified' }, 503))
+  const unavailable = await gateway.fetch(await paidRequest(paid), paidEnv)
+  expect(unavailable.status).toBe(503)
+  expect(await unavailable.json()).toEqual({ schema: redactedSchema, ok: false, reason: 'unverified' })
+  expect(fetch).toHaveBeenCalledTimes(1)
+  const call = fetch.mock.calls[0]!
+  expect(call[0]).toBe(backend + '/v1/system/redacted-analysis/paid/analyse')
+  expect(call[1]?.redirect).toBe('manual')
+  expect(JSON.parse(String(call[1]?.body))).toEqual(paid)
+  fetch.mockReset().mockResolvedValueOnce(say({ schema: redactedSchema, ok: true, result: 'Three checks.' }))
+  const result = await gateway.fetch(await paidRequest(paid), paidEnv)
+  expect(await result.json()).toEqual({ schema: redactedSchema, ok: true, result: 'Three checks.' })
+  expect(result.headers.get('cache-control')).toContain('no-store')
+  expect(fetch).toHaveBeenCalledTimes(1)
+})

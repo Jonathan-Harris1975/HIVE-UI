@@ -148,8 +148,14 @@ test.describe('HIVE-UI critical path', () => {
       expect(route.request().postDataJSON()).toMatchObject({
         message: 'What does the synthetic file say?',
         files: [{ lane: 'uploads', object_key: fixtureFile.object_key }],
+        include_source_evidence: true,
       })
-      return route.fulfill({ json: { ok: true, reply: 'The synthetic reference is VIOLET-8421.', completion_truncated: true, db_recorded: false } })
+      return route.fulfill({ json: {
+        ok: true, reply: 'The synthetic reference is VIOLET-8421.', completion_truncated: true, db_recorded: false,
+        source_citations: [{ label: fixtureFile.filename, object_key: fixtureFile.object_key }],
+        source_evidence: [{ source_index: 1, excerpt: 'The synthetic reference is VIOLET-8421.',
+          excerpt_start: 0, excerpt_end: 39, chunk_index: null, preview_truncated: false }],
+      } })
     })
 
     await page.goto('/')
@@ -208,13 +214,16 @@ test.describe('HIVE-UI critical path', () => {
     await page.getByRole('button', { name: 'Chat', exact: true }).click()
     await page.getByRole('textbox', { name: 'Ask about the attached files' }).fill('What does the synthetic file say?')
     await page.getByRole('button', { name: 'Send message' }).click()
-    await expect(page.getByText('The synthetic reference is VIOLET-8421.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('paragraph').filter({ hasText: /^The synthetic reference is VIOLET-8421\.$/ })).toBeVisible()
     await expect(page.getByText(/File answers use excerpts, not an exhaustive review/)).toBeVisible()
-    await expect(page.getByText(/Chat drafts and analyses; it does not apply changes/)).toBeVisible()
-    const fileReply = page.getByText('The synthetic reference is VIOLET-8421.', { exact: true })
+    await expect(page.getByText(/Draft and analyse without applying changes/)).toBeVisible()
+    const fileReply = page.getByRole('paragraph').filter({ hasText: /^The synthetic reference is VIOLET-8421\.$/ })
     const fileMessage = page.getByRole('article').filter({ has: fileReply })
-    await expect(fileMessage.getByText(/not saved to history/)).toBeVisible()
+    await expect(fileMessage.getByRole('status').filter({ hasText: 'This reply was not saved to history' })).toBeVisible()
     await expect(fileMessage.getByText(/based on selected excerpts/)).toBeVisible()
+    await fileMessage.getByText('View source excerpts (1)', { exact: true }).click()
+    await expect(fileMessage.getByText('Source 1: e2e-test.txt', { exact: true })).toBeVisible()
+    await expect(fileMessage.locator('blockquote')).toHaveText('The synthetic reference is VIOLET-8421.')
 
   })
 })

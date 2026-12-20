@@ -56,9 +56,11 @@ export interface UiMessage extends PersistedMessage {
   pending?: boolean
   error?: string | null
   warning?: string | null
+  outcome?: 'stopped' | 'failed' | 'interrupted'
   local?: boolean
   usage?: UsageSummary | null
   sourceCitation?: SourceCitation | null
+  fileEvidence?: FileEvidence[]
 }
 
 export interface ConversationListResponse {
@@ -162,6 +164,16 @@ export interface SourceCitation {
   lane?: string
 }
 
+export interface FileEvidence {
+  source_index: number
+  excerpt: string
+  excerpt_start: number | null
+  excerpt_end: number | null
+  chunk_index: number | null
+  preview_truncated: boolean
+  label: string
+}
+
 export interface FileObject {
   key?: string
   object_key?: string
@@ -242,6 +254,7 @@ export interface FileChatResponse {
   sources?: FileObject[]
   source_citation?: SourceCitation
   source_citations?: SourceCitation[]
+  source_evidence?: unknown
   source_chunks?: Array<Record<string, unknown>>
   retrieval_summary?: Record<string, unknown> | string | null
   completion_truncated?: boolean

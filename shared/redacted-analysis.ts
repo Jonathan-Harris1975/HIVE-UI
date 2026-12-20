@@ -2,6 +2,9 @@ export const redactedSchema = 'redacted-analysis/v1'
 export const redactedMaxTextBytes = 4096
 export const redactedMaxJsonBytes = 8192
 export const redactedGatewayBase = '/v1/system/redacted-analysis'
+export const paidRedactedMode = 'paid_zdr'
+export const paidRedactedAvailabilityPath = redactedGatewayBase + '/paid/availability'
+export const paidRedactedAnalysePath = redactedGatewayBase + '/paid/analyse'
 
 const encoder = new TextEncoder()
 const keyPatterns = [
@@ -61,8 +64,14 @@ export function verifiedRedactedReadiness(value: unknown): boolean {
     && value.mode === 'redacted_only' && value.reason === 'ready'
 }
 
-export function redactedInput(value: unknown): string | null {
-  if (!exactKeys(value, ['schema', 'acknowledged', 'text'])
+export function paidRedactedAvailability(value: unknown): boolean {
+  return exactKeys(value, ['schema', 'available', 'mode'])
+    && value.schema === redactedSchema && value.available === true && value.mode === paidRedactedMode
+}
+
+export function redactedInput(value: unknown, paid = false): string | null {
+  const fields = paid ? ['schema', 'acknowledged', 'text', 'mode'] : ['schema', 'acknowledged', 'text']
+  if (!exactKeys(value, fields) || (paid && value.mode !== paidRedactedMode)
     || value.schema !== redactedSchema || value.acknowledged !== true || typeof value.text !== 'string') return null
   return value.text
 }

@@ -50,14 +50,42 @@ export function ChatMessage({ message, onInspect }: ChatMessageProps) {
               {message.content && (message.metadata?.file_evidence_bounded === true || message.metadata?.endpoint === '/v1/chat/with-file') && (
                 <p className="mt-3 text-xs text-slate-400">This answer is based on selected excerpts, not a whole-document review.</p>
               )}
+              {message.outcome === 'stopped' && (
+                <p className="mt-3 rounded-lg border border-amber-300/20 bg-amber-300/8 px-3 py-2 text-xs text-amber-100" role="status">
+                  <strong>Stopped by you.</strong> Any text already received is shown. The provider may still count work done before the stop.
+                </p>
+              )}
+              {message.outcome === 'interrupted' && (
+                <p className="mt-3 text-xs font-semibold text-amber-100" role="status">Reply interrupted. Check history and usage before sending again.</p>
+              )}
               {message.warning && <p className="mt-3 rounded-lg border border-amber-300/20 bg-amber-300/8 px-3 py-2 text-xs text-amber-100" role="status">{message.warning}</p>}
-              {message.error && <p className="mt-3 rounded-lg border border-rose-400/20 bg-rose-400/8 px-3 py-2 text-xs text-rose-200" role="alert">{message.error}</p>}
+              {message.error && <p className="mt-3 rounded-lg border border-rose-400/20 bg-rose-400/8 px-3 py-2 text-xs text-rose-200" role="alert">
+                {message.outcome === 'failed' && <strong>Request failed. </strong>}{message.error}
+              </p>}
               {!message.pending && (message.model || (message.usage?.cost ?? message.cost_usd) != null) && (
                 <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/6 pt-3 text-xs uppercase tracking-[0.12em] text-slate-400">
                   {message.model && <span>{message.model}</span>}
                   {(message.usage?.total_tokens ?? message.token_total) != null && <span>· {message.usage?.total_tokens ?? message.token_total} tokens</span>}
                   {(message.usage?.cost ?? message.cost_usd) != null && <span>· {formatCost(message.usage?.cost ?? message.cost_usd)}</span>}
                 </div>
+              )}
+              {message.fileEvidence && message.fileEvidence.length > 0 && (
+                <details className="mt-3 rounded-lg border border-white/10 bg-white/[0.035] px-3 py-2 text-xs">
+                  <summary className="cursor-pointer font-semibold text-cyan-200">View source excerpts ({message.fileEvidence.length})</summary>
+                  <p className="mt-2 text-slate-400">These are exact previews of the excerpts HIVE supplied to the model, not proof for each claim. This evidence panel is not saved to history.</p>
+                  <ol className="mt-2 space-y-3">
+                    {message.fileEvidence.map((evidence, index) => (
+                      <li key={index} className="border-t border-white/10 pt-2 leading-5">
+                        <p className="break-words font-semibold text-slate-100">Source {evidence.source_index}: {evidence.label}</p>
+                        {evidence.chunk_index !== null && <p className="text-slate-400">Chunk {evidence.chunk_index}</p>}
+                        <blockquote className="mt-1 whitespace-pre-wrap break-words border-l-2 border-cyan-300/35 pl-2 font-normal text-slate-200">
+                          {evidence.excerpt}
+                        </blockquote>
+                        {evidence.preview_truncated && <p className="mt-1 text-slate-400">Preview shortened.</p>}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
               )}
               {message.sourceCitation?.object_key && (
                 <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-emerald-300/15 bg-emerald-300/5 px-3 py-2 text-xs text-emerald-200/80">
