@@ -210,7 +210,7 @@ test.describe('HIVE-UI critical path', () => {
     await page.getByRole('button', { name: 'Send message' }).click()
     await expect(page.getByText('The synthetic reference is VIOLET-8421.', { exact: true })).toBeVisible()
     await expect(page.getByText(/File answers use excerpts, not an exhaustive review/)).toBeVisible()
-    await expect(page.getByText(/Chat drafts and analyses; it does not apply changes/)).toBeVisible()
+    await expect(page.getByText(/Draft and analyse without applying changes/)).toBeVisible()
     const fileReply = page.getByText('The synthetic reference is VIOLET-8421.', { exact: true })
     const fileMessage = page.getByRole('article').filter({ has: fileReply })
     await expect(fileMessage.getByText(/not saved to history/)).toBeVisible()

@@ -265,8 +265,8 @@ export function ModelPicker({ models, value, onChange, loading = false }: ModelP
         aria-label="Choose HIVE model"
         title={selected ? modelLabel(selected) : loading ? 'Loading models' : 'Auto model'}
         className={
-          "flex h-9 w-[98px] shrink-0 items-center gap-2 rounded-lg border border-white/8 " +
-          "bg-white/[0.035] px-2.5 text-left text-xs text-slate-300 outline-none transition " +
+          "flex h-9 w-[98px] shrink-0 items-center gap-1 rounded-lg border border-white/8 sm:gap-2 " +
+          "bg-white/[0.035] px-2 text-left text-xs text-slate-300 outline-none transition sm:px-2.5 " +
           "hover:bg-white/[0.055] focus:ring-1 focus:ring-cyan-300/50 sm:w-auto sm:max-w-[260px]"
         }
       >
