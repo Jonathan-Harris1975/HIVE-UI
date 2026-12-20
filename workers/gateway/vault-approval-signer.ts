@@ -32,7 +32,7 @@ const githubCredential = /^[A-Za-z0-9_]{12,256}$/
 const githubOAuthToken = /^gho_[A-Za-z0-9]{24,250}$/
 const evidenceKeys = [
   'challenge', 'confirmation', 'manifest_sha256', 'origin', 'session_id', 'approval_session_nonce',
-  'issuer', 'owner_id', 'authenticated_at', 'presented_at', 'instance', 'grant', 'object_id', 'sha256', 'size_bytes',
+  'issuer', 'owner_id', 'identity_at', 'authenticated_at', 'presented_at', 'instance', 'grant', 'object_id', 'sha256', 'size_bytes',
   'manifest_issued_at', 'manifest_expires_at', 'approval_oauth_token',
 ] as const
 
@@ -66,19 +66,19 @@ function boundEvidence(raw: unknown, input: BoundIntent, c: Config, now: number)
     || data.issuer !== 'dedicated-vault-github-oauth' || data.owner_id !== c.owner || !nonce(data.approval_session_nonce)
     || data.approval_session_nonce === input.challenge || data.instance !== c.instance || !valid(hex32, data.grant)
     || !valid(hex32, data.object_id) || !valid(hex64, data.sha256) || !sec(data.size_bytes) || data.size_bytes > 34603008
-    || !sec(data.authenticated_at) || !sec(data.presented_at) || !sec(data.manifest_issued_at) || !sec(data.manifest_expires_at)
-    || data.authenticated_at > data.presented_at || data.presented_at > now
-    || now - data.authenticated_at >= proofMaxSeconds || data.manifest_issued_at > data.presented_at
+    || !sec(data.identity_at) || !sec(data.authenticated_at) || !sec(data.presented_at) || !sec(data.manifest_issued_at) || !sec(data.manifest_expires_at)
+    || data.identity_at > data.presented_at || data.presented_at > data.authenticated_at || data.authenticated_at > now
+    || now - data.identity_at >= proofMaxSeconds || now - data.authenticated_at >= proofMaxSeconds || data.manifest_issued_at > data.presented_at
     || now >= data.manifest_expires_at || data.manifest_expires_at - data.manifest_issued_at > 600
     || !valid(githubOAuthToken, data.approval_oauth_token)) return
   return {
-    authenticatedAt: data.authenticated_at, manifestExpiresAt: data.manifest_expires_at, token: data.approval_oauth_token,
+    authenticatedAt: data.authenticated_at, identityAt: data.identity_at, manifestExpiresAt: data.manifest_expires_at, token: data.approval_oauth_token,
     nonce: data.approval_session_nonce, instance: c.instance, grant: data.grant, object_id: data.object_id,
     sha256: data.sha256, size_bytes: data.size_bytes, manifest_sha256: input.manifest_sha256,
   }
 }
 
-async function githubOwner(c: Config, token: string, authenticatedAt: number, fetcher: typeof fetch): Promise<boolean> {
+async function githubOwner(c: Config, token: string, identityAt: number, fetcher: typeof fetch): Promise<boolean> {
   // GitHub checks that this issued access token actually belongs to the
   // independently configured vault approval OAuth application. The old PR
   // token and, for example, a legitimate same-login wrong-app grant must fail.
@@ -106,7 +106,7 @@ async function githubOwner(c: Config, token: string, authenticatedAt: number, fe
   const issued = Math.floor(Date.parse(createdAt) / 1000)
   // Corroborate the broker's fresh step-up with GitHub's token issue time,
   // not a remembered token or a locally supplied "last used" timestamp.
-  if (!sec(issued) || issued > authenticatedAt || authenticatedAt - issued > 30) return false
+  if (!sec(issued) || issued > identityAt || identityAt - issued > 30) return false
   return app?.client_id === c.appId && sec(user?.id) && String(user.id) === c.owner
     && Array.isArray(checked?.scopes) && checked.scopes.every((scope: unknown) => scope === 'read:user')
 }
@@ -145,12 +145,12 @@ export async function issueInPrivateSigner(
     if (response.status !== 200) throw new Error('approval denied')
     const sourceRecord = await boundedJson(response, 4096)
     const proof = boundEvidence(sourceRecord, input, c, clock())
-    if (!proof || !(await githubOwner(c, proof.token, proof.authenticatedAt, fetcher))) throw new Error('approval denied')
+    if (!proof || !(await githubOwner(c, proof.token, proof.identityAt, fetcher))) throw new Error('approval denied')
 
     const iat = clock()
     const exact = boundEvidence(sourceRecord, input, c, iat)
     if (!exact) throw new Error('approval denied')
-    const exp = Math.min(iat + proofMaxSeconds, exact.manifestExpiresAt, exact.authenticatedAt + proofMaxSeconds)
+    const exp = Math.min(iat + proofMaxSeconds, exact.manifestExpiresAt, exact.authenticatedAt + proofMaxSeconds, exact.identityAt + proofMaxSeconds)
     if (exp <= iat) throw new Error('approval denied')
     const approval = await sign({
       iss: c.issuer, aud: c.audience, sub: c.owner, iat, nbf: iat, exp, nonce: exact.nonce,
