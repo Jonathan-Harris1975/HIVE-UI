@@ -44,7 +44,8 @@ export async function handlePublicWebSearch(
   request: Request, status: boolean, enabled: string | undefined,
   backend: string | undefined, adminToken: string | undefined,
 ): Promise<Response> {
-  const base = enabled === 'true' ? validateBackendBaseUrl(backend) : null
+  const on = typeof enabled === 'string' && enabled.trim().toLowerCase() === 'true'
+  const base = on ? validateBackendBaseUrl(backend) : null
   const token = adminToken?.trim()
   const json = (body: unknown, httpStatus = 200) => Response.json(body, {
     status: httpStatus, headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' },
@@ -53,9 +54,10 @@ export async function handlePublicWebSearch(
     return status ? json({ available: false }) : json({ ok: false, code: 'web_search_off' }, 503)
   }
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)])
-  const query = status ? null : publicSearchInput(await readBoundedJson(request, webSearchMaxBody, signal))
-  if (!status && !query) return json({ ok: false, code: 'web_search_query_invalid' }, 400)
+  const body = await readBoundedJson(request, webSearchMaxBody, signal)
   if (signal.aborted) return status ? json({ available: false }) : json({ ok: false, code: 'web_search_unverified' }, 502)
+  const query = status ? null : publicSearchInput(body)
+  if (!status && !query) return json({ ok: false, code: 'web_search_query_invalid' }, 400)
   try {
     const upstream = await fetch(new URL(webSearchPath + (status ? '/status' : ''), base).href, {
       method: status ? 'GET' : 'POST',

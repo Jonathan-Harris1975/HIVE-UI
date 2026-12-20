@@ -30,9 +30,17 @@ function publicSearchUrl(raw: unknown): string | null {
     const host = url.hostname.toLowerCase()
     if (url.protocol !== 'https:' || url.username || url.password || url.port
       || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)
-      || /(?:^|\.)(?:localhost|local|localdomain|lan|home|internal|invalid|test|example|onion|arpa)$/.test(host)) return null
+      || /(?:^|\.)(?:localhost|local|localdomain|lan|home|internal|invalid|test|example|onion|arpa|nip\.io|sslip\.io|xip\.io|localtest\.me)$/.test(host)) return null
+    const credentialName = /token|secret|signature|credential|api[-_]?key|password|authorization|bearer|session|jwt|pwd|pass/i
     for (const name of url.searchParams.keys()) {
-      if (/token|secret|signature|credential|api[-_]?key|password/i.test(name)) return null
+      if (credentialName.test(name)) return null
+    }
+    const hash = url.hash.slice(1)
+    if (hash) {
+      for (const pair of hash.split('&')) {
+        const key = pair.split('=', 1)[0]
+        if (key && credentialName.test(key)) return null
+      }
     }
     return url.href
   } catch {
