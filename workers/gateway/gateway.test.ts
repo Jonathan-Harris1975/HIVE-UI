@@ -839,7 +839,7 @@ test('public search sends only one canonical query to the existing primary and n
     HIVE_API_BASE_URL: 'https://backend.example', HIVE_API_FALLBACK_URLS: 'https://secondary.example', HIVE_WEB_SEARCH_ENABLED: 'true',
   } as Parameters<typeof gateway.fetch>[1]
   const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
-    provider: 'SerpApi', results: [
+    provider: 'Tavily', results: [
       { title: 'Example report', url: 'https://www.gov.uk/example-report', snippet: 'Public source excerpt.' },
       { title: 'Private address', url: 'https://127.0.0.1/admin', snippet: 'Drop it' },
       { title: 'Unsafe link', url: 'javascript:alert(1)', snippet: '' },
@@ -853,7 +853,7 @@ test('public search sends only one canonical query to the existing primary and n
   expect(upstream).not.toHaveBeenCalled()
   const run = () => gateway.fetch(new Request(path, { method: 'POST', headers, body: '{"query":"public council website"}' }), env)
   const success = await run()
-  expect(await success.json()).toEqual({ provider: 'SerpApi', results: [
+  expect(await success.json()).toEqual({ provider: 'Tavily', results: [
     { title: 'Example report', url: 'https://www.gov.uk/example-report', snippet: 'Public source excerpt.' },
   ] })
   expect(success.headers.get('cache-control')).toContain('no-store')

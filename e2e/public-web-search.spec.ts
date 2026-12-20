@@ -14,7 +14,7 @@ test('ordinary Chat has explicit public search, independent of drafts and the re
     }
     if (path === '/api/v1/chat/web-search') {
       calls.push(request.postDataJSON())
-      return route.fulfill({ json: { provider: 'SerpApi', results: [
+      return route.fulfill({ json: { provider: 'Tavily', results: [
         { title: 'Public sources', url: 'https://www.gov.uk/public', snippet: 'A fixture.' },
         { title: 'Do not show', url: 'https://127.0.0.1/unsafe', snippet: 'No' },
       ] } })

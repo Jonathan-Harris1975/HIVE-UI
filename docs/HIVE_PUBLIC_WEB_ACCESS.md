@@ -9,14 +9,16 @@ fetch, signed-in cookie or attachment is involved.
 
 ## Public-search release gate
 
-Keep the Worker switch off. The HIVE API reports unavailable until the provider's actual account is
-verified free, has no extra credits or payment fallback, and its capacity is
-allocated and atomically reserved alongside other consumers. A local process
-counter and a provider balance obtained before a request do not provide shared
-quota custody. Verify search with synthetic data first. Every request must be
-explicit, no retry on uncertainty, and the quota must fail closed. No query,
-snippet, credentials or chat content goes into application logs or history.
-Public search terms may still be retained by the search vendor.
+Keep both switches off until the dedicated Tavily key and its small vendor
+limit have been verified in an actual Free/no-payment account with room for
+other users. Do not reuse the AIMS research key. Tavily warns that requests
+already in flight can exceed a key limit slightly, so treat it as a usage
+guard rather than an exact billing cap; the no-payment plan is the cost
+boundary. Use only the fixed basic-search endpoint, never retry an uncertain
+call, and keep the key out of the browser, chat and logs. Public search
+terms may still be retained by the provider. SerpApi remains dormant: it
+would need an independent allocation or a shared atomic quota across all
+existing callers.
 
 ## Browserbase pilot acceptance
 
@@ -42,4 +44,4 @@ References: [Browserbase plan limits](https://docs.browserbase.com/account/billi
 [per-session retention controls](https://docs.browserbase.com/account/enterprise/zero-data-retention),
 [Live View link expiry](https://docs.browserbase.com/reference/api/session-live-urls),
 [Browserbase Navigation Policies](https://docs.browserbase.com/platform/browser/security/navigation-policies),
-[SerpApi account API](https://serpapi.com/account-api).
+[Tavily credit limits](https://docs.tavily.com/documentation/platform/managing-organizations).

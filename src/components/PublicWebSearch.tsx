@@ -1,7 +1,7 @@
 import { Globe, Search, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
-  publicSearchAvailable, publicSearchQuery, publicSearchResults, webSearchMaxQuery, webSearchPath,
+  publicSearchProvider, publicSearchAvailable, publicSearchQuery, publicSearchResults, webSearchMaxQuery, webSearchPath,
   type PublicSearchResult,
 } from '../../shared/public-web-search'
 import { ApiError, apiFetch } from '../lib/api'
@@ -75,7 +75,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
       {available === true && (
         <form onSubmit={search} aria-busy={busy} className="mt-1 space-y-2">
           <p id={queryNotice} className="text-xs leading-5 text-slate-300">
-            Only this query goes to SerpApi. Use public terms only; the provider may retain searches.
+            Only this query goes to {publicSearchProvider}. Use public terms only; the provider may retain searches.
             Chat, files and drafts are not sent or added to search.
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -93,7 +93,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
       {error && <p className="mt-2 text-amber-200" role="alert">{error}</p>}
       {results && <div className="mt-3">
         <p className="text-xs text-slate-300" role="status">
-          {results.length ? `${results.length} public sources from SerpApi` : 'No verified source links were returned.'}
+          {results.length ? `${results.length} public sources from ${publicSearchProvider}` : 'No verified source links were returned.'}
         </p>
         <ol className="mt-2 space-y-3">
           {results.map(result => <li key={result.url} className="break-words border-t border-white/10 pt-2">

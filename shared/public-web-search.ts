@@ -1,3 +1,4 @@
+export const publicSearchProvider = 'Tavily'
 export const webSearchPath = '/v1/chat/web-search'
 export const webSearchMaxQuery = 160
 export const webSearchMaxBody = 1024
@@ -41,7 +42,7 @@ function publicSearchUrl(raw: unknown): string | null {
 
 export function publicSearchResults(input: unknown): PublicSearchResult[] | null {
   const value = record(input)
-  if (!value || value.provider !== 'SerpApi' || !Array.isArray(value.results)) return null
+  if (!value || value.provider !== publicSearchProvider || !Array.isArray(value.results)) return null
   const seen = new Set<string>()
   const results: PublicSearchResult[] = []
   for (const row of value.results.slice(0, 6)) {

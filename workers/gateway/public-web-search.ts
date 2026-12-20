@@ -1,4 +1,4 @@
-import { publicSearchAvailable, publicSearchInput, publicSearchResults, webSearchMaxBody, webSearchPath } from '../../shared/public-web-search'
+import { publicSearchProvider, publicSearchAvailable, publicSearchInput, publicSearchResults, webSearchMaxBody, webSearchPath } from '../../shared/public-web-search'
 import { validateBackendBaseUrl } from './upstream'
 
 async function readBoundedJson(message: Request | Response, max: number, signal: AbortSignal): Promise<unknown> {
@@ -75,7 +75,7 @@ export async function handlePublicWebSearch(
     if (status) return json({ available: publicSearchAvailable(body) })
     const results = publicSearchResults(body)
     if (!results) return json({ ok: false, code: 'web_search_unverified' }, 502)
-    return json({ provider: 'SerpApi', results })
+    return json({ provider: publicSearchProvider, results })
   } catch {
     return status ? json({ available: false }) : json({ ok: false, code: 'web_search_unverified' }, 502)
   }
