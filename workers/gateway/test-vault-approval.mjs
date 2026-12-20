@@ -26,7 +26,7 @@ const EVIDENCE = {
   ...INTENT, origin: ORIGIN, session_id: SESSION.sid,
   issuer: 'dedicated-vault-github-oauth',
   owner_id: String(OWNER), approval_session_nonce: NONCE,
-  authenticated_at: 954, presented_at: 975,
+  identity_at: 954, authenticated_at: 980, presented_at: 975,
   instance: 'c'.repeat(32), grant: 'd'.repeat(32), object_id: 'e'.repeat(32),
   sha256: 'b'.repeat(64), size_bytes: 345,
   manifest_issued_at: 930, manifest_expires_at: 1098,
@@ -44,7 +44,7 @@ function browser({ intent = INTENT, raw, headers, method = 'POST', url = ORIGIN 
   })
 }
 
-const GITHUB_TSTAMP = new Date(EVIDENCE.authenticated_at * 1000).toISOString()
+const GITHUB_TSTAMP = new Date(EVIDENCE.identity_at * 1000).toISOString()
 function githubReply(change = {}) {
   return Response.json({ user: { id: OWNER }, app: { client_id: SIGNER_APP }, scopes: ['read:user'],
     created_at: GITHUB_TSTAMP, ...change })
@@ -174,7 +174,7 @@ test('denies wrong-app authentic owner, correct-app wrong numeric owner, PR-like
     () => githubReply({ app: { client_id: 'DifferentApp' } }),
     () => githubReply({ user: { id: OWNER + 1, login: 'same-owner-looking-name' } }),
     () => githubReply({ scopes: ['public_repo'] }),
-    () => githubReply({ created_at: new Date((EVIDENCE.authenticated_at - 31) * 1000).toISOString() }),
+    () => githubReply({ created_at: new Date((EVIDENCE.identity_at - 31) * 1000).toISOString() }),
     () => githubReply({ created_at: null }),
     () => new Response(null, { status: 404 }),
   ]) {
@@ -188,7 +188,7 @@ test('denies wrong-app authentic owner, correct-app wrong numeric owner, PR-like
 
 test('requires a fresh challenge, recent owner session, matching manifest and opaque nonce', async () => {
   for (const field of [
-    { session_id: 'DifferentValidSession' }, { authenticated_at: 910 }, { presented_at: 1001 },
+    { session_id: 'DifferentValidSession' }, { authenticated_at: 974 }, { identity_at: 910 }, { presented_at: 1001 },
     { manifest_sha256: '0'.repeat(64) }, { owner_id: '654321' }, { approval_session_nonce: CHALLENGE },
     { instance: 'f'.repeat(32) }, { manifest_expires_at: 999 },
   ]) {

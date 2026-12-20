@@ -30,8 +30,7 @@ import {
   type SessionPayload,
 } from './security'
 import { isPrivilegedBrowserPath } from './proxy-policy'
-import { issueVaultApproval, type VaultApprovalGatewayEnv } from './vault-approval-gateway'
-import { vaultApprovalPath } from './vault-approval-protocol'
+import { ownerApprovalOperation, ownerApprovalPage, ownerBrowserApproval, vaultOwnerPage, type VaultOwnerBrowserEnv } from './vault-owner-browser'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
@@ -49,7 +48,7 @@ import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fix
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env extends VaultApprovalGatewayEnv {
+interface Env extends VaultOwnerBrowserEnv {
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
   HIVE_UI_BUILD_BRANCH?: string
@@ -959,11 +958,16 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   try { approvalNamespace = decodeURIComponent(path).toLowerCase().split('/').filter(Boolean).slice(0, 2).join('/') }
   catch { /* generic malformed-path check below */ }
   if (approvalNamespace === 'v1/vault-approvals') {
-    if (path !== vaultApprovalPath) return errorResponse('vault_approval_path_denied', 'Unknown vault approval route.', 404, requestId)
+    const operation = ownerApprovalOperation(path)
+    if (!operation) {
+      return errorResponse('vault_approval_path_denied', 'Unknown vault approval route.', 404, requestId)
+    }
     const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
     const authenticated = secret.length >= 24 ? await readSession(request, secret) : null
-    const result = await issueVaultApproval(request, env, authenticated?.hive_owner ? authenticated : null)
-    return new Response(result.body, { status: result.status, headers: hardenHeaders(new Headers(result.headers), requestId) })
+    const result = await ownerBrowserApproval(request, env, authenticated?.hive_owner ? authenticated : null, operation)
+    const headers = hardenHeaders(new Headers(result.headers), requestId)
+    if (headers.get('content-type') === 'application/octet-stream') headers.set('cache-control', 'no-store, max-age=0, no-transform')
+    return new Response(result.body, { status: result.status, headers })
   }
 
   // This reserved namespace must never proxy unknown or encoded versions.
@@ -1396,6 +1400,11 @@ export default {
       url.pathname = `/api${url.pathname}`
       return Response.redirect(url.toString(), 307)
     }
+    if (url.pathname === ownerApprovalPage) {
+      const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
+      const session = secret.length >= 24 ? await readSession(request, secret) : null
+      return vaultOwnerPage(request, env, session?.hive_owner ? session : null)
+    }
     if (url.pathname === '/health') return handleHealth(request, env)
     if (url.pathname === '/webhooks/textbee/kdp-otp') return handleTextBeeKdpOtpWebhook(request, env)
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
@@ -1405,4 +1414,3 @@ export default {
     return serveAssets(request, env)
   },
 } satisfies ExportedHandler<Env>
-
