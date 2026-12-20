@@ -1,0 +1,11 @@
+{
+  // Private Service Binding only. This source-stage template has no routes,
+  // provider credentials, evidence binding, or active signing capability.
+  "name": "hive-vault-approval-signer",
+  "main": "vault-approval-signer.ts",
+  "compatibility_date": "2026-12-20",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": { "VAULT_BROWSER_SIGNING_ENABLED": "false" }
+}

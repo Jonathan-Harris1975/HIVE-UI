@@ -30,6 +30,8 @@ import {
   type SessionPayload,
 } from './security'
 import { isPrivilegedBrowserPath } from './proxy-policy'
+import { issueVaultApproval, type VaultApprovalGatewayEnv } from './vault-approval-gateway'
+import { vaultApprovalPath } from './vault-approval-protocol'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
@@ -47,7 +49,7 @@ import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fix
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env {
+interface Env extends VaultApprovalGatewayEnv {
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
   HIVE_UI_BUILD_BRANCH?: string
@@ -951,6 +953,19 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   if (path === 'auth/comms-handoff') return handleCommsHandoff(request, env, requestId)
   if (path === 'auth/comms-identity') return handleCommsIdentity(request, env, requestId)
   if (path.startsWith('auth/')) return handleAuth(request, env, path, requestId)
+  // This namespace is metadata only and must never fall through to HIVE,
+  // AIMS, the public chat proxy, or the generic privileged browser routes.
+  let approvalNamespace = ''
+  try { approvalNamespace = decodeURIComponent(path).toLowerCase().split('/').filter(Boolean).slice(0, 2).join('/') }
+  catch { /* generic malformed-path check below */ }
+  if (approvalNamespace === 'v1/vault-approvals') {
+    if (path !== vaultApprovalPath) return errorResponse('vault_approval_path_denied', 'Unknown vault approval route.', 404, requestId)
+    const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
+    const authenticated = secret.length >= 24 ? await readSession(request, secret) : null
+    const result = await issueVaultApproval(request, env, authenticated?.hive_owner ? authenticated : null)
+    return new Response(result.body, { status: result.status, headers: hardenHeaders(new Headers(result.headers), requestId) })
+  }
+
   // This reserved namespace must never proxy unknown or encoded versions.
   let testPath = ''
   try { testPath = decodeURIComponent(new URL(request.url).pathname).toLowerCase() } catch { /* handled below */ }
@@ -1390,3 +1405,4 @@ export default {
     return serveAssets(request, env)
   },
 } satisfies ExportedHandler<Env>
+
