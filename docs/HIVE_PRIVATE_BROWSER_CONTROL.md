@@ -65,3 +65,24 @@ actions, or credentials in chat. This is separate from production workflows.
 Provider references: [Live View](https://docs.browserbase.com/platform/browser/observability/session-live-view),
 [navigation policies](https://docs.browserbase.com/platform/browser/security/navigation-policies),
 and [per-session recording and logs](https://docs.browserbase.com/account/enterprise/zero-data-retention).
+
+## First supported destination: GitHub
+
+John selected GitHub for the first signed-in release on 2026-12-20 UTC. The
+candidate policy starts at https://github.com/login, keeps login manual, and
+limits the first post-login version to reading HIVE and HIVE-UI repository and
+PR overview pages. It allows only a dedicated first-party asset origin as a
+classified subresource. Nothing authorises repository edits, approvals, merges,
+downloads, recovery, OAuth grants, model control, or onward navigation.
+
+The precise challenge routes are candidates, not an assertion that GitHub
+authentication was proven. GitHub's login and 2FA are provider-controlled;
+unsupported challenges or unrecognised requests stop the session. The draft
+policy has no production caller yet. Before admitting a real password or 2FA,
+the broker must prove enforcement of every browser request and its typed input
+path, including separate network enforcement for subresources. Direct GitHub
+access is unchanged.
+
+References: [GitHub sign-in](https://github.com/login),
+[GitHub 2FA](https://docs.github.com/en/authentication/securing-your-account-with-two-factor-authentication-2fa/accessing-github-using-two-factor-authentication),
+and [GitHub's network allowlist reference](https://docs.github.com/en/copilot/reference/copilot-allowlist-reference).
