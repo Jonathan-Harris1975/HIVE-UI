@@ -208,3 +208,84 @@ test('expired callback and unexpected candidate fields fail closed',async()=>{
   assert.equal((await vaultOwnerEntry(req,f.cfg,session,continuity,now+61)).status,403)
   assert.equal(f.calls.some(([path])=>path==='/v1/code-return'),false)
 })
+
+test('candidate-only handoff: independently necessary HIVE session, Access and exact same-origin route',async()=>{
+  const f=settings()
+  const assertion='a.b.c', head={'cf-access-jwt-assertion':assertion}
+  const ctx={owner,origin,session_id:sid}
+  const claimCalls=[]
+  f.cfg.HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED='true'
+  f.cfg.VAULT_CANDIDATE_INVITATION_GATEWAY={fetch(){assert.fail('no legacy fallback')}}
+  const claimPath='/api/v1/vault-enrollment/options'
+  const testPage=()=>new Request(origin+'/vault-enrollment',{headers:{...head,
+    'sec-fetch-mode':'navigate','sec-fetch-dest':'document','sec-fetch-site':'same-origin'}})
+  assert.equal((await f.entry(testPage())).status,503)
+  f.cfg.VAULT_CANDIDATE_OWNER_CLAIM={async fetch(r){
+    assert.equal(r.headers.get('cf-access-jwt-assertion'),assertion)
+    assert.equal(r.headers.get('cookie'),null)
+    assert.equal(r.redirect,'error')
+    const path=new URL(r.url).pathname
+    claimCalls.push(path)
+    if(path==='/v1/check-owner') {
+      assert.deepEqual(await r.json(),{})
+      return out({status:'owner-verified'})
+    }
+    assert.equal(path,'/v1/claim-candidate')
+    assert.deepEqual(await r.json(),{context:ctx})
+    return out({status:'candidate-staged',enrollment_id:id})
+  }}
+  assert.equal((await f.entry(testPage(),null)).status,401)
+  assert.equal((await f.entry(testPage(),{...session,iat:now-300})).status,401)
+  assert.equal((await f.entry(nav('/vault-enrollment'))).status,403)
+  assert.equal((await f.entry(click(claimPath+'?anything',{},head))).status,401)
+  assert.equal((await f.entry(click(claimPath,{}, {...head,origin:'https://evil.invalid'}))).status,403)
+  assert.equal((await f.entry(click('/api/v1/vault-enrollment/prestage',{},head))).status,404)
+  assert.equal((await f.entry(click(claimPath,{invite:random(5)},head))).status,403)
+  assert.equal((await f.entry(click(claimPath,{}, {...head,'Cf-Access-Jwt-Assertion':'bad,dupe'}))).status,403)
+  assert.deepEqual(claimCalls,[])
+  const page=await f.entry(testPage())
+  assert.equal(page.status,200)
+  const html=await page.text()
+  assert.doesNotMatch(html,/id="invite"|a\.b\.c|session_id/)
+  const script=html.match(/<script nonce="[^"]+">([\s\S]+)<\/script>/)[1]
+  const nodes=Object.fromEntries(['prepare','create','prove','status','match','fingerprint']
+    .map(name=>[name,{hidden:true,disabled:true,textContent:''}]))
+  const seen=[]
+  const fetches=[]
+  vm.runInNewContext(script,{
+    document:{getElementById:n=>nodes[n]},addEventListener(){},
+    navigator:{credentials:{async create(p){assert.equal(p.publicKey.authenticatorSelection.userVerification,'required')
+      seen.push('create');return {toJSON:()=>({fixture:'registration'})}},
+      async get(p){assert.equal(p.publicKey.userVerification,'required');seen.push('get');return {toJSON:()=>({fixture:'signature'})}}}},
+    PublicKeyCredential:{parseCreationOptionsFromJSON:(x)=>x,parseRequestOptionsFromJSON:(x)=>x},
+    fetch:async (path,options)=>{assert.equal(options.redirect,'error');fetches.push([path,JSON.parse(options.body)])
+      return f.entry(click(path,JSON.parse(options.body),head))}
+  })
+  assert.equal(nodes.prepare.disabled,false)
+  assert.deepEqual(seen,[])
+  await nodes.prepare.onclick()
+  assert.deepEqual(seen,[])
+  assert.deepEqual(fetches[0],[claimPath,{}])
+  await nodes.create.onclick()
+  assert.deepEqual(seen,['create'])
+  await nodes.prove.onclick()
+  assert.deepEqual(seen,['create','get'])
+  assert.equal(nodes.fingerprint.textContent,fingerprint)
+  assert.equal(nodes.match.hidden,false)
+  assert.equal(fetches.length,3)
+  claimCalls.splice(1)
+  const options=await f.entry(click(claimPath,{},head))
+  assert.equal(options.status,200)
+  assert.equal((await options.json()).options.authenticatorSelection.userVerification,'required')
+  assert.equal((await f.entry(click('/api/v1/vault-enrollment/register',{id,response:{}},head))).status,200)
+  assert.equal((await f.entry(click('/api/v1/vault-enrollment/confirm-candidate',{id,response:{}},head))).status,200)
+  assert.deepEqual(claimCalls,['/v1/check-owner','/v1/claim-candidate','/v1/check-owner','/v1/check-owner'])
+  const src=readFileSync(new URL('./vault-owner-entry.ts',import.meta.url),'utf8')
+  assert.match(src,/navigator\.credentials\.create/)
+  assert.match(src,/navigator\.credentials\.get/)
+  f.cfg.VAULT_CANDIDATE_OWNER_CLAIM={fetch(){return new Response(null,{status:303,headers:{location:'https://evil.invalid'}})}}
+  assert.equal((await f.entry(click(claimPath,{},head))).status,403)
+  const controller=new AbortController()
+  controller.abort()
+  assert.equal((await f.entry(new Request(click(claimPath,{},head),{signal:controller.signal}))).status,403)
+})

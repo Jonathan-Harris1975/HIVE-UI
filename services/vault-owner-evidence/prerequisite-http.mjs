@@ -15,18 +15,18 @@ export function route(request, host, paths) {
     !paths.includes(u.pathname)) throw Error('denied')
   return u.pathname
 }
-export async function json(request) {
+export async function json(request, max = MAX) {
   if (!/^application\/json(?:; charset=utf-8)?$/i.test(request.headers.get('content-type') ?? '')) throw Error('denied')
   const reader = request.body?.getReader()
   if (!reader) throw Error('denied')
-  const data = new Uint8Array(MAX)
+  const data = new Uint8Array(max)
   let size = 0, complete = false, timer
   try {
     const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(Error('denied')), 3500) })
     for (;;) {
       const { value,done } = await Promise.race([reader.read(), timeout])
       if (done) break
-      if (size + value.byteLength > MAX) throw Error('denied')
+      if (size + value.byteLength > max) throw Error('denied')
       data.set(value,size)
       size += value.byteLength
     }

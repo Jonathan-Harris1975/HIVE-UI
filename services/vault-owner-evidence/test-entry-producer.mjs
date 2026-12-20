@@ -119,4 +119,17 @@ test('route-less worker exposes each named role one path only and no default HTT
   assert.equal((await new w.VaultReviewIntentAdmin({},e).fetch(r(rp,'/v1/authorize-exact-review'))).status,200)
   assert.equal((await new w.VaultCandidateInvitationGateway({},e).fetch(r(cs,'/v1/redeem-candidate-invitation'))).status,200)
   assert.deepEqual(calls,[[instance+':review','/v1/authorize-exact-review'],[instance+':candidate','/v1/redeem-candidate-invitation']])
+  calls.length=0
+  const handoff='vault-candidate-handoff.internal'
+  const prestage=r(handoff,'/v1/prestage-candidate'), claim=r(handoff,'/v1/claim-candidate')
+  assert.equal((await new w.VaultCandidatePrestageAdmin({},e).fetch(prestage)).status,403)
+  const on={...e,VAULT_CANDIDATE_HANDOFF_ENABLED:'true'}
+  assert.equal((await new w.VaultCandidateOwnerClaim({},on).fetch(prestage)).status,403)
+  assert.equal((await new w.VaultCandidateOwnerClaim({},on).fetch(claim)).status,403)
+  assert.equal((await new w.VaultCandidatePrestageAdmin({},on).fetch(claim)).status,403)
+  assert.equal((await new w.VaultCandidateInvitationGateway({},on).fetch(r(cs,'/v1/redeem-candidate-invitation'))).status,403)
+  assert.equal((await new w.VaultCandidateInvitationAdmin({},on).fetch(r(cs,'/v1/authorize-candidate-invitation'))).status,403)
+  assert.equal((await w.default.fetch(prestage)).status,403)
+  assert.equal((await new w.VaultCandidatePrestageAdmin({},on).fetch(prestage)).status,200)
+  assert.deepEqual(calls,[[instance+':candidate-owner-handoff','/v1/prestage-candidate']])
 })
