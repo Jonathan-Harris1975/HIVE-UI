@@ -10,10 +10,12 @@ import {
   X,
 } from 'lucide-react'
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type KeyboardEvent,
 } from 'react'
@@ -22,6 +24,8 @@ import { useChat } from '../context/ChatContext'
 import { useInspector } from '../context/InspectorContext'
 import { apiFetch, chatWithFiles, streamChat } from '../lib/api'
 import { formatCost } from '../lib/format'
+import { chatDraftKey } from '../lib/chatDrafts'
+import { readFileEvidence } from '../lib/chatFileEvidence'
 import type {
   ChatMode,
   ChatRequestPayload,
@@ -97,6 +101,7 @@ export function ChatPage() {
   const {
     conversations,
     currentConversationId,
+    drafts,
     messages,
     conversationLoading,
     setMessages,
@@ -117,7 +122,9 @@ export function ChatPage() {
   const hasAttachedFiles = attachedSources.length > 0
   const draft = searchParams.get('draft')
   const newConversationRequested = searchParams.get('new') === '1'
-  const [prompt, setPrompt] = useState('')
+  const draftKey = chatDraftKey(currentConversationId, attachedSources)
+  const prompt = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey))
+  const setPrompt = useCallback((value: string) => drafts.set(draftKey, value), [draftKey, drafts])
   const [mode, setMode] = useState<ChatMode>(hasAttachedFiles ? 'file_analysis' : 'auto')
   const [model, setModel] = useState('')
   const [models, setModels] = useState<ModelSummary[]>([])
@@ -128,6 +135,7 @@ export function ChatPage() {
   const [error, setError] = useState<string | null>(null)
   const [showScrollButton, setShowScrollButton] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
+  const stoppedByOperator = useRef<AbortController | null>(null)
   const tokenBufferRef = useRef('')
   const tokenFlushTimerRef = useRef<number | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -159,12 +167,11 @@ export function ChatPage() {
     next.delete('draft')
     setSearchParams(next, { replace: true })
     window.setTimeout(() => textareaRef.current?.focus(), 0)
-  }, [draft, searchParams, setSearchParams])
+  }, [draft, searchParams, setPrompt, setSearchParams])
 
   useEffect(() => {
     if (!newConversationRequested) return
     newConversation()
-    setPrompt('')
     setError(null)
     setMode('auto')
     setModel('')
@@ -198,7 +205,6 @@ export function ChatPage() {
 
   function startNewConversation() {
     newConversation()
-    setPrompt('')
     setError(null)
     setMode('auto')
     setModel('')
@@ -319,7 +325,7 @@ export function ChatPage() {
     if (event.event === 'error') {
       flushTokenBuffer(assistantId)
       setMessages((current) => current.map((message) =>
-        message.id === assistantId ? { ...message, pending: false, streaming_status: null, error: event.message || 'Streaming failed.' } : message,
+        message.id === assistantId ? { ...message, pending: false, streaming_status: null, outcome: 'failed', error: 'HIVE reported a streaming failure.' } : message,
       ))
       return
     }
@@ -337,7 +343,8 @@ export function ChatPage() {
               usage: event.usage || message.usage,
               streaming_status: null,
               warning: warning || message.warning,
-              error: event.ok === false && !event.completion_truncated ? event.message || 'The model did not complete the response.' : message.error,
+              outcome: event.ok === false && !event.completion_truncated ? 'failed' : message.outcome,
+              error: event.ok === false && !event.completion_truncated ? 'The model did not complete the response.' : message.error,
               metadata: {
                 ...(message.metadata ?? {}),
                 stream: {
@@ -357,7 +364,7 @@ export function ChatPage() {
 
   async function submitMessage() {
     const messageText = prompt.trim()
-    if (!messageText || streaming) return
+    if (!messageText || abortRef.current) return
 
     const wasNewConversation = !currentConversationId
     let completedConversationId = currentConversationId
@@ -400,6 +407,7 @@ export function ChatPage() {
                 provider: response.provider,
                 usage: response.usage,
                 sourceCitation: response.source_citation,
+                fileEvidence: readFileEvidence(response.source_evidence, response.source_citations),
                 warning: replyWarning({
                   completion_truncated: response.completion_truncated,
                   finish_reason: response.raw_finish_reason ?? undefined,
@@ -408,7 +416,7 @@ export function ChatPage() {
                 metadata: {
                   file_evidence_bounded: true,
                   retrieval_summary: response.retrieval_summary,
-                  source_chunks: response.source_chunks,
+
                 },
               }
             : message,
@@ -425,13 +433,12 @@ export function ChatPage() {
             ...message,
             pending: false,
             streaming_status: null,
+            outcome: 'interrupted',
             warning: message.content ? 'The stream closed before HIVE sent a completion status.' : message.warning,
             error: message.content ? message.error : 'The stream closed before HIVE returned a response.',
           }
         }))
       }
-      setStreaming(false)
-      abortRef.current = null
       await refreshConversations().catch((refreshError) => {
         const message = refreshError instanceof Error ? refreshError.message : 'Conversation list could not refresh.'
         setError(`Persistence refresh failed: ${message}`)
@@ -443,9 +450,12 @@ export function ChatPage() {
         }
       }
     } catch (caught) {
-      if (caught instanceof DOMException && caught.name === 'AbortError') {
+      flushTokenBuffer(assistantMessage.id)
+      if (stoppedByOperator.current === controller) {
         setMessages((current) => current.map((message) =>
-          message.id === assistantMessage.id ? { ...message, pending: false, error: 'Generation stopped.' } : message,
+          message.id === assistantMessage.id ? {
+            ...message, pending: false, streaming_status: null, outcome: 'stopped', error: null,
+          } : message,
         ))
         if (completedConversationId) setCurrentConversationId(completedConversationId)
         await refreshConversations().catch((refreshError) => {
@@ -453,16 +463,20 @@ export function ChatPage() {
           setError(`Persistence refresh failed: ${message}`)
         })
       } else {
-        const message = caught instanceof Error ? caught.message : 'HIVE chat failed.'
-        setError(message)
+        const interrupted = caught instanceof DOMException && caught.name === 'AbortError'
         setMessages((current) => current.map((item) =>
-          item.id === assistantMessage.id ? { ...item, pending: false, error: message } : item,
+          item.id === assistantMessage.id ? {
+            ...item, pending: false, streaming_status: null,
+            outcome: interrupted ? 'interrupted' : 'failed',
+            error: interrupted ? 'The connection ended without a confirmed result.' : 'HIVE could not complete the request.',
+          } : item,
         ))
       }
     } finally {
       clearTokenBuffer()
       setStreaming(false)
       abortRef.current = null
+      stoppedByOperator.current = null
     }
   }
 
@@ -479,7 +493,9 @@ export function ChatPage() {
   }
 
   function stopGeneration() {
-    abortRef.current?.abort()
+    if (!abortRef.current) return
+    stoppedByOperator.current = abortRef.current
+    abortRef.current.abort()
   }
 
   function handleScroll() {
@@ -579,6 +595,11 @@ export function ChatPage() {
               <span className="text-rose-200">Off</span>
             </Link>
           </div>
+          <p id="chat-send-details" className="mb-2 text-xs leading-5 text-slate-300">
+            <span className="font-semibold">{hasAttachedFiles && mode === 'auto' ? 'File analysis' : modeOptions.find(item => item.value === mode)?.label}</span>
+            {' · '}{model ? 'Requested: ' + (models.find(item => item.id === model)?.name || model) : 'Model chosen by HIVE'}
+            {' · '}Saved to history when available · May use model credits and fallback routing
+          </p>
           {hasAttachedFiles && (
             <p className="mb-2 text-xs text-amber-200">
               File answers use excerpts, not an exhaustive review. Ask section by section and check the sources.
@@ -629,6 +650,7 @@ export function ChatPage() {
                 onKeyDown={handleKeyDown}
                 placeholder={hasAttachedFiles ? 'Ask about the attached files…' : 'Message HIVE…'}
                 aria-label={hasAttachedFiles ? 'Ask about the attached files' : 'Message HIVE'}
+                aria-describedby="chat-send-details"
                 className="block min-h-11 max-h-[180px] w-full resize-none bg-transparent px-3 py-2.5 pr-14 text-sm leading-6 text-white outline-none placeholder:text-slate-400"
               />
               {streaming ? (
@@ -666,7 +688,7 @@ export function ChatPage() {
                   onChange={(event) => {
                     const next = event.target.value
                     if (next === 'redacted_analysis') {
-                      if (!streaming && !prompt.trim()) navigate('/redacted-analysis')
+                      if (!streaming) navigate('/redacted-analysis')
                     } else if (modeOptions.some(option => option.value === next)) {
                       setMode(next as ChatMode)
                     }
@@ -674,8 +696,8 @@ export function ChatPage() {
                   className="h-9 w-full appearance-none rounded-lg border border-white/8 bg-white/[0.035] pl-2 pr-6 text-xs text-slate-300 outline-none hover:bg-white/[0.055]"
                 >
                   {modeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  <option value="redacted_analysis" disabled={streaming || Boolean(prompt.trim())}>
-                    Redacted text analysis{prompt.trim() ? ' (clear draft first)' : streaming ? ' (generation running)' : ''}
+                  <option value="redacted_analysis" disabled={streaming}>
+                    Redacted text analysis{streaming ? ' (generation running)' : ''}
                   </option>
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />

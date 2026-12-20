@@ -29,6 +29,8 @@ export function RedactedAnalysisPage() {
   const [result, setResult] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [stopped, setStopped] = useState(false)
+  const [runningPaid, setRunningPaid] = useState(false)
   const [bytes, setBytes] = useState(0)
   const active = useRef<AbortController | null>(null)
 
@@ -60,6 +62,7 @@ export function RedactedAnalysisPage() {
       setNotice(null)
       setAcknowledged(false)
       setBusy(false)
+      setStopped(false)
     }
     window.addEventListener('dragover', preventFileDrop, true)
     window.addEventListener('drop', preventFileDrop, true)
@@ -90,6 +93,7 @@ export function RedactedAnalysisPage() {
     const paid = paidSelected
     const issue = redactedTextIssue(text)
     setResult(null)
+    setStopped(false)
     if (issue !== null) {
       setNotice(issue === 'secret_detected'
         ? 'A possible credential was blocked. Remove it before analysis.'
@@ -108,6 +112,7 @@ export function RedactedAnalysisPage() {
     setPaidSelected(false)
     setAcknowledged(false)
     setNotice(null)
+    setRunningPaid(paid)
     setBusy(true)
     try {
       const payload = await apiFetch<unknown>(paid ? paidRedactedAnalysePath : redactedGatewayBase + '/analyse', {
@@ -142,6 +147,17 @@ export function RedactedAnalysisPage() {
     }
   }
 
+  function stopAnalysis() {
+    if (!active.current) return
+    active.current.abort()
+    active.current = null
+    setBusy(false)
+    setStopped(true)
+    setNotice(runningPaid
+      ? 'Stopped by you. Nothing was resent. The provider may still count work done before the stop.'
+      : 'Stopped by you. Nothing was resent.')
+  }
+
   return (
     <div className="h-full overflow-y-auto p-4 sm:p-6 lg:p-8">
       <div className="mx-auto max-w-3xl space-y-4">
@@ -158,16 +174,22 @@ export function RedactedAnalysisPage() {
             }} />
             Use paid zero-data-retention analysis for this request only (US$1 monthly cap, existing credits).
           </label>}
-          {!canSubmit && <p className="mt-3 text-sm text-amber-200" role="status">
+          {!canSubmit && !busy && <p className="mt-3 text-sm text-amber-200" role="status">
             {status === 'checking'
               ? 'Checking the isolated processor. Text entry is unavailable.'
               : 'Redacted analysis is off. The isolated processor has not been verified.'}
           </p>}
-          {canSubmit && <form onSubmit={submit} className="mt-4 space-y-4" aria-busy={busy}>
+          <p id="redacted-send-details" className="mt-3 text-sm text-slate-300">
+            {busy ? (runningPaid ? 'Paid request in progress' : 'Free request in progress')
+              : paidSelected ? 'Paid for this request only; uses existing credits'
+                : status === 'ready' ? 'Free route; no paid fallback' : 'Free route unavailable'}
+            {' · '}No HIVE chat history
+          </p>
+          {(canSubmit || busy) && <form onSubmit={submit} className="mt-4 space-y-4" aria-busy={busy}>
             <label className="block text-sm text-slate-200" htmlFor="redacted-snippet">Redacted text</label>
             <textarea id="redacted-snippet" value={text} onChange={event => setSnippet(event.target.value)}
               autoComplete="off" spellCheck={false} autoCorrect="off" disabled={busy} maxLength={redactedMaxTextBytes}
-              aria-describedby="redacted-size" rows={8}
+              aria-describedby="redacted-size redacted-send-details" rows={8}
               className="w-full rounded-lg border border-white/15 bg-hive-panel px-3 py-2 text-sm text-white" />
             <p id="redacted-size" className="text-sm text-slate-400">{bytes} of {redactedMaxTextBytes} UTF-8 bytes</p>
             <label className="flex items-start gap-2 text-sm text-slate-200">
@@ -177,8 +199,9 @@ export function RedactedAnalysisPage() {
             <Button type="submit" variant="primary" disabled={!acknowledged || busy || !text.trim() || bytes > redactedMaxTextBytes}>
               {busy ? 'Analysing…' : paidSelected ? 'Run paid ZDR analysis' : 'Analyse redacted text'}
             </Button>
+            {busy && <Button type="button" onClick={stopAnalysis}>Stop analysis</Button>}
           </form>}
-          {notice && <p className="mt-4 text-sm text-amber-200" role="alert">{notice}</p>}
+          {notice && <p className="mt-4 text-sm text-amber-200" role={stopped ? 'status' : 'alert'}>{notice}</p>}
         </Card>
         {result !== null && <Card>
           <section aria-labelledby="redacted-result-title">

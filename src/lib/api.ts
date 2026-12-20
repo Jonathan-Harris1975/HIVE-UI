@@ -278,6 +278,7 @@ export function chatWithFiles(
       conversation_id: payload.conversation_id,
       history: payload.history ?? [],
       workflow_preset: payload.workflow_preset ?? null,
+      include_source_evidence: true,
       use_chunks: singleUploadsFile,
       use_vectorize: singleUploadsFile,
       vectorize_fallback_sql: true,
