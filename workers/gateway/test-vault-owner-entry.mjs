@@ -13,7 +13,7 @@ const { canonical } = await import('./vault-approval-protocol.ts')
 const origin='https://hive.example.invalid',host='hive.example.invalid',owner='314159',client='vaultAppFixture01'
 const now=9999, id='a'.repeat(32), fingerprint='b'.repeat(64), ref='e'.repeat(32)
 const random=(n)=>Buffer.alloc(32,n).toString('base64url')
-const state=random(42), challenge=random(22), authCode='FakeCodeFixture12345'
+const state=random(42), challenge=random(22), invitation=random(13), review_id=random(8), authCode='FakeCodeFixture12345'
 const sid='f3d8e2f7-ca62-4dd9-9611-eea29818593f'
 const session={sid,iat:now-15,exp:now+400,idle_exp:now+240}
 const continuity={secret:'independent-synthetic-vault-continuation-fixture',
@@ -44,6 +44,20 @@ function settings(change={}) {
   const cfg={
     HIVE_VAULT_ENTRY_ORIGIN:origin,HIVE_VAULT_ENTRY_OWNER_ID:owner,HIVE_VAULT_CANDIDATE_PAGE_ENABLED:'true',
     HIVE_VAULT_IDENTITY_PAGE_ENABLED:'true',HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID:client,
+    VAULT_CANDIDATE_INVITATION_GATEWAY:{async fetch(r){
+      assert.equal(r.url,'https://vault-candidate-staging.internal/v1/redeem-candidate-invitation')
+      const v=await r.json()
+      calls.push(['/v1/redeem-candidate-invitation',v])
+      assert.deepEqual(v,{context:{owner,origin,session_id:sid},invite:invitation})
+      return out({status:'candidate-staged',enrollment_id:id})
+    }},
+    VAULT_REVIEW_OWNER_BINDING:{async fetch(r){
+      assert.equal(r.url,'https://vault-review-intake.internal/v1/bind-exact-review')
+      const v=await r.json()
+      calls.push(['/v1/bind-exact-review',v])
+      assert.deepEqual(v,{context:{owner,origin,session_id:sid},invite:invitation})
+      return out({status:'review-bound'})
+    }},
     VAULT_CANDIDATE_GATEWAY:{async fetch(r){
       assert.equal(new URL(r.url).origin,'https://vault-enrollment.internal')
       assert.equal(r.headers.get('cookie'),null)
@@ -72,7 +86,7 @@ function settings(change={}) {
       const data=await r.json()
       calls.push(['/v1/corroborated-vault-identity',data])
       assert.deepEqual(data,{context:{owner,origin,session_id:sid},identity_at:now,identity_ref:ref,purpose:'vault-export-identity'})
-      return out({status:'identity-received'})
+      return out({status:'identity-received',review_id})
     }},
   }
   return {cfg,calls,entry:(req,active=session)=>vaultOwnerEntry(req,cfg,active,continuity,now)}
@@ -89,8 +103,8 @@ test('the protected entry route is reserved above the generic API and context co
   assert.equal((await f.entry(nav('/vault-enrollment'))).status,503)
   f.cfg.HIVE_VAULT_CANDIDATE_PAGE_ENABLED='true'
   assert.equal((await f.entry(nav('/vault-enrollment'),null)).status,401)
-  assert.equal((await f.entry(click('/api/v1/vault-enrollment/options',{id},{origin:'https://another.invalid'}))).status,403)
-  assert.equal((await f.entry(click('/api/v1/vault-enrollment/options',{id,owner:'314159'}))).status,403)
+  assert.equal((await f.entry(click('/api/v1/vault-enrollment/options',{invite:invitation},{origin:'https://another.invalid'}))).status,403)
+  assert.equal((await f.entry(click('/api/v1/vault-enrollment/options',{invite:invitation,owner:'314159'}))).status,403)
   assert.equal((await f.entry(click('/api/v1/vault-enrollment/admin-read',{id}))).status,404)
   assert.deepEqual(f.calls,[])
 })
@@ -103,7 +117,7 @@ test('candidate start, registration and proof render only the bounded owner fing
   const html=await page.text()
   assert.match(html,/Verify the new passkey/)
   assert.doesNotMatch(html,/storage|https:\/\//)
-  const result=await f.entry(click('/api/v1/vault-enrollment/options',{id}))
+  const result=await f.entry(click('/api/v1/vault-enrollment/options',{invite:invitation}))
   assert.equal(result.status,200)
   assert.equal((await result.json()).options.authenticatorSelection.userVerification,'required')
   const proof=await f.entry(click('/api/v1/vault-enrollment/register',{id,response:{fixture:'registration'}}))
@@ -111,18 +125,18 @@ test('candidate start, registration and proof render only the bounded owner fing
   assert.equal((await proof.json()).options.userVerification,'required')
   const final=await f.entry(click('/api/v1/vault-enrollment/confirm-candidate',{id,response:{fixture:'signature'}}))
   assert.deepEqual(await final.json(),{status:'public-credential-proposed',fingerprint})
-  assert.deepEqual(f.calls.map(([p])=>p),['/v1/options','/v1/register','/v1/confirm-candidate'])
+  assert.deepEqual(f.calls.map(([p])=>p),['/v1/redeem-candidate-invitation','/v1/options','/v1/register','/v1/confirm-candidate'])
 })
 test('actual candidate page script requires explicit separate clicks and displays only a matching server fingerprint',async()=>{
   const f=settings()
   const html=await (await f.entry(nav('/vault-enrollment'))).text()
   const script=html.match(/<script nonce="[^"]+">([\s\S]+)<\/script>/)[1]
-  const ids=['prepare','create','prove','status','match','fingerprint']
+  const ids=['prepare','create','prove','status','match','fingerprint','invite']
   const nodes=Object.fromEntries(ids.map(name=>[name,{hidden:true,disabled:true,textContent:''}]))
   const seen=[], calls=[]
-  let removed=false
-  const fake={document:{getElementById:n=>nodes[n]},location:{hash:'#'+id,pathname:'/vault-enrollment'},
-    history:{replaceState:()=>{removed=true}}, addEventListener(){},
+  nodes.invite.value=invitation
+  const fake={document:{getElementById:n=>nodes[n]},location:{hash:'',pathname:'/vault-enrollment'},
+    addEventListener(){},
     navigator:{credentials:{async create(){seen.push('create');return {toJSON:()=>({fixture:'registration'})}},
       async get(){seen.push('get');return {toJSON:()=>({fixture:'signature'})}}}},
     PublicKeyCredential:{parseCreationOptionsFromJSON:(x)=>x,parseRequestOptionsFromJSON:(x)=>x},
@@ -131,10 +145,11 @@ test('actual candidate page script requires explicit separate clicks and display
     }})) }
   }
   vm.runInNewContext(script,fake)
-  assert.equal(removed,true)
+  assert.equal(nodes.invite.value,invitation)
   assert.equal(nodes.prepare.disabled,false)
   assert.deepEqual(seen,[])
   await nodes.prepare.onclick()
+  assert.equal(nodes.invite.value,'')
   assert.deepEqual(seen,[])
   await nodes.create.onclick()
   assert.deepEqual(seen,['create'])
@@ -146,7 +161,7 @@ test('actual candidate page script requires explicit separate clicks and display
 })
 test('a full cross-site OAuth round trip verifies identity only, with encrypted callback and unshared evidence',async()=>{
   const f=settings()
-  const begin=await f.entry(click('/api/v1/vault-identity/start',{action:'start-vault-identity'}))
+  const begin=await f.entry(click('/api/v1/vault-identity/start',{action:'start-vault-identity',invite:invitation}))
   const initial=cookie(begin)
   assert.deepEqual(await begin.json(),{authorization_url:providerLink})
   const back=await f.entry(nav('/vault-identity/callback?'+new URLSearchParams({code:authCode,state}),'cross-site',initial),null)
@@ -155,7 +170,7 @@ test('a full cross-site OAuth round trip verifies identity only, with encrypted 
   const sealed=cookie(back)
   assert.doesNotMatch(sealed,new RegExp(authCode+'|'+state))
   assert.equal(back.headers.get('referrer-policy'),'no-referrer')
-  assert.deepEqual(f.calls.map(([k])=>k),['/v1/code-options'])
+  assert.deepEqual(f.calls.map(([k])=>k),['/v1/bind-exact-review','/v1/code-options'])
   const html=await (await f.entry(nav('/vault-identity/return','cross-site',sealed),null)).text()
   assert.match(html,/has not approved any file/)
   assert.doesNotMatch(html,new RegExp(ref+'|'+authCode+'|'+state))
@@ -163,14 +178,14 @@ test('a full cross-site OAuth round trip verifies identity only, with encrypted 
   assert.equal((await f.entry(submit(),null)).status,401)
   const finish=await f.entry(submit())
   assert.equal(finish.status,200)
-  assert.deepEqual(await finish.json(),{status:'identity-corroborated-only'})
+  assert.deepEqual(await finish.json(),{status:'identity-corroborated-only',review_id})
   assert.match(finish.headers.get('set-cookie'),/Max-Age=0/)
   assert.equal((await f.entry(submit())).status,403)
   assert.equal(f.calls.filter(([name])=>name==='/v1/corroborated-vault-identity').length,1)
 })
 test('wrong callback state, duplicate parameters and wrong OAuth redirect refused before exchange', async()=>{
   const f=settings()
-  const start=await f.entry(click('/api/v1/vault-identity/start',{action:'start-vault-identity'}))
+  const start=await f.entry(click('/api/v1/vault-identity/start',{action:'start-vault-identity',invite:invitation}))
   const initial=cookie(start)
   for(const suffix of ['?code='+authCode+'&state='+random(31),
     '?code='+authCode+'&code='+authCode+'&state='+state,'?error=access_denied&state='+state]) {
@@ -178,15 +193,15 @@ test('wrong callback state, duplicate parameters and wrong OAuth redirect refuse
     assert.equal(denied.headers.get('location'),origin+'/vault-identity/return')
     assert.match(denied.headers.get('set-cookie'),/Max-Age=0/)
   }
-  assert.equal(f.calls.length,1)
+  assert.equal(f.calls.length,2)
   assert.equal((await settings({provider:providerLink.replace('https://github.com','https://other.example.invalid')})
-    .entry(click('/api/v1/vault-identity/start',{action:'start-vault-identity'}))).status,403)
+    .entry(click('/api/v1/vault-identity/start',{action:'start-vault-identity',invite:invitation}))).status,403)
 })
 test('expired callback and unexpected candidate fields fail closed',async()=>{
   const f=settings({candidate:{status:'public-credential-proposed',fingerprint,public_key:'never-in-browser'}})
   const c=await f.entry(click('/api/v1/vault-enrollment/confirm-candidate',{id,response:{fixture:'signature'}}))
   assert.equal(c.status,403)
-  const start=await f.entry(click('/api/v1/vault-identity/start',{action:'start-vault-identity'}))
+  const start=await f.entry(click('/api/v1/vault-identity/start',{action:'start-vault-identity',invite:invitation}))
   const callbackReq=nav('/vault-identity/callback?'+new URLSearchParams({code:authCode,state}),'cross-site',cookie(start))
   const sealed=cookie(await f.entry(callbackReq,null))
   const req=click('/api/v1/vault-identity/finish',{action:'finish-vault-identity'},{cookie:sealed})

@@ -9,6 +9,8 @@ export interface VaultOwnerEntryEnv {
   HIVE_VAULT_IDENTITY_PAGE_ENABLED?: string
   HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID?: string
   VAULT_CANDIDATE_GATEWAY?: ApprovalBinding
+  VAULT_CANDIDATE_INVITATION_GATEWAY?: ApprovalBinding
+  VAULT_REVIEW_OWNER_BINDING?: ApprovalBinding
   VAULT_IDENTITY_GATEWAY?: ApprovalBinding
   VAULT_REVIEW_IDENTITY_INTAKE?: ApprovalBinding
 }
@@ -46,9 +48,9 @@ export function ownerEntryReserved(path: string) {
 }
 function config(env: VaultOwnerEntryEnv, kind: 'candidate' | 'identity', continuity?: VaultContinuation) {
   if (!validOrigin(env.HIVE_VAULT_ENTRY_ORIGIN) || !valid(numericOwner,env.HIVE_VAULT_ENTRY_OWNER_ID)) return false
-  if (kind === 'candidate') return env.HIVE_VAULT_CANDIDATE_PAGE_ENABLED === 'true' && !!env.VAULT_CANDIDATE_GATEWAY
+  if (kind === 'candidate') return env.HIVE_VAULT_CANDIDATE_PAGE_ENABLED === 'true' && !!env.VAULT_CANDIDATE_GATEWAY && !!env.VAULT_CANDIDATE_INVITATION_GATEWAY
   return env.HIVE_VAULT_IDENTITY_PAGE_ENABLED === 'true' && !!env.VAULT_IDENTITY_GATEWAY && !!env.VAULT_REVIEW_IDENTITY_INTAKE
-    && valid(clientIdPattern,env.HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID) && !!continuity && continuity.secret.length >= 32
+    && !!env.VAULT_REVIEW_OWNER_BINDING && valid(clientIdPattern,env.HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID) && !!continuity && continuity.secret.length >= 32
 }
 function active(s: CheckedGatewaySession | null, now: number): s is CheckedGatewaySession {
   return !!s && valid(sessionId,s.sid) && sec(s.iat) && s.iat <= now && s.iat + 300 > now
@@ -171,25 +173,36 @@ export async function vaultOwnerEntry(
     const body=record(await boundedJson(r,18_432))
     if (!body) throw Error('denied')
     if (candidate) {
-      const binding=env.VAULT_CANDIDATE_GATEWAY
-      if (!binding || !exact(body,op === 'options' ? ['id'] : ['id','response']) || !valid(hex32,body.id)
-        || (op !== 'options' && !record(body.response))) throw Error('denied')
+      const binding=env.VAULT_CANDIDATE_GATEWAY, receptionist=env.VAULT_CANDIDATE_INVITATION_GATEWAY
+      if (!binding || !receptionist) throw Error('denied')
+      if (op === 'options') {
+        if (!exact(body,['invite']) || !nonce(body.invite)) throw Error('denied')
+        const staged=await privateJson(receptionist,'https://vault-candidate-staging.internal/v1/redeem-candidate-invitation',
+          { context,invite:body.invite },1500)
+        if (!exact(staged,['status','enrollment_id']) || staged.status !== 'candidate-staged' || !valid(hex32,staged.enrollment_id)) throw Error('denied')
+        const options=await privateJson(binding,'https://vault-enrollment.internal/v1/options',{ context,id:staged.enrollment_id })
+        return jsonResult(200,{ enrollment_id:staged.enrollment_id,options:creationOptions(options,u) })
+      }
+      if (!exact(body,['id','response']) || !valid(hex32,body.id) || !record(body.response)) throw Error('denied')
       const output=await privateJson(binding,`https://vault-enrollment.internal/v1/${op}`,{ ...body,context })
-      if (op === 'options') return jsonResult(200,{ options:creationOptions(output,u) })
       if (op === 'register') return jsonResult(200,{ options:assertionOptions(output,u) })
       if (!exact(output,['status','fingerprint']) || output.status !== 'public-credential-proposed' || !valid(hex64,output.fingerprint)) throw Error('denied')
       return jsonResult(200,{ status:'public-credential-proposed',fingerprint:output.fingerprint })
     }
     const id=env.VAULT_IDENTITY_GATEWAY, intake=env.VAULT_REVIEW_IDENTITY_INTAKE
-    if (!continuity || !id || !intake || !exact(body,['action'])) throw Error('denied')
+    if (!continuity || !id || !intake || !env.VAULT_REVIEW_OWNER_BINDING) throw Error('denied')
     if (op === 'start') {
-      if (body.action !== 'start-vault-identity' || !valid(clientIdPattern,env.HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID)) throw Error('denied')
+      if (!exact(body,['action','invite']) || body.action !== 'start-vault-identity' || !nonce(body.invite) ||
+        !valid(clientIdPattern,env.HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID)) throw Error('denied')
+      const pending=await privateJson(env.VAULT_REVIEW_OWNER_BINDING,'https://vault-review-intake.internal/v1/bind-exact-review',
+        { context,invite:body.invite },1500)
+      if (!exact(pending,['status']) || pending.status !== 'review-bound') throw Error('denied')
       const start=await privateJson(id,'https://vault-identity.internal/v1/code-options',context,2600)
       if (!exact(start,['authorization_url'])) throw Error('denied')
       const target=authorizeURL(start.authorization_url,origin,env.HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID)
       return withCookie(jsonResult(200,{ authorization_url:target.url }),'s.'+target.state,240)
     }
-    if (op !== 'finish' || body.action !== 'finish-vault-identity') throw Error('denied')
+    if (op !== 'finish' || !exact(body,['action']) || body.action !== 'finish-vault-identity') throw Error('denied')
     const sealed=continuity.read(r,cookieName)
     if (!sealed?.startsWith('c.')) throw Error('denied')
     const value=record(JSON.parse(await continuity.open(sealed.slice(2),continuity.secret,'HIVE-vault-identity-callback-v1') ?? 'null'))
@@ -202,8 +215,8 @@ export async function vaultOwnerEntry(
     const reviewed=await privateJson(intake,'https://vault-review-intake.internal/v1/corroborated-vault-identity',{
       context,identity_ref:identity.identity_ref,identity_at:identity.identity_at,purpose:'vault-export-identity',
     },1500)
-    if (!exact(reviewed,['status']) || reviewed.status !== 'identity-received') throw Error('denied')
-    return withCookie(jsonResult(200,{status:'identity-corroborated-only'}),'',0)
+    if (!exact(reviewed,['status','review_id']) || reviewed.status !== 'identity-received' || !nonce(reviewed.review_id)) throw Error('denied')
+    return withCookie(jsonResult(200,{status:'identity-corroborated-only',review_id:reviewed.review_id}),'',0)
   } catch {
     const denied=jsonResult(403,{status:'denied'})
     return op === 'finish' ? withCookie(denied,'',0) : denied
@@ -225,32 +238,36 @@ function page(op: string, resumed: boolean) {
   }})
 }
 const candidateHtml=`<p>Use your own device. This does not change your HIVE login or activate a key.</p>
-<p id="status" role="status">A separate trusted intake must stage this exact signed session first.</p>
+<p id="status" role="status">Enter the one-time invitation from your trusted vault administrator.</p>
+<label for="invite">Candidate invitation</label><input id="invite" type="password" autocomplete="off" maxlength="43" spellcheck="false">
 <button id="prepare" disabled>Prepare passkey</button><button id="create" hidden>Create passkey</button>
 <button id="prove" hidden>Verify the new passkey</button><p id="match" hidden>Confirm only this fingerprint to your trusted vault administrator:
 <code id="fingerprint"></code></p>`
 const identityStartHtml=`<p>GitHub confirms which account this is. It cannot approve any file.</p>
+<label for="invite">Exact review invitation</label><input id="invite" type="password" autocomplete="off" maxlength="43" spellcheck="false">
 <button id="identity" data-action="start">Continue to GitHub</button><p id="status" role="status"></p>`
 const identityFinishHtml=`<p>GitHub returned. This has not approved any file.</p><button id="identity" data-action="finish">Confirm account</button>
-<p id="status" role="status">Finish in the same signed HIVE session used to start.</p>`
+<p id="status" role="status">Finish in the same signed HIVE session used to start.</p><p><a id="review" hidden>Review the exact file</a></p>`
 const bridgeScript=`const e=(id)=>document.getElementById(id);
 async function post(path,body){
  const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},credentials:'same-origin',cache:'no-store',redirect:'error',
   body:JSON.stringify(Object.fromEntries(Object.entries(body).sort(([a],[b])=>a<b?-1:a>b?1:0)))});
  if(!r.ok)throw Error('denied');return r.json()}`
 const candidateScript=bridgeScript+`
-const ref=location.hash.slice(1);
-if(location.hash)history.replaceState(null,'',location.pathname);
-if(/^[a-f0-9]{32}$/.test(ref)&&navigator.credentials&&globalThis.PublicKeyCredential&&
+if(navigator.credentials&&globalThis.PublicKeyCredential&&
  typeof PublicKeyCredential.parseCreationOptionsFromJSON==='function'&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function'){
  e('prepare').disabled=false;
 }
-let creation,proof;
+let creation,proof,ref;
 const done=(text)=>{e('status').textContent=text};
 const fail=()=>{creation=null;proof=null;e('prepare').disabled=true;e('create').hidden=true;e('prove').hidden=true;
  done('Could not verify this candidate. Ask the trusted vault administrator to start a fresh request.')};
 e('prepare').onclick=async()=>{e('prepare').disabled=true;try{
- creation=PublicKeyCredential.parseCreationOptionsFromJSON((await post('/api/v1/vault-enrollment/options',{id:ref})).options);
+ const invite=e('invite').value.trim(); e('invite').value='';
+ if(!/^[A-Za-z0-9_-]{43}$/.test(invite))throw Error('denied');
+ const staged=await post('/api/v1/vault-enrollment/options',{invite}); ref=staged.enrollment_id;
+ if(!/^[a-f0-9]{32}$/.test(ref))throw Error('denied');
+ creation=PublicKeyCredential.parseCreationOptionsFromJSON(staged.options);
  e('create').hidden=false;done('Create a new passkey using your device prompt.');
 }catch{fail()}};
 e('create').onclick=async()=>{e('create').hidden=true;try{
@@ -267,20 +284,23 @@ e('prove').onclick=async()=>{e('prove').hidden=true;try{
  e('fingerprint').textContent=result.fingerprint;e('match').hidden=false;
  done('Candidate proposed. No passkey is active until your trusted vault administrator installs the matching fingerprint.');
 }catch{fail()}};
-addEventListener('pagehide',()=>{creation=null;proof=null;});
+addEventListener('pagehide',()=>{creation=null;proof=null;ref=null;e('invite').value='';});
 `
 const identityScript=bridgeScript+`
 const button=e('identity'),status=e('status');
 button.onclick=async()=>{button.disabled=true;try {
  const action=button.dataset.action;
  if(action==='start'){
-  const begun=await post('/api/v1/vault-identity/start',{action:'start-vault-identity'});
+  const invitation=e('invite'); const invite=invitation.value.trim(); invitation.value='';
+  if(!/^[A-Za-z0-9_-]{43}$/.test(invite))throw Error('denied');
+  const begun=await post('/api/v1/vault-identity/start',{action:'start-vault-identity',invite});
   const go=new URL(begun.authorization_url);
   if(go.origin!=='https://github.com'||go.pathname!=='/login/oauth/authorize')throw Error('denied');
   location.assign(go.href);return;
  }
  const result=await post('/api/v1/vault-identity/finish',{action:'finish-vault-identity'});
- if(result.status!=='identity-corroborated-only')throw Error('denied');
+ if(result.status!=='identity-corroborated-only'||!/^[A-Za-z0-9_-]{43}$/.test(result.review_id))throw Error('denied');
+ const review=e('review'); review.href='/vault-approval#'+result.review_id; review.hidden=false;
  status.textContent='GitHub identity confirmed. No file has been approved.';
 }catch{ status.textContent='Could not confirm identity. Return to the vault and start a fresh request.' }};
 `
