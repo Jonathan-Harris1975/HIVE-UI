@@ -195,6 +195,7 @@ describe('API helpers', () => {
       conversation_id: 'conversation-1',
       history: [{ role: 'user', content: 'Earlier context' }],
       workflow_preset: null,
+      include_source_evidence: true,
       use_chunks: true,
       use_vectorize: true,
       vectorize_fallback_sql: true,

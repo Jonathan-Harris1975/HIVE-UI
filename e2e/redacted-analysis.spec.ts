@@ -86,6 +86,8 @@ test('paid ZDR requires a fresh explicit choice, with no free or ordinary chat f
   let signedIn = false
   const paidRequests: unknown[] = []
   const otherPosts: string[] = []
+  let releasePaid!: () => void
+  const pending = new Promise<void>(resolve => { releasePaid = resolve })
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -104,6 +106,7 @@ test('paid ZDR requires a fresh explicit choice, with no free or ordinary chat f
     }
     if (path === '/api/v1/system/redacted-analysis/paid/analyse' && request.method() === 'POST') {
       paidRequests.push(request.postDataJSON())
+      if (paidRequests.length === 2) { await pending; return }
       return route.fulfill({ json: { schema: 'redacted-analysis/v1', ok: true, result: 'A synthetic summary only.' } })
     }
     if (request.method() !== 'GET') {
@@ -136,6 +139,18 @@ test('paid ZDR requires a fresh explicit choice, with no free or ordinary chat f
   await choice.check()
   await expect(input).toHaveValue('')
   await expect(acknowledge).not.toBeChecked()
+  try {
+    await input.fill('A second synthetic redacted note.')
+    await acknowledge.check()
+    await send.click()
+    await expect.poll(() => paidRequests.length).toBe(2)
+    await expect(page.locator('#redacted-send-details')).toContainText('Paid request in progress')
+    await page.getByRole('button', { name: 'Stop analysis' }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'Stopped by you.' })).toBeVisible()
+    await expect(choice).not.toBeChecked()
+    expect(paidRequests).toHaveLength(2)
+    expect(otherPosts).toEqual([])
+  } finally { releasePaid() }
 })
 
 test('compact Chat keeps navigation visible and switches to redacted analysis without forwarding a draft', async ({ page }) => {
@@ -171,16 +186,22 @@ test('compact Chat keeps navigation visible and switches to redacted analysis wi
   expect(modeBounds && attachmentBounds && Math.abs(modeBounds.y - attachmentBounds.y)).toBeLessThan(5)
   await expect(draft).toBeInViewport()
   await draft.fill('Ordinary unsent draft')
-  await expect(mode.locator('option[value="redacted_analysis"]')).toHaveJSProperty('disabled', true)
+  await expect(mode.locator('option[value="redacted_analysis"]')).toHaveJSProperty('disabled', false)
   await expect(draft).toHaveValue('Ordinary unsent draft')
-  await draft.clear()
   await mode.selectOption('redacted_analysis')
   await expect(page).toHaveURL(/\/redacted-analysis$/)
   await expect(navigation.getByRole('link', { name: 'Chat' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByText(/Redacted analysis is off/)).toBeVisible()
   await page.getByRole('link', { name: 'Return to ordinary Chat' }).click()
-  await expect(draft).toHaveValue('')
+  await expect(draft).toHaveValue('Ordinary unsent draft')
+  await navigation.getByRole('link', { name: 'Overview' }).click()
+  await navigation.getByRole('link', { name: 'Chat' }).click()
+  await expect(draft).toHaveValue('Ordinary unsent draft')
+  expect(await page.evaluate(() => [...Object.values(localStorage), ...Object.values(sessionStorage)].join(' '))).not.toContain('Ordinary unsent draft')
   await status.click()
   await expect(page.getByRole('heading', { name: 'Restricted file analysis is off' })).toBeVisible()
+  await navigation.getByRole('link', { name: 'Chat' }).click()
+  await page.reload()
+  await expect(draft).toHaveValue('')
   expect(writes).toEqual([])
 })

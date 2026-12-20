@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { apiFetch } from '../lib/api'
+import { createChatDraftStore } from '../lib/chatDrafts'
 import type {
   ConversationListResponse,
   ConversationResponse,
@@ -21,6 +22,7 @@ interface ChatContextValue {
   conversationsError: string | null
   currentConversationId: string | null
   messages: UiMessage[]
+  drafts: ReturnType<typeof createChatDraftStore>
   conversationLoading: boolean
   setMessages: React.Dispatch<React.SetStateAction<UiMessage[]>>
   setCurrentConversationId: (id: string | null) => void
@@ -39,6 +41,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [conversationsLoading, setConversationsLoading] = useState(false)
   const [conversationsError, setConversationsError] = useState<string | null>(null)
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null)
+  const [drafts] = useState(createChatDraftStore)
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [conversationLoading, setConversationLoading] = useState(false)
 
@@ -87,7 +90,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const newConversation = useCallback(() => {
     setCurrentConversationId(null)
     setMessages([])
-  }, [])
+    drafts.removeConversation(null)
+  }, [drafts])
 
   const renameConversation = useCallback(async (id: string, title: string) => {
     const response = await apiFetch<{ ok: boolean; error?: string }>(`/v1/db/conversations/${encodeURIComponent(id)}`, {
@@ -101,9 +105,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const deleteConversation = useCallback(async (id: string) => {
     const response = await apiFetch<{ ok: boolean; error?: string }>(`/v1/db/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
     if (!response.ok) throw new Error(response.error || 'Conversation could not be deleted.')
+    drafts.removeConversation(id)
     if (id === currentConversationId) newConversation()
     await refreshConversations()
-  }, [currentConversationId, newConversation, refreshConversations])
+  }, [drafts, currentConversationId, newConversation, refreshConversations])
 
   const autoTitleConversation = useCallback(async (id: string) => {
     const response = await apiFetch<{ ok: boolean; error?: string }>(`/v1/chat/conversations/${encodeURIComponent(id)}/auto-title`, { method: 'POST' })
@@ -115,12 +120,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     void refreshConversations().catch(() => undefined)
   }, [refreshConversations])
 
+  useEffect(() => {
+    window.addEventListener('pagehide', drafts.clear)
+    return () => window.removeEventListener('pagehide', drafts.clear)
+  }, [drafts])
+
   const value = useMemo<ChatContextValue>(() => ({
     conversations,
     conversationsLoading,
     conversationsError,
     currentConversationId,
     messages,
+    drafts,
     conversationLoading,
     setMessages,
     setCurrentConversationId,
@@ -136,6 +147,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     conversationsError,
     currentConversationId,
     messages,
+    drafts,
     conversationLoading,
     refreshConversations,
     openConversation,
