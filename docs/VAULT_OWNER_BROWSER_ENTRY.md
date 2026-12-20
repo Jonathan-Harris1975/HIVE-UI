@@ -24,3 +24,70 @@ The candidate and exact-review forms accept a **short one-time invitation** gene
 The dedicated GitHub application requests `read:user` only, never `repo`, organisation, email or refresh/offline access. Callback is exact HTTPS HIVE origin plus `/vault-identity/callback` (no wildcard or device grant); pin its public client ID in HIVE-UI and dedicated app client secret in issuer only. The scoped continuation key is separate from HIVE session and PR OAuth. Known state is checked using a purpose-specific host-only Lax/HttpOnly/Secure cookie because HIVE's Strict session cookie is unavailable on the cross-site return; then a query-free first-party 303 landing and explicit signed same-origin POST finish PKCE. OAuth verifies identity only. The browser receives a review locator only when the already-authorized immutable stage succeeds.
 
 Enable candidate/identity separately only after deployment readback of exact binds and `HIVE_VAULT_ENTRY_ORIGIN`/`HIVE_VAULT_ENTRY_OWNER_ID`. Verify Cloudflare does not inject instrumentation or record callback query values; exact CSP gives only nonce-pinned first-party script. The owner must personally use their Android passkey and confirm the matching fingerprint through a trusted separate channel. Then verify owner-approved end-to-end synthetic encrypted transfer and unchanged denial paths. Tests use fake OAuth, fixture verified custody and real disposable mechanisms in the narrower covered paths only; no live owner enrollment, file, actor or provider is claimed.
+## Candidate-only owner claim (disabled, unbound)
+
+The optional candidate-only handoff never creates a bearer invitation. It does
+not change exact review, GitHub verification, credential pinning, ordinary HIVE,
+or routes. Deploy with both candidate switches off before any Access change.
+Keep the existing HIVE-UI origin. No public operator endpoint, custom hostname,
+workers.dev route, preview URL, cron, key creation, or repository authority.
+
+- Before enablement, independently verify one existing Cloudflare Access human
+  identity for the owner and obtain approval covering exactly GET
+  `/vault-enrollment` and POST `/api/v1/vault-enrollment/{options,register,confirm-candidate}`
+  on that origin. Verify one audience for those application paths, no bypass or
+  service policy, and a token lifetime no longer than 15 minutes. Policy path
+  matching is not the authority: the gateway still requires canonical paths,
+  expected method and Fetch Metadata, and the fresh signed HIVE owner session
+  on every step. No fallback to an account email header or service identity.
+- HIVE-UI `VAULT_CANDIDATE_OWNER_CLAIM` → the producer's named
+  `VaultCandidateOwnerClaim` only. It validates the Access header with jose
+  RS256 and fixed issuer JWKS against the configured
+  `VAULT_CANDIDATE_ACCESS_{ISSUER,AUDIENCE,OWNER_SUB}`. JWT and identity timestamps
+  are not returned or passed to the DO, existing enrollment intake, telemetry,
+  or browser script. Verify deployed request logging does not capture headers
+  or WebAuthn bodies. Disable analytics on this page and verify that an
+  origin-wide service worker does not control it. This is not a trust boundary
+  against a compromised HIVE origin.
+- Only an independently authenticated operator workflow can bind the named
+  `VaultCandidatePrestageAdmin` entrypoint, whose fixed operations are
+  prestage/cancel. **This change does not provision that workflow or bind the role.**
+  Use an already approved private workflow if available. An operator-invoked
+  no-route Workflow is a possible later resource only if separately authorised:
+  Cloudflare's REST start permission is account-level Workers Scripts Write or
+  Admin, so it must never be given to HIVE, the browser, CI or repository.
+  Workflow input/result can contain only approved nonsecret authorization
+  metadata; no session, Access JWT, invite, secrets, or WebAuthn artifacts.
+- Owner approves one immutable authorization identifier and UTC upper deadline.
+  Producer variables `VAULT_CANDIDATE_HANDOFF_{AUTHORIZATION_ID,NOT_AFTER}` pin the
+  ID and integer epoch deadline. The separate single-slot SQLite DO stores
+  only opaque ID, status and expiry; stage is allowed within the final four
+  minutes, and cannot be repeated in that epoch. The trusted operator commits
+  one lease. Only an explicit owner click claims it; approval is burned before
+  existing intake receives the exact fresh HIVE session. No response, expiry,
+  duplicate, cancellation or provider uncertainty rearms the lease. A later
+  attempt needs an independently approved new ID and later deadline. The
+  browser still requires the two user-verified WebAuthn gestures and exposes
+  only the proposed fingerprint for independent matching, not an active pin.
+- Gate with producer `VAULT_CANDIDATE_HANDOFF_ENABLED=true`, gateway
+  `HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED=true`, and existing candidate page flag.
+  Setting either handoff mode explicitly to false disables that component;
+  absence alone preserves prior compatibility and is **not** rollback. Keep
+  the legacy candidate bindings absent in handoff deployments. On rollback,
+  turn the page and handoff flags off, cancel as applicable, unbind admin and
+  claim, verify denial on all four paths, then remove only the temporary
+  Access application paths. Do not clear consumed state or alter any active pin.
+
+Before use confirm actual Access Free seat and Workers/Workflow/SQLite DO usage.
+The exact gateway config is compatibility date 2026-08-12, prior to default
+`Request.signal` client cancellation; independently verify the deployed gateway
+has `enable_request_signal` (or an approved date which enables it) and real
+service-binding propagation. A live abort cannot be proven by local or fixture
+tests alone; the consumed tombstone remains terminal even when disconnect
+events are unavailable. Then run a synthetic acceptance on this account and release (no paid tier
+change). Check Access redirects and wrong issuer/audience/type/owner, unsigned
+requests, stale HIVE sessions, wrong path/method/origin, role swaps, expired and
+concurrent claims, abort after burn, deny-only rollback and both independent
+Android gestures. Local tests do not verify that account, browser, or an
+actual Android key. A missing trusted operator workflow or pinned owner policy
+is a hard activation blocker.

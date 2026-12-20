@@ -6,6 +6,8 @@ export interface VaultOwnerEntryEnv {
   HIVE_VAULT_ENTRY_ORIGIN?: string
   HIVE_VAULT_ENTRY_OWNER_ID?: string
   HIVE_VAULT_CANDIDATE_PAGE_ENABLED?: string
+  HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED?: string
+  VAULT_CANDIDATE_OWNER_CLAIM?: ApprovalBinding
   HIVE_VAULT_IDENTITY_PAGE_ENABLED?: string
   HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID?: string
   VAULT_CANDIDATE_GATEWAY?: ApprovalBinding
@@ -48,7 +50,10 @@ export function ownerEntryReserved(path: string) {
 }
 function config(env: VaultOwnerEntryEnv, kind: 'candidate' | 'identity', continuity?: VaultContinuation) {
   if (!validOrigin(env.HIVE_VAULT_ENTRY_ORIGIN) || !valid(numericOwner,env.HIVE_VAULT_ENTRY_OWNER_ID)) return false
-  if (kind === 'candidate') return env.HIVE_VAULT_CANDIDATE_PAGE_ENABLED === 'true' && !!env.VAULT_CANDIDATE_GATEWAY && !!env.VAULT_CANDIDATE_INVITATION_GATEWAY
+  if (kind === 'candidate') return env.HIVE_VAULT_CANDIDATE_PAGE_ENABLED === 'true' && !!env.VAULT_CANDIDATE_GATEWAY
+    && (env.HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED === 'true'
+      ? !!env.VAULT_CANDIDATE_OWNER_CLAIM
+      : env.HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED === undefined && !!env.VAULT_CANDIDATE_INVITATION_GATEWAY)
   return env.HIVE_VAULT_IDENTITY_PAGE_ENABLED === 'true' && !!env.VAULT_IDENTITY_GATEWAY && !!env.VAULT_REVIEW_IDENTITY_INTAKE
     && !!env.VAULT_REVIEW_OWNER_BINDING && valid(clientIdPattern,env.HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID) && !!continuity && continuity.secret.length >= 32
 }
@@ -67,10 +72,11 @@ function normalNav(r: Request) {
     && r.headers.get('sec-fetch-dest') === 'document' &&
     ['same-origin','none','cross-site'].includes(r.headers.get('sec-fetch-site') ?? '')
 }
-async function privateJson(binding: ApprovalBinding, url: string, body: JsonRecord, max = 16_384): Promise<JsonRecord> {
+async function privateJson(binding: ApprovalBinding, url: string, body: JsonRecord, max = 16_384, ownerRequest?: Request, assertion?: string): Promise<JsonRecord> {
   const r = await binding.fetch(new Request(url,{
-    method:'POST', headers:{'content-type':'application/json'},body:canonical(body),
-    signal:AbortSignal.timeout(10_000),redirect:'error',
+    method:'POST', headers:{'content-type':'application/json',
+      ...(assertion ? {'cf-access-jwt-assertion':assertion} : {})},body:canonical(body),
+    signal:ownerRequest ? AbortSignal.any([ownerRequest.signal,AbortSignal.timeout(4_000)]) : AbortSignal.timeout(10_000),redirect:'error',
   }))
   if (r.status !== 200 || r.headers.get('cache-control') !== 'no-store') throw Error('denied')
   const value = record(await boundedJson(r,max,false))
@@ -163,28 +169,47 @@ export async function vaultOwnerEntry(
     return page('identity',resumed)
   }
   if (u.search || !active(session,now)) return jsonResult(401,{status:'signed_session_required'})
-  if (op === 'candidate' || op === 'identity') {
-    if (!normalNav(r)) return jsonResult(403,{status:'denied'})
-    return page(op,false)
-  }
-  if (!freshClick(r,origin)) return jsonResult(403,{status:'denied'})
+  const navigation=op === 'candidate' || op === 'identity'
+  if (navigation ? !normalNav(r) : !freshClick(r,origin)) return jsonResult(403,{status:'denied'})
+  const handoff=candidate && env.HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED === 'true'
+  const claim=env.VAULT_CANDIDATE_OWNER_CLAIM
+  const assertion=handoff ? r.headers.get('cf-access-jwt-assertion') ?? '' : ''
+  const candidateHandoffHost='https://vault-candidate-handoff.internal'
+  try {
+    if (handoff) {
+      if (!claim || !/^[A-Za-z0-9_-]{1,1200}\.[A-Za-z0-9_-]{1,4096}\.[A-Za-z0-9_-]{1,1200}$/.test(assertion)
+        || r.signal.aborted) throw Error('denied')
+      if (op !== 'options') {
+        const checked=await privateJson(claim,candidateHandoffHost+'/v1/check-owner',{},512,r,assertion)
+        if (!exact(checked,['status']) || checked.status !== 'owner-verified' || r.signal.aborted) throw Error('denied')
+      }
+    }
+  } catch { return jsonResult(403,{status:'denied'}) }
+  if (navigation) return page(op,false,handoff)
   const context={ owner,origin,session_id:session.sid }
   try {
     const body=record(await boundedJson(r,18_432))
     if (!body) throw Error('denied')
     if (candidate) {
       const binding=env.VAULT_CANDIDATE_GATEWAY, receptionist=env.VAULT_CANDIDATE_INVITATION_GATEWAY
-      if (!binding || !receptionist) throw Error('denied')
+      if (!binding) throw Error('denied')
       if (op === 'options') {
-        if (!exact(body,['invite']) || !nonce(body.invite)) throw Error('denied')
-        const staged=await privateJson(receptionist,'https://vault-candidate-staging.internal/v1/redeem-candidate-invitation',
-          { context,invite:body.invite },1500)
+        let staged: JsonRecord
+        if (handoff) {
+          if (!claim || !exact(body,[]) || r.signal.aborted) throw Error('denied')
+          staged=await privateJson(claim,candidateHandoffHost+'/v1/claim-candidate',{ context },1500,r,assertion)
+          if (r.signal.aborted) throw Error('denied')
+        } else {
+          if (!receptionist || !exact(body,['invite']) || !nonce(body.invite)) throw Error('denied')
+          staged=await privateJson(receptionist,'https://vault-candidate-staging.internal/v1/redeem-candidate-invitation',
+            { context,invite:body.invite },1500)
+        }
         if (!exact(staged,['status','enrollment_id']) || staged.status !== 'candidate-staged' || !valid(hex32,staged.enrollment_id)) throw Error('denied')
-        const options=await privateJson(binding,'https://vault-enrollment.internal/v1/options',{ context,id:staged.enrollment_id })
+        const options=await privateJson(binding,'https://vault-enrollment.internal/v1/options',{ context,id:staged.enrollment_id },16_384,handoff?r:undefined)
         return jsonResult(200,{ enrollment_id:staged.enrollment_id,options:creationOptions(options,u) })
       }
       if (!exact(body,['id','response']) || !valid(hex32,body.id) || !record(body.response)) throw Error('denied')
-      const output=await privateJson(binding,`https://vault-enrollment.internal/v1/${op}`,{ ...body,context })
+      const output=await privateJson(binding,`https://vault-enrollment.internal/v1/${op}`,{ ...body,context },16_384,handoff?r:undefined)
       if (op === 'register') return jsonResult(200,{ options:assertionOptions(output,u) })
       if (!exact(output,['status','fingerprint']) || output.status !== 'public-credential-proposed' || !valid(hex64,output.fingerprint)) throw Error('denied')
       return jsonResult(200,{ status:'public-credential-proposed',fingerprint:output.fingerprint })
@@ -223,12 +248,12 @@ export async function vaultOwnerEntry(
   }
 }
 
-function page(op: string, resumed: boolean) {
+function page(op: string, resumed: boolean, handoff=false) {
   const nonceScript=crypto.randomUUID().replaceAll('-','')
   const isCandidate=op === 'candidate'
   const title=isCandidate?'Propose a vault export passkey':'Verify GitHub identity for the vault'
-  const content=isCandidate?candidateHtml:resumed?identityFinishHtml:identityStartHtml
-  const script=isCandidate?candidateScript:identityScript
+  const content=isCandidate?candidateHtml(handoff):resumed?identityFinishHtml:identityStartHtml
+  const script=isCandidate?candidateScript(handoff):identityScript
   return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head>
 <body><main><h1>${title}</h1>${content}</main><script nonce="${nonceScript}">${script}</script></body></html>`,{headers:{
     'content-type':'text/html; charset=utf-8','cache-control':'no-store, max-age=0','referrer-policy':'no-referrer',
@@ -237,9 +262,9 @@ function page(op: string, resumed: boolean) {
     'content-security-policy':`default-src 'none'; script-src 'nonce-${nonceScript}'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
   }})
 }
-const candidateHtml=`<p>Use your own device. This does not change your HIVE login or activate a key.</p>
-<p id="status" role="status">Enter the one-time invitation from your trusted vault administrator.</p>
-<label for="invite">Candidate invitation</label><input id="invite" type="password" autocomplete="off" maxlength="43" spellcheck="false">
+const candidateHtml=(handoff: boolean)=>`<p>Use your own device. This does not change your HIVE login or activate a key.</p>
+<p id="status" role="status">${handoff?'Prepare the request your trusted vault administrator opened.':'Enter the one-time invitation from your trusted vault administrator.'}</p>
+${handoff?'':'<label for="invite">Candidate invitation</label><input id="invite" type="password" autocomplete="off" maxlength="43" spellcheck="false">'}
 <button id="prepare" disabled>Prepare passkey</button><button id="create" hidden>Create passkey</button>
 <button id="prove" hidden>Verify the new passkey</button><p id="match" hidden>Confirm only this fingerprint to your trusted vault administrator:
 <code id="fingerprint"></code></p>`
@@ -253,7 +278,7 @@ async function post(path,body){
  const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},credentials:'same-origin',cache:'no-store',redirect:'error',
   body:JSON.stringify(Object.fromEntries(Object.entries(body).sort(([a],[b])=>a<b?-1:a>b?1:0)))});
  if(!r.ok)throw Error('denied');return r.json()}`
-const candidateScript=bridgeScript+`
+const candidateScript=(handoff: boolean)=>bridgeScript+`
 if(navigator.credentials&&globalThis.PublicKeyCredential&&
  typeof PublicKeyCredential.parseCreationOptionsFromJSON==='function'&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function'){
  e('prepare').disabled=false;
@@ -263,9 +288,9 @@ const done=(text)=>{e('status').textContent=text};
 const fail=()=>{creation=null;proof=null;e('prepare').disabled=true;e('create').hidden=true;e('prove').hidden=true;
  done('Could not verify this candidate. Ask the trusted vault administrator to start a fresh request.')};
 e('prepare').onclick=async()=>{e('prepare').disabled=true;try{
- const invite=e('invite').value.trim(); e('invite').value='';
+ ${handoff?`const staged=await post('/api/v1/vault-enrollment/options',{});`:`const invite=e('invite').value.trim();e('invite').value='';
  if(!/^[A-Za-z0-9_-]{43}$/.test(invite))throw Error('denied');
- const staged=await post('/api/v1/vault-enrollment/options',{invite}); ref=staged.enrollment_id;
+ const staged=await post('/api/v1/vault-enrollment/options',{invite});`} ref=staged.enrollment_id;
  if(!/^[a-f0-9]{32}$/.test(ref))throw Error('denied');
  creation=PublicKeyCredential.parseCreationOptionsFromJSON(staged.options);
  e('create').hidden=false;done('Create a new passkey using your device prompt.');
@@ -284,7 +309,7 @@ e('prove').onclick=async()=>{e('prove').hidden=true;try{
  e('fingerprint').textContent=result.fingerprint;e('match').hidden=false;
  done('Candidate proposed. No passkey is active until your trusted vault administrator installs the matching fingerprint.');
 }catch{fail()}};
-addEventListener('pagehide',()=>{creation=null;proof=null;ref=null;e('invite').value='';});
+addEventListener('pagehide',()=>{creation=null;proof=null;ref=null;${handoff?'':"e('invite').value='';"}});
 `
 const identityScript=bridgeScript+`
 const button=e('identity'),status=e('status');

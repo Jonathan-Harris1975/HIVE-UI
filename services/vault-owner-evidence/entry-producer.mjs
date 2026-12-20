@@ -142,3 +142,55 @@ export class CandidateStaging {
     return {status:'candidate-staged',enrollment_id:r.enrollment_id}
   }
 }
+
+// One slot per instance. This does not mint an invitation. Storage never
+// receives an Access assertion, HIVE session, WebAuthn body or credential.
+export class CandidateOwnerHandoff {
+  constructor({config,store,stageCandidate,clock=()=>Math.floor(Date.now()/1000)}) {
+    this.config=settings(config)
+    demand(is(config.authorizationId,HEX)&&epoch(config.notAfter)&&store?.atomic&&typeof stageCandidate==='function')
+    Object.assign(this,{store,stageCandidate,clock})
+  }
+  adminInput(input) {
+    demand(exact(input,['authorization_id','origin','owner'])&&input.authorization_id===this.config.authorizationId
+      && input.origin===this.config.origin&&input.owner===this.config.owner)
+  }
+  async prestage(input) {
+    this.adminInput(input)
+    return this.store.atomic((row)=>{
+      const at=this.clock(), expires=this.config.notAfter
+      demand(at<expires&&expires-at<=240)
+      demand(!row||row.expires<=at&&row.expires<expires&&row.id!==input.authorization_id)
+      return {next:{state:'ready',id:input.authorization_id,expires},result:{status:'candidate-ready'}}
+    })
+  }
+  async cancel(input) {
+    this.adminInput(input)
+    return this.store.atomic((row)=>{
+      // Cancellation before operator start is also terminal for this approval.
+      const at=this.clock(), expires=this.config.notAfter
+      demand((!row||row.id===input.authorization_id||row.expires<=at&&row.expires<expires)
+        && at<expires&&expires-at<=240)
+      return {next:{state:'cancelled',id:input.authorization_id,expires},result:{status:'candidate-cancelled'}}
+    })
+  }
+  async claim(input, signal) {
+    demand(exact(input,['context']))
+    checkContext(input.context,this.config)
+    const expires=await this.store.atomic((row)=>{
+      const at=this.clock()
+      demand(!signal?.aborted&&row?.state==='ready'&&row.id===this.config.authorizationId&&row.expires===this.config.notAfter&&at<row.expires)
+      return {next:{...row,state:'consumed'},result:row.expires}
+    })
+    // Unknown/aborted replies must not re-arm the slot or restage intake.
+    demand(!signal?.aborted&&this.clock()<expires)
+    const r=await this.stageCandidate(input.context,signal)
+    demand(!signal?.aborted&&this.clock()<expires&&exact(r,['enrollment_id'])&&is(r.enrollment_id,HEX))
+    // Re-check cancellation without re-arming or returning stored context.
+    await this.store.atomic((row)=>{
+      demand(!signal?.aborted&&row?.state==='consumed'&&row.id===this.config.authorizationId&&this.clock()<expires)
+      return {next:row}
+    })
+    return {status:'candidate-staged',enrollment_id:r.enrollment_id}
+  }
+}

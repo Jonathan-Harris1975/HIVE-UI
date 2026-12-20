@@ -1,10 +1,14 @@
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers'
-import { CandidateStaging, ReviewProducer } from './entry-producer.mjs'
+import { CandidateOwnerHandoff, CandidateStaging, ReviewProducer } from './entry-producer.mjs'
+import { candidateHumanAccess } from './candidate-owner-access.mjs'
 import { atomic, deny, json, out, route } from './prerequisite-http.mjs'
 
 const producer='https://vault-review-intake.internal'
 const candidate='https://vault-candidate-staging.internal'
+const handoff='https://vault-candidate-handoff.internal'
+const handoffFlag='VAULT_CANDIDATE_HANDOFF_ENABLED'
 const paths={
+  prestage:'/v1/prestage-candidate',cancel:'/v1/cancel-candidate',check:'/v1/check-owner',claim:'/v1/claim-candidate',
   reviewAuthorize:'/v1/authorize-exact-review',reviewBind:'/v1/bind-exact-review',reviewIntake:'/v1/corroborated-vault-identity',
   candidateAuthorize:'/v1/authorize-candidate-invitation',candidateRedeem:'/v1/redeem-candidate-invitation',
 }
@@ -29,14 +33,40 @@ export class VaultReviewIdentityIntake extends WorkerEntrypoint {
   fetch(r) { return send(r,this.env,producer,paths.reviewIntake,'VAULT_REVIEW_PRODUCER_ENABLED','review') }
 }
 export class VaultCandidateInvitationAdmin extends WorkerEntrypoint {
-  fetch(r) { return send(r,this.env,candidate,paths.candidateAuthorize,'VAULT_CANDIDATE_STAGING_ENABLED','candidate') }
+  fetch(r) { return this.env[handoffFlag]===undefined ? send(r,this.env,candidate,paths.candidateAuthorize,'VAULT_CANDIDATE_STAGING_ENABLED','candidate') : deny() }
 }
 export class VaultCandidateInvitationGateway extends WorkerEntrypoint {
-  fetch(r) { return send(r,this.env,candidate,paths.candidateRedeem,'VAULT_CANDIDATE_STAGING_ENABLED','candidate') }
+  fetch(r) { return this.env[handoffFlag]===undefined ? send(r,this.env,candidate,paths.candidateRedeem,'VAULT_CANDIDATE_STAGING_ENABLED','candidate') : deny() }
 }
-async function call(binding,url,body) {
+// Deployment must bind this only to independently authenticated administration.
+export class VaultCandidatePrestageAdmin extends WorkerEntrypoint {
+  fetch(r) {
+    try {
+      const p=route(r,handoff,[paths.prestage,paths.cancel])
+      if(r.headers.has('cf-access-jwt-assertion')||r.headers.has('authorization')) return deny()
+      return send(r,this.env,handoff,p,handoffFlag,'candidate-owner-handoff')
+    } catch { return deny() }
+  }
+}
+// The gateway binds this role only. It cannot authorize/cancel a candidate.
+export class VaultCandidateOwnerClaim extends WorkerEntrypoint {
+  async fetch(r) {
+    try {
+      const p=route(r,handoff,[paths.check,paths.claim])
+      if(!enabled(this.env,handoffFlag)||!this.env.VAULT_ENTRY_PRODUCER_STATE||
+        r.headers.has('authorization')||!await candidateHumanAccess(r,this.env)||r.signal.aborted) return deny()
+      if(p===paths.check) return Object.keys(await json(r,512)).length===0 ? out(200,{status:'owner-verified'}) : deny()
+      // Verified assertion is deliberately not passed to storage or intake.
+      const body=await json(r,512)
+      if(r.signal.aborted) return deny()
+      return await send(new Request(handoff+p,{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify(body),signal:r.signal,redirect:'error'}),this.env,handoff,p,handoffFlag,'candidate-owner-handoff')
+    } catch { return deny() }
+  }
+}
+async function call(binding,url,body,signal) {
   const result=await binding.fetch(new Request(url,{method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify(body),signal:AbortSignal.timeout(4000),redirect:'error'}))
+    body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(3500)]):AbortSignal.timeout(4000),redirect:'error'}))
   if(result.status!==200||result.headers.get('cache-control')!=='no-store') throw Error('denied')
   return json(result)
 }
@@ -47,7 +77,7 @@ export class VaultEntryProducerState extends DurableObject {
       const config={enabled:true,instance:e.VAULT_ENTRY_PRODUCER_INSTANCE,owner:e.VAULT_ENTRY_PRODUCER_OWNER,
         origin:e.VAULT_ENTRY_PRODUCER_ORIGIN}
       const store=atomic(this.ctx.storage)
-      const input=await json(r)
+      const input=await json(r,host===handoff?512:undefined)
       let result
       if(host===producer&&enabled(e,'VAULT_REVIEW_PRODUCER_ENABLED')&&e.VAULT_PRODUCER_VERIFIED_CUSTODY&&e.VAULT_REVIEW_EVIDENCE_INTAKE) {
         const p=route(r,host,[paths.reviewAuthorize,paths.reviewBind,paths.reviewIntake])
@@ -58,7 +88,18 @@ export class VaultEntryProducerState extends DurableObject {
         if(p===paths.reviewAuthorize) result=await core.authorize(input)
         else if(p===paths.reviewBind) result=await core.bind(input)
         else result=await core.intake(input)
-      } else if(host===candidate&&enabled(e,'VAULT_CANDIDATE_STAGING_ENABLED')&&e.VAULT_CANDIDATE_ROLE_INTAKE) {
+      } else if(host===handoff&&enabled(e,handoffFlag)&&e.VAULT_CANDIDATE_ROLE_INTAKE) {
+        const p=route(r,host,[paths.prestage,paths.cancel,paths.claim])
+        if(r.headers.has('cf-access-jwt-assertion')||r.headers.has('authorization')||r.signal.aborted) return deny()
+        if(!/^[1-9][0-9]{0,11}$/.test(e.VAULT_CANDIDATE_HANDOFF_NOT_AFTER??'')) return deny()
+        const core=new CandidateOwnerHandoff({config:{...config,authorizationId:e.VAULT_CANDIDATE_HANDOFF_AUTHORIZATION_ID,
+          notAfter:Number(e.VAULT_CANDIDATE_HANDOFF_NOT_AFTER)},store,
+          stageCandidate:(body,signal)=>call(e.VAULT_CANDIDATE_ROLE_INTAKE,'https://vault-enrollment.internal/v1/stage-candidate',body,signal),
+        })
+        if(p===paths.prestage) result=await core.prestage(input)
+        else if(p===paths.cancel) result=await core.cancel(input)
+        else result=await core.claim(input,r.signal)
+      } else if(host===candidate&&e[handoffFlag]===undefined&&enabled(e,'VAULT_CANDIDATE_STAGING_ENABLED')&&e.VAULT_CANDIDATE_ROLE_INTAKE) {
         const p=route(r,host,[paths.candidateAuthorize,paths.candidateRedeem])
         const core=new CandidateStaging({config,store,
           stageCandidate:(body)=>call(e.VAULT_CANDIDATE_ROLE_INTAKE,'https://vault-enrollment.internal/v1/stage-candidate',body),
