@@ -5,6 +5,7 @@ const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const SESSION = /^[A-Za-z0-9_-]{16,64}$/
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/
 const JTI = /^[a-f0-9]{32}$/
+const FINGERPRINT = /^[a-f0-9]{64}$/
 const B64 = /^[A-Za-z0-9_-]+$/
 const NUM = /^[1-9][0-9]{0,19}$/
 const INSTANCE = /^[a-z0-9-]{1,63}$/
@@ -146,12 +147,35 @@ export class VaultEnrollment {
     const candidate = { origin: this.policy.origin, rp_id: this.policy.rpId, instance: this.policy.instance,
       owner: this.policy.owner, id: leased.credential_id, public_key: leased.key, user_handle: leased.user_handle, counter }
     const fingerprint = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(canonical(candidate)))))
-    // A candidate and its public fingerprint are not authority. No setter
-    // exists here for the independently deployed active credential pin.
+    // Proposal only: the browser is shown just the fingerprint. An exact
+    // out-of-band admin read is possible through a separate named private
+    // binding, but there is no API to install, rotate or activate a key.
     return this.store.atomic((row) => {
-      demand(row?.id === id && row.status === 'verifying-proof' && this.clock() < row.expires)
-      return { next: { id, status: 'spent', expires: row.expires },
-        result: { status: 'public-credential-proposed', fingerprint, candidate } }
+      const now = this.clock()
+      demand(row?.id === id && row.status === 'verifying-proof' && now < row.expires)
+      return { next: { status: 'candidate', fingerprint, candidate, proposed: now, expires: now + 600,
+        admin_reads: 0 }, result: { status: 'public-credential-proposed', fingerprint } }
     })
+  }
+  async readCandidate(input) {
+    requireExact(input, ['fingerprint'])
+    demand(opt(input.fingerprint, FINGERPRINT))
+    return this.store.atomic((row) => {
+      const now = this.clock()
+      demand(row?.status === 'candidate' && row.fingerprint === input.fingerprint &&
+        row.proposed <= now && now < row.expires && row.admin_reads < 8)
+      // Minimal short-lived audit receipt on the exact row; no raw cookie,
+      // OAuth bearer, private credential or fingerprint copied into logs.
+      return { next: { ...row, admin_reads: row.admin_reads + 1, admin_last_read: now }, result: {
+        status: 'public-credential-candidate', fingerprint: row.fingerprint, candidate: row.candidate,
+        proposed_at: row.proposed, expires_at: row.expires,
+      } }
+    })
+  }
+  async abortUnscheduledCandidate(fingerprint) {
+    return this.store.atomic((row) => ({
+      next: row?.status === 'candidate' && row.fingerprint === fingerprint ? undefined : row,
+      result: null,
+    }))
   }
 }

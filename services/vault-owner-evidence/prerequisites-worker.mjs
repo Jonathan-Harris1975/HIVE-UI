@@ -8,6 +8,7 @@ const idHost='https://vault-identity.internal'
 const holderHost='https://vault-oauth-holder.internal'
 const intake=['/v1/stage-candidate']
 const enrol=['/v1/options','/v1/register','/v1/confirm-candidate']
+const admin=['/v1/candidate-by-fingerprint']
 const idBrowser=['/v1/code-options','/v1/code-return']
 const idRuntime=['/v1/resolve-export']
 const instance = /^[a-z0-9-]{1,63}$/
@@ -25,6 +26,9 @@ export class VaultCandidateIntake extends WorkerEntrypoint {
 export class VaultCandidateGateway extends WorkerEntrypoint {
   fetch(r) { return role(r,this.env,enHost,enrol,'VAULT_CANDIDATES','VAULT_CANDIDATES_ENABLED') }
 }
+export class VaultCandidateAdminRead extends WorkerEntrypoint {
+  fetch(r) { return role(r,this.env,enHost,admin,'VAULT_CANDIDATES','VAULT_CANDIDATES_ENABLED') }
+}
 export class VaultIdentityGateway extends WorkerEntrypoint {
   fetch(r) { return role(r,this.env,idHost,idBrowser,'VAULT_IDENTITY_LIFECYCLE','VAULT_IDENTITY_ENABLED') }
 }
@@ -35,7 +39,7 @@ export class VaultCandidates extends DurableObject {
   async fetch(r) {
     try {
       const e=this.env
-      const path=route(r,enHost,[...intake,...enrol])
+      const path=route(r,enHost,[...intake,...enrol,...admin])
       if (!valid(e.VAULT_CANDIDATES_ENABLED,e.VAULT_PREREQUISITES_INSTANCE)) return deny()
       const op=new VaultEnrollment({ policy:{ enabled:true,owner:e.VAULT_PREREQUISITES_OWNER,
         origin:e.VAULT_PREREQUISITES_ORIGIN,rpId:e.VAULT_CANDIDATES_RPID,instance:e.VAULT_PREREQUISITES_INSTANCE },
@@ -44,9 +48,33 @@ export class VaultCandidates extends DurableObject {
       if (path === intake[0]) return out(200,{ enrollment_id: await op.stage(input) })
       if (path === enrol[0]) return out(200,await op.begin(input))
       if (path === enrol[1]) return out(200,await op.register(input))
-      if (path === enrol[2]) return out(200,await op.confirmCandidate(input))
+      if (path === admin[0]) return out(200,await op.readCandidate(input))
+      if (path === enrol[2]) {
+        const shown=await op.confirmCandidate(input)
+        try {
+          const candidate=await this.ctx.storage.get('single')
+          if (candidate?.fingerprint !== shown.fingerprint) return deny()
+          await this.ctx.storage.setAlarm(candidate.expires * 1000)
+        } catch {
+          await op.abortUnscheduledCandidate(shown.fingerprint)
+          return deny()
+        }
+        return out(200,shown)
+      }
       return deny()
     } catch { return deny() }
+  }
+  async alarm() {
+    const row=await this.ctx.storage.get('single')
+    if (!row) return
+    if (Math.floor(Date.now()/1000) < row.expires) {
+      await this.ctx.storage.setAlarm(row.expires * 1000)
+      return
+    }
+    await this.ctx.storage.transaction(async(tx)=>{
+      const current=await tx.get('single')
+      if (current?.expires <= Math.floor(Date.now()/1000)) await tx.delete('single')
+    })
   }
 }
 function lookup(holder, path, input) {
