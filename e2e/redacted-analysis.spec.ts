@@ -80,3 +80,60 @@ test('signed redacted lane refuses entry until readiness and sends only acknowle
   await page.locator('#hive-main-content').getByRole('link', { name: 'Redacted text analysis', exact: true }).click()
   await expect(page.getByText('Three synthetic checks.')).toHaveCount(0)
 })
+
+test('paid ZDR requires a fresh explicit choice, with no free or ordinary chat fallback', async ({ page }) => {
+  test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL), 'Synthetic browser test only')
+  let signedIn = false
+  const paidRequests: unknown[] = []
+  const otherPosts: string[] = []
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/auth/session') {
+      return route.fulfill({ status: signedIn ? 200 : 401, json: { ok: signedIn, authenticated: signedIn } })
+    }
+    if (path === '/api/auth/login') {
+      signedIn = true
+      return route.fulfill({ json: { ok: true, authenticated: true } })
+    }
+    if (path === '/api/v1/system/redacted-analysis/readiness') {
+      return route.fulfill({ json: { schema: 'redacted-analysis/v1', enabled: false, mode: 'off', reason: 'disabled' } })
+    }
+    if (path === '/api/v1/system/redacted-analysis/paid/availability') {
+      return route.fulfill({ json: { schema: 'redacted-analysis/v1', available: true, mode: 'paid_zdr' } })
+    }
+    if (path === '/api/v1/system/redacted-analysis/paid/analyse' && request.method() === 'POST') {
+      paidRequests.push(request.postDataJSON())
+      return route.fulfill({ json: { schema: 'redacted-analysis/v1', ok: true, result: 'A synthetic summary only.' } })
+    }
+    if (request.method() !== 'GET') {
+      otherPosts.push(path)
+      return route.abort()
+    }
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/redacted-analysis')
+  await page.getByPlaceholder(/enter access key/i).fill('e2e-test-key')
+  await page.getByRole('button', { name: /unlock console/i }).click()
+  const choice = page.getByRole('checkbox', { name: /use paid zero-data-retention/i })
+  const input = page.getByRole('textbox', { name: 'Redacted text', exact: true })
+  const acknowledge = page.getByRole('checkbox', { name: /removed personal information/ })
+  const send = page.getByRole('button', { name: 'Run paid ZDR analysis' })
+  await expect(choice).not.toBeChecked()
+  await expect(input).toHaveCount(0)
+  await choice.check()
+  await input.fill('A fictional café opens on Tuesday.')
+  await expect(send).toBeDisabled()
+  await acknowledge.check()
+  await send.click()
+  await expect(page.getByText('A synthetic summary only.')).toBeVisible()
+  await expect(choice).not.toBeChecked()
+  await expect(input).toHaveCount(0)
+  expect(paidRequests).toEqual([{
+    schema: 'redacted-analysis/v1', acknowledged: true, text: 'A fictional café opens on Tuesday.', mode: 'paid_zdr',
+  }])
+  expect(otherPosts).toEqual([])
+  await choice.check()
+  await expect(input).toHaveValue('')
+  await expect(acknowledge).not.toBeChecked()
+})
