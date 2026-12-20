@@ -1,5 +1,5 @@
 import { createRemoteJWKSet } from 'jose'
-import { verifyAccessJwt } from './delivery-access.mjs'
+import { verifyAccessJwt } from './access-jwt.mjs'
 
 export const host = 'https://hive-vault-release-relay.jonathan-harris.online'
 export const control = host + '/v1/runtime-control'
