@@ -40,6 +40,8 @@ import { restrictedCapabilityPath } from '../../shared/restricted-workspace'
 import { readRestrictedStatus } from './restricted-workspace'
 import { redactedGatewayBase } from '../../shared/redacted-analysis'
 import { handleRedactedAnalysis } from './redacted-analysis'
+import { handlePublicWebSearch } from './public-web-search'
+import { webSearchPath } from '../../shared/public-web-search'
 export { NotificationPushHub } from './background-push'
 
 interface Env {
@@ -49,6 +51,7 @@ interface Env {
   HIVE_API_BASE_URL: string
   HIVE_API_FALLBACK_URLS?: string
   HIVE_API_TIMEOUT_MS?: string
+  HIVE_WEB_SEARCH_ENABLED?: string
   HIVE_REDACTED_ANALYSIS_ENABLED?: string
   HIVE_REDACTED_ANALYSIS_PAID_ENABLED?: string
   AIMS_API_BASE_URL?: string
@@ -947,6 +950,22 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   }
 
   const restrictedNamespace = decodedPath.toLowerCase().split('/').filter(Boolean).slice(0, 3).join('/')
+  if (restrictedNamespace === webSearchPath.slice(1)) {
+    const url = new URL(request.url)
+    const isStatus = path === webSearchPath.slice(1) + '/status'
+    if (path !== decodedPath || url.search || (!isStatus && path !== webSearchPath.slice(1))) {
+      return errorResponse('web_search_path_denied', 'Unknown public search route.', 404, requestId)
+    }
+    const method = isStatus ? 'GET' : 'POST'
+    if (request.method !== method) {
+      return errorResponse('method_not_allowed', 'Unsupported public search method.', 405, requestId, { allow: method })
+    }
+    if (!isStatus && request.headers.get('origin') !== url.origin) {
+      return errorResponse('cross_origin_denied', 'Same-origin public search is required.', 403, requestId)
+    }
+    const response = await handlePublicWebSearch(request, isStatus, env.HIVE_WEB_SEARCH_ENABLED, env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN)
+    return new Response(response.body, { status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId) })
+  }
   if (restrictedNamespace === redactedGatewayBase.slice(1)) {
     const url = new URL(request.url)
     const prefix = redactedGatewayBase.slice(1) + '/'

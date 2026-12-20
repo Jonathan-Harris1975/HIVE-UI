@@ -804,3 +804,63 @@ test('reads at interactive chat paths keep the ordinary gateway deadline', async
     }
   }
 })
+
+test('public web search is signed-session only, default-off and exact path/method', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const origin = 'https://hive.example'
+  const headers = { origin, cookie: sessionCookie(token, 3600), 'content-type': 'application/json' }
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret, HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example', HIVE_API_FALLBACK_URLS: 'https://secondary.example',
+  } as Parameters<typeof gateway.fetch>[1]
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('must not reach a backend'))
+  const path = origin + '/api/v1/chat/web-search'
+  const status = await gateway.fetch(new Request(path + '/status', { headers }), env)
+  expect(status.status).toBe(200)
+  expect(await status.json()).toEqual({ available: false })
+  const off = await gateway.fetch(new Request(path, { method: 'POST', headers, body: '{"query":"public council website"}' }), env)
+  expect(off.status).toBe(503)
+  expect((await gateway.fetch(new Request(path, { method: 'POST', body: '{}' }), env)).status).toBe(401)
+  expect((await gateway.fetch(new Request(path, { method: 'POST', headers: { ...headers, origin: 'https://other.example' }, body: '{}' }), env)).status).toBe(403)
+  expect((await gateway.fetch(new Request(path + '?query=hidden', { method: 'POST', headers, body: '{}' }), env)).status).toBe(404)
+  expect((await gateway.fetch(new Request(path + '/unexpected', { headers }), env)).status).toBe(404)
+  expect((await gateway.fetch(new Request(path, { headers }), env)).status).toBe(405)
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+test('public search sends only one canonical query to the existing primary and never follows redirects', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const { token } = await createSessionToken(secret, 3600, 1800, true, true)
+  const origin = 'https://hive.example'
+  const headers = { origin, cookie: sessionCookie(token, 3600), 'content-type': 'application/json' }
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret, HIVE_ADMIN_TOKEN: 'test-only-admin-token',
+    HIVE_API_BASE_URL: 'https://backend.example', HIVE_API_FALLBACK_URLS: 'https://secondary.example', HIVE_WEB_SEARCH_ENABLED: 'true',
+  } as Parameters<typeof gateway.fetch>[1]
+  const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+    provider: 'SerpApi', results: [
+      { title: 'Example report', url: 'https://www.gov.uk/example-report', snippet: 'Public source excerpt.' },
+      { title: 'Private address', url: 'https://127.0.0.1/admin', snippet: 'Drop it' },
+      { title: 'Unsafe link', url: 'javascript:alert(1)', snippet: '' },
+    ],
+  })).mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://unapproved.example' } }))
+  const path = origin + '/api/v1/chat/web-search'
+  for (const body of ['{"query":"public council website","files":[]}', '{"query":"a public report","query":"other text"}',
+    '{"query":"private@example.com"}', JSON.stringify({ query: 'x'.repeat(1100) })]) {
+    expect((await gateway.fetch(new Request(path, { method: 'POST', headers, body }), env)).status).toBe(400)
+  }
+  expect(upstream).not.toHaveBeenCalled()
+  const run = () => gateway.fetch(new Request(path, { method: 'POST', headers, body: '{"query":"public council website"}' }), env)
+  const success = await run()
+  expect(await success.json()).toEqual({ provider: 'SerpApi', results: [
+    { title: 'Example report', url: 'https://www.gov.uk/example-report', snippet: 'Public source excerpt.' },
+  ] })
+  expect(success.headers.get('cache-control')).toContain('no-store')
+  expect(upstream).toHaveBeenCalledWith('https://backend.example/v1/chat/web-search', expect.objectContaining({
+    body: '{"query":"public council website"}', redirect: 'manual',
+  }))
+  expect(Object.keys(upstream.mock.calls[0]?.[1]?.headers ?? {}).sort()).toEqual(['Accept', 'Authorization', 'Content-Type'])
+  expect((await run()).status).toBe(502)
+  expect(upstream).toHaveBeenCalledTimes(2)
+})
