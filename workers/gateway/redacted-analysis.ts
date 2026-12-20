@@ -5,8 +5,6 @@ import {
 
 import { validateBackendBaseUrl } from './upstream'
 const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
-const lookupTimeoutMs = 6000
-const workTimeoutMs = 18_000
 
 function json(payload: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify({ schema: redactedSchema, ...payload }), { status, headers })
@@ -77,8 +75,8 @@ function hiveTarget(request: Request, backend: string | undefined, adminToken: s
 
 type HiveTarget = NonNullable<ReturnType<typeof hiveTarget>>
 
-async function hiveReadiness(target: HiveTarget): Promise<boolean> {
-  return bounded(lookupTimeoutMs, false, async signal => {
+async function hiveReadiness(target: HiveTarget, upstreamTimeoutMs: number): Promise<boolean> {
+  return bounded(upstreamTimeoutMs, false, async signal => {
     // Use only the existing HIVE primary. Never carry browser metadata or follow a redirect.
     const response = await fetch(new URL(redactedGatewayBase + '/readiness', target.base).href, {
       method: 'GET', headers: { Accept: 'application/json', Authorization: `Bearer ${target.bearer}` },
@@ -94,11 +92,11 @@ async function hiveReadiness(target: HiveTarget): Promise<boolean> {
 
 export async function handleRedactedAnalysis(
   request: Request, action: 'readiness' | 'analyse', enabled: string | undefined,
-  backend: string | undefined, adminToken: string | undefined,
+  backend: string | undefined, adminToken: string | undefined, upstreamTimeoutMs: number,
 ): Promise<Response> {
   const target = enabled === 'true' ? hiveTarget(request, backend, adminToken) : null
   if (action === 'readiness') {
-    const ready = target !== null && await hiveReadiness(target)
+    const ready = target !== null && await hiveReadiness(target, upstreamTimeoutMs)
     return json({ enabled: ready, mode: ready ? 'redacted_only' : 'off',
       reason: ready ? 'ready' : target ? 'unverified' : 'disabled' })
   }
@@ -110,8 +108,8 @@ export async function handleRedactedAnalysis(
   const issue = redactedTextIssue(text)
   if (issue !== null) return failure(issue, 400)
 
-  if (!await hiveReadiness(target)) return failure('unverified', 503)
-  return bounded(workTimeoutMs, failure('processor_unavailable', 503), async signal => {
+  if (!await hiveReadiness(target, upstreamTimeoutMs)) return failure('unverified', 503)
+  return bounded(upstreamTimeoutMs, failure('processor_unavailable', 503), async signal => {
     // Exactly one analysis request. An uncertain outcome is not retried.
     const response = await fetch(new URL(redactedGatewayBase + '/analyse', target.base).href, {
       method: 'POST', redirect: 'manual', signal, cache: 'no-store',
