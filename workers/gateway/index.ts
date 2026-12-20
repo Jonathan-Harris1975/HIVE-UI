@@ -1266,7 +1266,10 @@ function handleHealth(request: Request, env: Env): Response {
 
 function secureAssetResponse(response: Response, isDeviceRedaction: boolean): Response {
   const headers = new Headers(response.headers)
-  headers.set('cache-control', isDeviceRedaction ? 'no-store, max-age=0, no-transform' : response.headers.get('cache-control') || 'no-store, max-age=0')
+  const cacheControl = isDeviceRedaction
+    ? 'no-store, max-age=0, no-transform'
+    : response.headers.get('cache-control') || 'no-store, max-age=0'
+  headers.set('cache-control', cacheControl)
   headers.set('cross-origin-opener-policy', 'same-origin')
   headers.set('cross-origin-resource-policy', 'same-origin')
   headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()')
@@ -1278,11 +1281,18 @@ function secureAssetResponse(response: Response, isDeviceRedaction: boolean): Re
 
   const contentType = headers.get('content-type') || ''
   if (contentType.includes('text/html')) {
-    headers.set(
-      'content-security-policy',
-      isDeviceRedaction
-        ? "default-src 'none'; script-src 'sha256-cFRZpPfcmHIKeESgB7R2kERkIfQY7OmfOasU51ikbzg='; script-src-attr 'none'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'"
-        : [
+    const policy = isDeviceRedaction ? [
+      "default-src 'none';",
+      "script-src 'sha256-cFRZpPfcmHIKeESgB7R2kERkIfQY7OmfOasU51ikbzg=';",
+      "script-src-attr 'none';",
+      "style-src 'self';",
+      "connect-src 'none';",
+      "form-action 'none';",
+      "base-uri 'none';",
+      "frame-ancestors 'none';",
+      "object-src 'none';",
+      "worker-src 'none'",
+    ] : [
         "default-src 'self';",
         "script-src 'self';",
         "script-src-attr 'none';",
@@ -1302,8 +1312,8 @@ function secureAssetResponse(response: Response, isDeviceRedaction: boolean): Re
         "worker-src 'self' blob:;",
         "media-src 'self';",
         'upgrade-insecure-requests',
-      ].join(' '),
-    )
+    ]
+    headers.set('content-security-policy', policy.join(' '))
   }
 
   return new Response(response.body, {
