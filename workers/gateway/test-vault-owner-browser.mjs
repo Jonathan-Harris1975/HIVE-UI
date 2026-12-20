@@ -161,3 +161,28 @@ test('legacy direct browser issue and encoded variants stay reserved with no pro
   assert.match(source.slice(reserved, reserved + 1200), /no-store, max-age=0, no-transform/)
   assert.doesNotMatch(source, /issueVaultApproval\(/)
 })
+
+
+test('incoming owner disconnect aborts the exact post-approval private download and never retries', async () => {
+  const controller = new AbortController()
+  const good = { review_id, confirmation, manifest_sha256, credential: {} }
+  let dispatch
+  const entered = new Promise((resolve) => { dispatch = resolve })
+  let attempts = 0
+  const { env } = setup({ VAULT_OWNER_DOWNLOAD_GATEWAY: { async fetch(outgoing) {
+    attempts++
+    const ended = new Promise((resolve) => outgoing.signal.addEventListener('abort', resolve, { once: true }))
+    dispatch(outgoing)
+    await ended
+    throw Error('cancelled')
+  } } })
+  const incoming = new Request(req('verify', good), { signal: controller.signal })
+  const pending = ownerBrowserApproval(incoming, env, session, 'verify', date)
+  const outgoing = await entered
+  assert.equal(outgoing.url, 'https://vault-owner-download.internal/v1/approved-owner-ciphertext')
+  assert.equal(outgoing.signal.aborted, false)
+  controller.abort()
+  assert.equal(outgoing.signal.aborted, true)
+  assert.equal((await pending).status, 403)
+  assert.equal(attempts, 1)
+})

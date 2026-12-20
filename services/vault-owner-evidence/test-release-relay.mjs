@@ -107,7 +107,11 @@ test('private evidence → once-only control ticket → independently authentica
   const ack = await f.send(frame)
   assert.equal(ack.status, 200)
   assert.equal(ack.headers.get('cache-control'), 'no-store')
-  assert.equal(await ack.text(), '{"status":"verified-ciphertext-handed-off"}')
+  assert.equal(ack.headers.get('content-type'), 'application/json')
+  assert.equal(ack.headers.get('content-length'), '43')
+  assert.equal(ack.headers.has('transfer-encoding'), false)
+  assert.equal(ack.headers.has('content-encoding'), false)
+  assert.deepEqual(new Uint8Array(await ack.arrayBuffer()), new TextEncoder().encode('{"status":"verified-ciphertext-handed-off"}'))
   const response = await owner
   assert.equal(response.headers.get('content-length'), String(bytes.length))
   assert.equal(response.headers.get('x-vault-sha256'), hash)

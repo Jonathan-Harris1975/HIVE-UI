@@ -103,12 +103,16 @@ export async function ownerBrowserApproval(
       || saved.manifest_sha256 !== body.manifest_sha256 || !sec(saved.expires_at) || saved.expires_at <= now) {
       throw new Error('approval denied')
     }
+    const deadline = AbortSignal.timeout(25_000)
+    const browserSignal = request.signal
+    const relaySignal = browserSignal ? AbortSignal.any([browserSignal, deadline]) : deadline
+    if (relaySignal.aborted) throw new Error('approval denied')
     const ciphertext = await download.fetch(new Request(ownerDownload, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: canonical({ ...context, delivery_id: saved.delivery_id }), signal: AbortSignal.timeout(25_000),
+      body: canonical({ ...context, delivery_id: saved.delivery_id }), signal: relaySignal,
     }))
     const bytes = await exactCiphertext(ciphertext, saved.size_bytes, saved.sha256)
-    if (Math.floor(Date.now() / 1000) >= saved.expires_at) throw new Error('approval denied')
+    if (relaySignal.aborted || Math.floor(Date.now() / 1000) >= saved.expires_at) throw new Error('approval denied')
     return new Response(bytes, {
       status: 200,
       headers: {
