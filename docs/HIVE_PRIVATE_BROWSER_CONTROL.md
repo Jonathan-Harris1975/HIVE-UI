@@ -28,12 +28,12 @@ access through the HIVE Chat interface. The browser route is still disabled.
 
 ## Security contract
 
-The accompanying unregistered fixture exercises the real HIVE session verifier.
+The original fixture exercised the real HIVE session verifier. The optional live acceptance panel described below now uses the same fixture through the authenticated Worker.
 Each operation requires the original HIVE owner session, exact same origin,
 canonical request, and an unexpired, sequence-checked lease. A copied fixture
 lease does not grant access from a different HIVE session. The fixture only moves
 between two hard-coded public states, under a 60-second absolute deadline. It has
-no backend IO and is not present in the production routing table.
+no provider IO; the live acceptance panel is off by default.
 
 The browser provider's Live View URLs are not a HIVE login. Do not embed or
 redirect to them. The production design keeps provider credentials, browser
@@ -86,3 +86,24 @@ access is unchanged.
 References: [GitHub sign-in](https://github.com/login),
 [GitHub 2FA](https://docs.github.com/en/authentication/securing-your-account-with-two-factor-authentication-2fa/accessing-github-using-two-factor-authentication),
 and [GitHub's network allowlist reference](https://docs.github.com/en/copilot/reference/copilot-allowlist-reference).
+
+## Live acceptance panel (synthetic only)
+
+Once the approved Worker is deployed and `HIVE_PRIVATE_BROWSER_TEST_ENABLED` is
+set to the literal `true` for production, an authenticated HIVE owner on the
+ordinary Chat page can select **Start private browser test**. The control is
+absent when disabled, with attachments, during streaming, and in file and
+redacted analysis. The test shows only two fixed states and accepts no text or
+credentials. It does not connect to Browserbase, GitHub, or the model.
+
+One named Durable Object coordinates the first test. An owner can select
+**Open test details**, verify a separate HIVE browser session cannot reuse the
+test lease, then manually close it or sign out of HIVE to revoke the active
+lease. The hard lifetime is at most 60 seconds. Object restart drops the test
+state; it is not a production browser-session authority. Do not enable real
+credentials or reuse this fixture to simulate production readiness.
+
+Separate read-only provider smoke test: the genuine GitHub sign-in page
+rendered with scripts disabled and only GET requests to approved origins and
+asset classes, four requests were blocked, and Browserbase confirmed cleanup.
+That was not a sign-in and is not exercised by this panel.

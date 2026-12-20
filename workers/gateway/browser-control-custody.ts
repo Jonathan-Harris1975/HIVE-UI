@@ -3,7 +3,8 @@ import { readCookie, SESSION_COOKIE_NAME, verifySessionToken } from './security'
 const OWNER_ORIGIN = 'https://hive.jonathan-harris.online'
 const MAX_LEASE_SECONDS = 60
 const LIMIT = 16
-const ROOT = '/api/private-browser-fixture'
+export const fixtureRoot = '/api/private-browser-fixture'
+const ROOT = fixtureRoot
 const ID = /^[a-f0-9]{32}$/
 
 // This fixture has no provider transport, account sign-in, arbitrary URL,
@@ -26,7 +27,7 @@ function summary(lease: Lease) {
 
 // Reads at most 192 bytes, and requires exact browser serialisation; duplicate
 // fields, extra keys, body compression, and a mismatched length fail closed.
-async function body(request: Request): Promise<unknown> {
+export async function decodeFixtureBody(request: Request): Promise<unknown> {
   const length = request.headers.get('Content-Length')
   if (request.headers.get('Content-Type') !== 'application/json'
       || request.headers.has('Content-Encoding') || !request.body
@@ -76,16 +77,17 @@ function input(raw: unknown): { lease: string; seq: number; action: string } | n
 }
 
 /**
- * A disconnected proof of the HIVE-owned control boundary. Intentionally not
- * registered with the production Worker. Its in-memory tickets prove the UI
- * contract only; they are not a cross-instance session or Browserbase quota
- * store. Nothing beside owner metadata, counters, and fixture state is held.
+ * Synthetic-only control. In production testing a named Durable Object
+ * coordinates the lease; an object restart drops it. This is not a provider
+ * session or quota store. No data besides synthetic state and lease metadata.
  */
 export function createPrivateBrowserFixture(
   signingSecret: string, now: () => number = () => Math.floor(Date.now() / 1000),
-): (request: Request) => Promise<Response> {
+): ((request: Request) => Promise<Response>) & { revoke(owner: string, sessionExpiry: number): void } {
   const leases = new Map<string, Lease>()
-  return async (request: Request): Promise<Response> => {
+  const revoked = new Map<string, number>()
+  let refuseUntil = 0
+  const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.origin !== OWNER_ORIGIN || url.search || ![ROOT + '/open', ROOT + '/action'].includes(url.pathname))
       return reply(404, { error: 'not_found' })
@@ -97,9 +99,11 @@ export function createPrivateBrowserFixture(
     const session = await verifySessionToken(readCookie(request, SESSION_COOKIE_NAME), signingSecret, now())
     if (!session) return reply(401, { error: 'sign_in' })
     if (!session.hive_owner) return reply(403, { error: 'owner_required' })
-    const raw = await body(request)
+    const raw = await decodeFixtureBody(request)
     const at = now()
-    if (Math.min(session.exp, session.idle_exp) <= at) return reply(401, { error: 'sign_in' })
+    for (const [id, expiry] of revoked) if (at >= expiry) revoked.delete(id)
+    if (Math.min(session.exp, session.idle_exp) <= at || revoked.has(session.sid)) return reply(401, { error: 'sign_in' })
+    if (refuseUntil > at) return reply(503, { error: 'unavailable' })
     for (const [id, lease] of leases) if (at >= lease.expires) leases.delete(id)
     if (url.pathname.endsWith('/open')) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length !== 0)
@@ -128,4 +132,13 @@ export function createPrivateBrowserFixture(
     leases.set(op.lease, updated)
     return reply(200, { view: summary(updated) })
   }
+  return Object.assign(handle, { revoke(owner: string, sessionExpiry: number) {
+    for (const [id, lease] of leases) if (lease.owner === owner) leases.delete(id)
+    for (const [id, expiry] of revoked) if (now() >= expiry) revoked.delete(id)
+    if (revoked.size >= 128 && !revoked.has(owner)) {
+      refuseUntil = Math.max(refuseUntil, sessionExpiry)
+    } else if (sessionExpiry > now()) {
+      revoked.set(owner, sessionExpiry)
+    }
+  } })
 }
