@@ -28,6 +28,16 @@ const result = (status, state) => new Response(canonical({ status: state }), {
   status, headers: { ...safeHeaders, 'content-type': 'application/json' },
 })
 export const deny = () => result(403, 'denied')
+const ACK = canonical({ status: 'verified-ciphertext-handed-off' })
+const ackLength = encoder.encode(ACK).byteLength
+
+export function fixedAck() {
+  const body = encoder.encode(ACK)
+  return new Response(body, { status: 200, headers: {
+    ...safeHeaders, 'content-type': 'application/json', 'content-length': String(body.byteLength),
+  } })
+}
+
 
 async function read(message, limit, expected, signal) {
   const reader = message.body?.getReader()
@@ -116,9 +126,19 @@ export async function runtimeFetch(request, env, jwt = accessJWT, clock = nowSec
       'content-type', 'content-length', 'x-vault-ticket', 'x-vault-epoch', 'x-vault-sha256', 'x-vault-release-state',
     ]) if (h.has(name)) headers.set(name, h.get(name))
     const stub = env.VAULT_RELEASE_RELAY_STATE.getByName(c.instance)
-    return await stub.fetch(new Request(internal + (isControl ? '/connect' : '/upload'), {
+    const response = await stub.fetch(new Request(internal + (isControl ? '/connect' : '/upload'), {
       method: request.method, headers, body: request.body, duplex: 'half', signal: request.signal, redirect: 'error',
     }))
+    if (isControl) return response
+    const replyHeaders = response.headers
+    need(response.status === 200 && replyHeaders.get('content-type') === 'application/json' &&
+      replyHeaders.get('cache-control') === 'no-store' && replyHeaders.get('content-length') === String(ackLength) &&
+      !replyHeaders.has('transfer-encoding') && !replyHeaders.has('content-encoding'))
+    const bytes = await read(response, ackLength, ackLength, AbortSignal.any([request.signal, AbortSignal.timeout(1000)]))
+    need(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) === ACK)
+    // A service binding can present a streamed Response. Emit a fresh fixed-length
+    // body at the actual HTTP edge rather than forwarding that stream framing.
+    return fixedAck()
   } catch { return deny() }
 }
 
@@ -256,7 +276,7 @@ export class RelayState {
       slot.finish(new Response(bytes, { status: 200, headers: {
         ...safeHeaders, 'content-type': media, 'content-length': String(bytes.length), 'x-vault-sha256': actual,
       } }))
-      return result(200, 'verified-ciphertext-handed-off')
+      return fixedAck()
     } catch {
       bytes?.fill(0)
       slot.cancel()
