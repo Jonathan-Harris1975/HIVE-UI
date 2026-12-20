@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <title>On-device redaction · HIVE</title>
+  <link rel="stylesheet" href="device-redaction.css">
+  <script src="device-redaction.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>On-device redaction</h1>
+  <p>Paste an excerpt or open a plain-text file. This page has no upload or send action. Work stays in this tab; it isn’t saved by HIVE.</p>
+  <p><strong>Check the whole copy yourself.</strong> Masking catches common patterns, not every private detail. Remove names, addresses, private identifiers and credentials. Don’t use PDF, Word, images or scans here.</p>
+  <label for="source-file">Open a text file without uploading</label>
+  <input id="source-file" type="file" accept=".txt,.md,.csv,.json,text/plain,text/markdown,text/csv,application/json" disabled>
+  <label for="copy">Text on this device</label>
+  <textarea id="copy" rows="12" maxlength="131072" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" disabled></textarea>
+  <div class="buttons">
+    <button id="mask" type="button" disabled>Mask common patterns</button>
+    <button id="selection" type="button" disabled>Replace selected text</button>
+    <button id="clear" type="button" disabled>Clear this tab</button>
+  </div>
+  <section aria-label="Review">
+    <label class="review"><input id="review" type="checkbox" disabled> I’ve reviewed this exact copy and removed sensitive details.</label>
+    <button id="copy-reviewed" type="button" disabled>Copy reviewed text</button>
+    <p>For HIVE Redacted text analysis, keep the copy to 4,096 UTF-8 bytes. Paste only the reviewed copy into that separate mode. If analysis is disabled, don’t use ordinary Chat as a fallback.</p>
+    <p>Copied text goes to your device’s clipboard. Clear it there after use if your clipboard keeps a history.</p>
+  </section>
+  <p id="status" role="status" aria-live="polite">Loading the local editor…</p>
+  <noscript>JavaScript is required for the on-device editor. No text entry is enabled.</noscript>
+  <a href="/redacted-analysis" referrerpolicy="no-referrer">Open HIVE’s redacted analysis</a>
+</main>
+</body>
+</html>

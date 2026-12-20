@@ -58,6 +58,7 @@ export function RedactedAnalysisPage() {
       setPaidSelected(false)
       setPaidAvailable(false)
       setText('')
+      setBytes(0)
       setResult(null)
       setNotice(null)
       setAcknowledged(false)
@@ -83,6 +84,7 @@ export function RedactedAnalysisPage() {
     const trimmed = trimTextToBytes(next, redactedMaxTextBytes)
     setText(trimmed)
     setBytes(redactedBytes(trimmed))
+    setAcknowledged(false)
   }
 
   const canSubmit = paidSelected ? paidAvailable : status === 'ready'
@@ -167,6 +169,10 @@ export function RedactedAnalysisPage() {
             Remove personal information, private details and credentials before pasting. This tool accepts plain redacted text only.
             It has no file entry, follow-up chat or fallback model.
           </p>
+          <a href="/tools/device-redaction.html" target="_blank" rel="noopener noreferrer"
+            className="mt-3 inline-block text-sm text-cyan-200 underline underline-offset-2">
+            Redact text on this device
+          </a>
           {paidAvailable && <label className="mt-4 flex items-start gap-2 text-sm text-slate-200">
             <input type="checkbox" checked={paidSelected} disabled={busy} onChange={event => {
               setPaidSelected(event.target.checked)
