@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "hive-vault-owner-prerequisites",
+  "main": "prerequisites-worker.mjs",
+  "compatibility_date": "2026-12-20",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": { "VAULT_CANDIDATES_ENABLED": "false", "VAULT_IDENTITY_ENABLED": "false" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "VAULT_CANDIDATES", "class_name": "VaultCandidates" },
+      { "name": "VAULT_IDENTITY_LIFECYCLE", "class_name": "VaultIdentityLifecycle" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["VaultCandidates", "VaultIdentityLifecycle"] }]
+}
