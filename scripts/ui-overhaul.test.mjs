@@ -54,10 +54,10 @@ test('chat and operational cards expose native and announced interaction semanti
   const dialog = source('src/components/ConfirmDialog.tsx')
   assert.match(chat, /aria-label="Chat mode"/)
   assert.match(chat, /aria-label="Workflow preset"/)
-  assert.match(chat, /production-ready workflow/)
-  assert.match(chat, /evidence-first production incident engineer/)
-  assert.match(chat, /HIVE ecosystem operations lead/)
-  assert.match(chat, /Planning does not authorise execution/)
+  assert.match(chat, /value="redacted_analysis"/)
+  assert.match(chat, /navigate\('\/redacted-analysis'\)/)
+  assert.match(chat, /Restricted workspace status: Off/)
+  assert.doesNotMatch(chat, /const starters|submitMessage\(starter/)
   assert.match(chat, /role="alert"/)
   assert.doesNotMatch(ops, /role="button"/)
   assert.match(dialog, /aria-busy=\{busy\}/)
@@ -318,9 +318,9 @@ test('ecosystem navigation provides a direct mobile Communications entry and a c
 test('Communications remains within the same HIVE global shell and mobile navigation', () => {
   const shell = source('src/components/AppShell.tsx')
   assert.match(shell, /'\/communications': \{ title: 'Communications'/)
-  assert.ok(shell.includes("{pathname !== '/chat' && ("))
+  assert.match(shell, /aria-label="Quick navigation"/)
   assert.ok(shell.includes('<HeaderActions health={health}'))
-  assert.doesNotMatch(shell, /pathname !== '\/chat' && pathname !== '\/communications'/)
+  assert.doesNotMatch(shell, /pathname !== '\/chat' && \(\s*<nav/)
 })
 
 

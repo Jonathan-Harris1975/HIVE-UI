@@ -7,7 +7,6 @@ import {
   Paperclip,
   Plus,
   Send,
-  Sparkles,
   X,
 } from 'lucide-react'
 import {
@@ -18,7 +17,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useChat } from '../context/ChatContext'
 import { useInspector } from '../context/InspectorContext'
 import { apiFetch, chatWithFiles, streamChat } from '../lib/api'
@@ -35,6 +34,7 @@ import type {
 } from '../types/api'
 import { ChatMessage } from '../components/ChatMessage'
 import { ModelPicker } from '../components/ModelPicker'
+import { StatusBadge } from '../components/StatusBadge'
 
 const modeOptions: Array<{ value: ChatMode; label: string }> = [
   { value: 'auto', label: 'Auto route' },
@@ -43,65 +43,6 @@ const modeOptions: Array<{ value: ChatMode; label: string }> = [
   { value: 'code', label: 'Code' },
   { value: 'audit', label: 'Audit' },
   { value: 'file_analysis', label: 'File analysis' },
-]
-
-const starters: Array<{ category: string; description: string; mode: ChatMode; prompt: string }> = [
-  {
-    category: 'Operations',
-    description: 'Turn current evidence into a prioritised action queue',
-    mode: 'audit',
-    prompt: `Act as the HIVE ecosystem operations lead for my Jonathan Harris automation ecosystem.
-
-Review the evidence available in this conversation and any attached files. Cover HIVE, HIVE-UI, AIMS, RAMS, KDP/eBooks, podcast, social content, GitHub, Koyeb,
-Cloudflare R2/D1 and OpenRouter where relevant. Do not invent live status and do not imply that you inspected a system unless its evidence is present.
-
-Return:
-1. Current operational state: confirmed healthy, degraded, blocked and unknown.
-2. P0/P1/P2/P3 action queue, with the reason, dependency, evidence required and safest next action.
-3. Production risks, data-loss or missed-schedule risks, and cost/model-governance risks.
-4. A concise daily operator checklist and acceptance criteria for declaring each item complete.
-
-This is an evidence and planning pass. Keep it read-only: do not recommend merges, deployments, messages or schedule changes without an explicit approval gate.`
-  },
-  {
-    category: 'Debugging',
-    description: 'Trace the first causal failure and define a safe repair',
-    mode: 'code',
-    prompt: `Act as an evidence-first production incident engineer for my Jonathan Harris ecosystem.
-
-Investigate the failure described in this conversation and any attached code, logs, issue text or deployment evidence. Reconstruct the timeline, identify the first meaningful
-failure rather than later symptoms, and separate confirmed facts from inferences. Never guess missing configuration, credentials, provider behaviour or deployment state.
-
-Return:
-1. Incident summary and user/business impact.
-2. Evidence table: observation, source, confidence and implication.
-3. Most likely root cause, competing hypotheses and the smallest checks that distinguish them.
-4. Exact affected files, settings, services or workflow runs where visible.
-5. Minimal safe repair plan, tests, deployment checks, rollback plan and post-fix monitoring.
-6. Any action that would change external state, clearly marked as requiring approval.
-
-Default to read-only diagnosis. Do not claim the issue is fixed until a specific test or live verification proves it.`
-  },
-  {
-    category: 'Workflows',
-    description: 'Design an executable, review-gated ecosystem workflow',
-    mode: 'general',
-    prompt: `Design a genuinely production-ready workflow for the objective in this conversation, using the Jonathan Harris ecosystem context.
-
-The workflow may involve HIVE/HIVE-UI, AIMS, RAMS, KDP/eBooks, podcast, social content, GitHub, Koyeb, Cloudflare R2/D1 and OpenRouter. Do not produce a generic checklist.
-Make it executable by a solo operator with minimal intervention.
-
-Return:
-1. Objective, scope and explicit non-goals.
-2. Ordered stages with inputs, outputs, owner, dependency and completion evidence.
-3. Suitable model route for each LLM step, preferring the cheapest safe option and preserving quality; identify when Luna, Sonnet or Sol is justified.
-4. Cost controls, token limits, caching, retry limits, idempotency and duplicate-publication protection.
-5. Failure handling, quarantine, observability, alerts, recovery and rollback.
-6. Approval gates for every external or state-changing action.
-7. Acceptance tests, live smoke tests and ongoing health metrics.
-
-Separate what HIVE can do now from what requires an integration or implementation. Planning does not authorise execution.`
-  },
 ]
 
 function makeMessage(role: 'user' | 'assistant', content: string, pending = false): UiMessage {
@@ -165,6 +106,7 @@ export function ChatPage() {
     autoTitleConversation,
   } = useChat()
   const { setPayload, setOpen } = useInspector()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const attachedFile = searchParams.get('file')
   const attachedLane = searchParams.get('lane') || 'uploads'
@@ -413,8 +355,8 @@ export function ChatPage() {
     }
   }
 
-  async function submitMessage(value?: string, modeOverride: ChatMode = mode) {
-    const messageText = (value ?? prompt).trim()
+  async function submitMessage() {
+    const messageText = prompt.trim()
     if (!messageText || streaming) return
 
     const wasNewConversation = !currentConversationId
@@ -432,12 +374,12 @@ export function ChatPage() {
     abortRef.current = controller
     const payload: ChatRequestPayload = {
       message: messageText,
-      mode: modeOverride,
+      mode,
       model: model || null,
       conversation_id: currentConversationId,
       use_persisted_history: true,
       db_history_limit: 12,
-      max_tokens: maxTokensForRoute(modeOverride, hasAttachedFiles),
+      max_tokens: maxTokensForRoute(mode, hasAttachedFiles),
     }
 
     try {
@@ -568,32 +510,7 @@ export function ChatPage() {
               </div>
               <p className="mt-2 text-xs font-semibold uppercase tracking-[0.22em] text-cyan-300/80 sm:mt-5">Shared intelligence layer</p>
               <h2 className="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">What would you like to work on?</h2>
-              <p className="mt-2 max-w-xl text-sm leading-6 text-slate-400">Ask HIVE anything, or start with a common task.</p>
-              <div className="mt-6 grid w-full max-w-3xl gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {starters.map((starter) => (
-                  <button
-                    key={starter.category}
-                    type="button"
-                    onClick={() => {
-                      setMode(starter.mode)
-                      void submitMessage(starter.prompt, starter.mode)
-                    }}
-                    title={starter.prompt}
-                    aria-label={`${starter.category}: ${starter.description}`}
-                    className={
-                      'group flex min-h-24 flex-col items-start rounded-xl border border-[#31536b] bg-hive-raised ' +
-                      'px-4 py-3 text-left transition hover:border-cyan-300/25 hover:bg-cyan-300/[0.05] ' +
-                      'focus-visible:border-cyan-300/35'
-                    }
-                  >
-                    <span className="flex items-center gap-2 text-xs font-semibold text-slate-100">
-                      <Sparkles className="h-3.5 w-3.5 text-cyan-300/70" aria-hidden="true" />
-                      {starter.category}
-                    </span>
-                    <span className="mt-2 text-sm leading-5 text-hive-muted group-hover:text-slate-300">{starter.description}</span>
-                  </button>
-                ))}
-              </div>
+              <p className="mt-2 max-w-xl text-sm leading-6 text-slate-400">Write a message or choose a chat mode below.</p>
               <div className="mt-4 grid w-full max-w-sm grid-cols-2 gap-2 sm:flex sm:max-w-none sm:flex-wrap sm:justify-center">
                 <button
                   type="button"
@@ -650,15 +567,18 @@ export function ChatPage() {
         }
       >
         <form onSubmit={handleSubmit} aria-busy={streaming} className="mx-auto max-w-4xl">
-          <p className="mb-2 text-xs text-slate-400">
-            Chat drafts and analyses; it does not apply changes. Use redacted material and keep secrets out.{' '}
-            <Link to="/restricted-workspace" className="text-cyan-200 underline underline-offset-2">
-              Restricted workspace status
-            </Link>{' · '}
-            <Link to="/redacted-analysis" className="text-cyan-200 underline underline-offset-2">
-              Redacted text analysis
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-400">
+            <p>Draft and analyse without applying changes. Redact sensitive details and leave out credentials.</p>
+            <Link
+              to="/restricted-workspace"
+              aria-label="Restricted workspace status: Off"
+              className="inline-flex min-h-8 items-center gap-2 rounded-lg border border-white/10 px-2 text-slate-200 hover:border-cyan-300/40"
+            >
+              <StatusBadge status="blocked" label="Off" />
+              <span>Restricted workspace</span>
+              <span className="text-rose-200">Off</span>
             </Link>
-          </p>
+          </div>
           {hasAttachedFiles && (
             <p className="mb-2 text-xs text-amber-200">
               File answers use excerpts, not an exhaustive review. Ask section by section and check the sources.
@@ -737,16 +657,26 @@ export function ChatPage() {
                 </button>
               )}
             </div>
-            <div className="flex min-w-0 flex-nowrap items-center gap-1 border-t border-white/6 pt-2">
-              <label className="relative shrink-0">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1 border-t border-white/6 pt-2 sm:flex sm:flex-wrap">
+              <label className="relative min-w-0 sm:min-w-[7.5rem]">
                 <select
                   value={mode}
                   aria-label="Chat mode"
                   title="Chat mode"
-                  onChange={(event) => setMode(event.target.value as ChatMode)}
-                  className="h-9 max-w-[90px] appearance-none rounded-lg border border-white/8 bg-white/[0.035] pl-3 pr-8 text-xs text-slate-300 outline-none hover:bg-white/[0.055] sm:max-w-none"
+                  onChange={(event) => {
+                    const next = event.target.value
+                    if (next === 'redacted_analysis') {
+                      if (!streaming && !prompt.trim()) navigate('/redacted-analysis')
+                    } else if (modeOptions.some(option => option.value === next)) {
+                      setMode(next as ChatMode)
+                    }
+                  }}
+                  className="h-9 w-full appearance-none rounded-lg border border-white/8 bg-white/[0.035] pl-2 pr-6 text-xs text-slate-300 outline-none hover:bg-white/[0.055]"
                 >
                   {modeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  <option value="redacted_analysis" disabled={streaming || Boolean(prompt.trim())}>
+                    Redacted text analysis{prompt.trim() ? ' (clear draft first)' : streaming ? ' (generation running)' : ''}
+                  </option>
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               </label>
@@ -763,7 +693,7 @@ export function ChatPage() {
                 <Paperclip className="h-4 w-4" aria-hidden="true" />
               </Link>
               {hasAttachedFiles && workflowPresets.length > 0 && (
-                <label className="relative w-[190px] shrink-0 sm:w-[210px]">
+                <label className="relative col-span-3 w-full shrink-0 sm:w-[210px]">
                   <select
                     value={workflowPreset}
                     aria-label="Workflow preset"

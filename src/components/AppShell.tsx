@@ -41,7 +41,7 @@ const navigationGroups = [
     items: [
       { to: '/overview', label: 'Overview', icon: LayoutDashboard, routes: ['/overview'] },
       { to: '/communications', label: 'Communications', icon: RadioTower, routes: ['/communications'] },
-      { to: '/chat', label: 'Chat', icon: Bot, routes: ['/chat'] },
+      { to: '/chat', label: 'Chat', icon: Bot, routes: ['/chat', '/redacted-analysis', '/restricted-workspace'] },
       { to: '/files', label: 'Files', icon: Files, routes: ['/files'] },
       { to: '/repositories', label: 'Repositories', icon: FolderGit2, routes: ['/repositories', '/memory', '/intelligence'] },
     ],
@@ -701,20 +701,18 @@ export function AppShell() {
         <main id="hive-main-content" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto" tabIndex={-1}>
           <Outlet />
         </main>
-        {pathname !== '/chat' && (
-          <nav aria-label="Quick navigation" className="hive-mobile-nav lg:hidden">
-            {mobileDestinations.map(({ to, label, icon: Icon, routes }) => {
-              const shortLabel = to === '/communications' ? 'Comms' : to === '/repositories' ? 'Repos' : label
-              const accessibleLabel = shortLabel === label ? label : shortLabel + ' (' + label + ')'
-              return (
-                <Link key={to} to={to} aria-current={routes.includes(pathname) ? 'page' : undefined} aria-label={accessibleLabel}>
-                  <Icon className="h-5 w-5" aria-hidden="true" />
-                  <span>{shortLabel}</span>
-                </Link>
-              )
-            })}
-          </nav>
-        )}
+        <nav aria-label="Quick navigation" className="hive-mobile-nav lg:hidden">
+          {mobileDestinations.map(({ to, label, icon: Icon, routes }) => {
+            const shortLabel = to === '/communications' ? 'Comms' : to === '/repositories' ? 'Repos' : label
+            const accessibleLabel = shortLabel === label ? label : shortLabel + ' (' + label + ')'
+            return (
+              <Link key={to} to={to} aria-current={routes.includes(pathname) ? 'page' : undefined} aria-label={accessibleLabel}>
+                <Icon className="h-5 w-5" aria-hidden="true" />
+                <span>{shortLabel}</span>
+              </Link>
+            )
+          })}
+        </nav>
       </div>
 
       <InspectorPanel />
