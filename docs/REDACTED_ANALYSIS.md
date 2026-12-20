@@ -11,3 +11,16 @@ The versioned operator bridge contract is:
 - Fixed errors are disabled, unverified, invalid, secret_detected, quota_exhausted and processor_unavailable. Raw provider errors, response headers and redirects are never surfaced by the gateway.
 
 Activation is a separate operational change. Leave HIVE_REDACTED_ANALYSIS_ENABLED unset unless the exact HIVE operator routes, HIVE-to-AIMS private transport, provider free-only entitlement, fail-closed shared budget, and no-fallback/retention controls have been verified. Do not add another backend origin, expose a public AIMS processor route, reuse the HIVE gateway bearer for HIVE-to-AIMS traffic or install any model credential in HIVE-UI. If the private transport is absent or policy is uncertain, keep the feature off. This path is never for keys, unredacted files, or production traffic.
+
+## Paid zero-data-retention option
+
+The optional paid selection is scoped to one submission and resets immediately.
+It is hidden unless the gateway's separate
+`HIVE_REDACTED_ANALYSIS_PAID_ENABLED` runtime flag is exactly `true`. Leave that
+flag unset until the isolated private route and spend authority pass live
+acceptance. Availability only permits the operator to make the explicit
+selection, not to bypass server-side readiness or to claim the provider is live.
+The gateway supplies only the exact private HIVE operator contract. The HIVE
+relay and AIMS authority remain independently fail-closed. There is no fallback
+to paid processing, auto-retry, file access, chat history, or production
+publishing through HIVE. The US$1 monthly allowance uses existing credits only.

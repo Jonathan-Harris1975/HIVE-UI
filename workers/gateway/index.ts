@@ -50,6 +50,7 @@ interface Env {
   HIVE_API_FALLBACK_URLS?: string
   HIVE_API_TIMEOUT_MS?: string
   HIVE_REDACTED_ANALYSIS_ENABLED?: string
+  HIVE_REDACTED_ANALYSIS_PAID_ENABLED?: string
   AIMS_API_BASE_URL?: string
   AIMS_ADMIN_TOKEN?: string
   TEXTBEE_WEBHOOK_SECRET?: string
@@ -950,19 +951,20 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     const url = new URL(request.url)
     const prefix = redactedGatewayBase.slice(1) + '/'
     const action = path.slice(prefix.length)
-    if (decodedPath !== path || !path.startsWith(prefix) || url.search || (action !== 'readiness' && action !== 'analyse')) {
+    if (decodedPath !== path || !path.startsWith(prefix) || url.search
+      || (action !== 'readiness' && action !== 'analyse' && action !== 'paid/availability' && action !== 'paid/analyse')) {
       return errorResponse('redacted_path_denied', 'Unknown redacted analysis route.', 404, requestId)
     }
-    const method = action === 'readiness' ? 'GET' : 'POST'
+    const method = action === 'readiness' || action === 'paid/availability' ? 'GET' : 'POST'
     if (request.method !== method) {
       return errorResponse('method_not_allowed', 'Unsupported redacted analysis method.', 405, requestId, { allow: method })
     }
-    if (action === 'analyse' && request.headers.get('origin') !== url.origin) {
+    if (method === 'POST' && request.headers.get('origin') !== url.origin) {
       return errorResponse('cross_origin_denied', 'Same-origin analysis is required.', 403, requestId)
     }
+    const enabled = action.startsWith('paid/') ? env.HIVE_REDACTED_ANALYSIS_PAID_ENABLED : env.HIVE_REDACTED_ANALYSIS_ENABLED
     const response = await handleRedactedAnalysis(
-      request, action, env.HIVE_REDACTED_ANALYSIS_ENABLED, env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN,
-      backendTimeoutMs(env.HIVE_API_TIMEOUT_MS),
+      request, action, enabled, env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN, backendTimeoutMs(env.HIVE_API_TIMEOUT_MS),
     )
     return new Response(response.body, {
       status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId),

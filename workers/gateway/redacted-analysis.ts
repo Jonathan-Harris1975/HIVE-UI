@@ -1,5 +1,5 @@
 import {
-  redactedFailure, redactedGatewayBase, redactedInput, redactedMaxJsonBytes, redactedResult, redactedSchema,
+  paidRedactedAnalysePath, paidRedactedMode, redactedFailure, redactedGatewayBase, redactedInput, redactedMaxJsonBytes, redactedResult, redactedSchema,
   redactedTextIssue, verifiedRedactedReadiness, type RedactedReason,
 } from '../../shared/redacted-analysis'
 
@@ -14,7 +14,7 @@ function failure(reason: RedactedReason, status: number) {
   return json({ ok: false, reason }, status)
 }
 
-async function readSmallJson(message: Request | Response, maxBytes: number, signal: AbortSignal): Promise<unknown> {
+async function readSmallJson(message: Request | Response, maxBytes: number, signal: AbortSignal, canonical = false): Promise<unknown> {
   const contentLength = message.headers.get('content-length')
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(message.headers.get('content-type') || '')
     || message.headers.has('content-encoding')
@@ -26,14 +26,19 @@ async function readSmallJson(message: Request | Response, maxBytes: number, sign
   const reader = message.body.getReader()
   const abort = () => { void reader.cancel().catch(() => undefined) }
   signal.addEventListener('abort', abort, { once: true })
-  const text = new TextDecoder('utf-8', { fatal: true })
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: canonical })
   let bytes = 0
   let buffer = ''
   try {
     while (!signal.aborted) {
       const { done, value } = await reader.read()
       if (signal.aborted) return null
-      if (done) return JSON.parse(buffer + text.decode()) as unknown
+      if (done) {
+        const raw = buffer + text.decode()
+        const value = JSON.parse(raw) as unknown
+        if (canonical && (JSON.stringify(value) !== raw || (contentLength !== null && Number(contentLength) !== bytes))) return null
+        return value
+      }
       bytes += value.byteLength
       if (bytes > maxBytes) {
         abort()
@@ -91,10 +96,14 @@ async function hiveReadiness(target: HiveTarget, upstreamTimeoutMs: number): Pro
 }
 
 export async function handleRedactedAnalysis(
-  request: Request, action: 'readiness' | 'analyse', enabled: string | undefined,
+  request: Request, action: 'readiness' | 'analyse' | 'paid/availability' | 'paid/analyse', enabled: string | undefined,
   backend: string | undefined, adminToken: string | undefined, upstreamTimeoutMs: number,
 ): Promise<Response> {
   const target = enabled === 'true' ? hiveTarget(request, backend, adminToken) : null
+  if (action === 'paid/availability') {
+    // Only offers an explicit choice; AIMS still verifies live eligibility per POST.
+    return json({ available: target !== null, mode: paidRedactedMode })
+  }
   if (action === 'readiness') {
     const ready = target !== null && await hiveReadiness(target, upstreamTimeoutMs)
     return json({ enabled: ready, mode: ready ? 'redacted_only' : 'off',
@@ -102,19 +111,22 @@ export async function handleRedactedAnalysis(
   }
   if (!target) return failure('disabled', 503)
 
-  const body = await bounded<unknown>(3000, null, signal => readSmallJson(request, redactedMaxJsonBytes, signal))
-  const text = redactedInput(body)
+  const paid = action === 'paid/analyse'
+  const body = await bounded<unknown>(3000, null, signal => readSmallJson(request, redactedMaxJsonBytes, signal, paid))
+  const text = redactedInput(body, paid)
   if (text === null) return failure('invalid', 400)
   const issue = redactedTextIssue(text)
   if (issue !== null) return failure(issue, 400)
 
-  if (!await hiveReadiness(target, upstreamTimeoutMs)) return failure('unverified', 503)
+  if (!paid && !await hiveReadiness(target, upstreamTimeoutMs)) return failure('unverified', 503)
   return bounded(upstreamTimeoutMs, failure('processor_unavailable', 503), async signal => {
     // Exactly one analysis request. An uncertain outcome is not retried.
-    const response = await fetch(new URL(redactedGatewayBase + '/analyse', target.base).href, {
+    const path = paid ? paidRedactedAnalysePath : redactedGatewayBase + '/analyse'
+    const payload = { schema: redactedSchema, acknowledged: true, text, ...(paid ? { mode: paidRedactedMode } : {}) }
+    const response = await fetch(new URL(path, target.base).href, {
       method: 'POST', redirect: 'manual', signal, cache: 'no-store',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${target.bearer}` },
-      body: JSON.stringify({ schema: redactedSchema, acknowledged: true, text }),
+      body: JSON.stringify(payload),
     })
     if (![200, 400, 429, 503].includes(response.status) || signal.aborted) {
       void response.body?.cancel().catch(() => undefined)
