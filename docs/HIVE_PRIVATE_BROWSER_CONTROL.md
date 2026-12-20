@@ -9,6 +9,23 @@ confirmed it closed. The dashboard reported recording disabled and no files.
 The API response to Get Session did not attest both privacy flags. This is not
 a signed-in browser acceptance result. Tavily Search is a separate feature.
 
+## Live server transport proof (2026-12-20)
+
+A one-off diagnostic from the production HIVE runtime used the existing Koyeb
+secret to obtain a Browserbase session with a 60-second limit, no proxies or
+keep-alive, and recording, logging, and CAPTCHA solving disabled in the create
+request. The session returned the regional control endpoint from the provider's
+TLS-authenticated API. The diagnostic pinned that exact WSS origin and connected
+server-to-server without opening Live View or disclosing the endpoint URL.
+
+The fresh `about:blank` page blocked HTTP, HTTPS, WebSocket and file requests at
+the test page. The diagnostic loaded a fixed offline form, entered only a fake
+password, clicked the fixture's button, verified the synthetic success and field
+clearing, and checked that a PNG frame was available without storing or returning
+it. Browserbase reported release HTTP 200, terminal `COMPLETED`, and zero proxy
+bytes. This proves the synthetic transport, not containment of real sites or
+access through the HIVE Chat interface. The browser route is still disabled.
+
 ## Security contract
 
 The accompanying unregistered fixture exercises the real HIVE session verifier.
