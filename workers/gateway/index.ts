@@ -31,6 +31,7 @@ import {
 } from './security'
 import { isPrivilegedBrowserPath } from './proxy-policy'
 import { ownerApprovalOperation, ownerApprovalPage, ownerBrowserApproval, vaultOwnerPage, type VaultOwnerBrowserEnv } from './vault-owner-browser'
+import { ownerEntryReserved, vaultOwnerEntry, type VaultOwnerEntryEnv } from './vault-owner-entry'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
@@ -48,7 +49,8 @@ import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fix
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env extends VaultOwnerBrowserEnv {
+interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv {
+  HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?: string
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
   HIVE_UI_BUILD_BRANCH?: string
@@ -1399,6 +1401,17 @@ export default {
     ].includes(url.pathname)) {
       url.pathname = `/api${url.pathname}`
       return Response.redirect(url.toString(), 307)
+    }
+    if (ownerEntryReserved(url.pathname)) {
+      const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
+      const session = secret.length >= 24 ? await readSession(request, secret) : null
+      const separate = env.HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?.trim()
+      const continuation = separate && separate !== secret && separate !== env.HIVE_GITHUB_OAUTH_CLIENT_SECRET ? {
+        secret: separate, read: readCookie, seal: encryptGitHubOwnerToken, equal: secureStringEqual,
+        open: (value: string | null | undefined, scoped: string, purpose: string) =>
+          decryptGitHubOwnerToken(value ?? '', scoped, purpose),
+      } : undefined
+      return vaultOwnerEntry(request, env, session?.hive_owner ? session : null, continuation)
     }
     if (url.pathname === ownerApprovalPage) {
       const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
