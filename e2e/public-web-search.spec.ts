@@ -4,6 +4,7 @@ test('ordinary Chat has explicit public search, independent of drafts and the re
   test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL), 'Synthetic browser test only')
   await page.setViewportSize({ width: 360, height: 760 })
   const calls: unknown[] = []
+  const otherWrites: string[] = []
   let statusReads = 0
   await page.route('**/api/**', route => {
     const request = route.request()
@@ -19,6 +20,7 @@ test('ordinary Chat has explicit public search, independent of drafts and the re
         { title: 'Do not show', url: 'https://127.0.0.1/unsafe', snippet: 'No' },
       ] } })
     }
+    if (!['GET', 'HEAD'].includes(request.method())) otherWrites.push(path)
     return route.fulfill({ json: path.endsWith('/readiness')
       ? { schema: 'redacted-analysis/v1', enabled: false, mode: 'off', reason: 'disabled' }
       : { ok: true, authenticated: true, conversations: [], models: [], presets: [] } })
@@ -32,6 +34,9 @@ test('ordinary Chat has explicit public search, independent of drafts and the re
   await toggle.click()
   const query = page.getByRole('searchbox', { name: 'Public search query' })
   await expect(query).toHaveValue('')
+  const regionId = await page.getByRole('region', { name: 'Public web search' }).getAttribute('id')
+  expect(regionId).toBeTruthy()
+  await expect(toggle).toHaveAttribute('aria-controls', regionId!)
   expect(calls).toEqual([])
   await query.fill('private@example.com')
   await page.getByRole('button', { name: 'Run public search' }).click()
@@ -42,6 +47,8 @@ test('ordinary Chat has explicit public search, independent of drafts and the re
   await expect(page.getByRole('link', { name: 'Public sources' })).toHaveAttribute('href', 'https://www.gov.uk/public')
   await expect(page.getByRole('link', { name: 'Do not show' })).toHaveCount(0)
   expect(calls).toEqual([{ query: 'Public council information' }])
+  await query.fill('A different public query')
+  await expect(page.getByRole('link', { name: 'Public sources' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Close web search' }).click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(draft).toHaveValue('Keep this unsent ordinary draft')
@@ -49,4 +56,5 @@ test('ordinary Chat has explicit public search, independent of drafts and the re
   await expect(page).toHaveURL(/\/redacted-analysis$/)
   await expect(toggle).toHaveCount(0)
   expect(statusReads).toBe(1)
+  expect(otherWrites).toEqual([])
 })

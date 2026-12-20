@@ -6,7 +6,7 @@ import {
 } from '../../shared/public-web-search'
 import { ApiError, apiFetch } from '../lib/api'
 
-function SearchPanel({ onClose }: { onClose: () => void }) {
+function SearchPanel({ panelId, onClose }: { panelId: string; onClose: () => void }) {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<PublicSearchResult[] | null>(null)
@@ -50,7 +50,6 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
     } catch (caught) {
       if (controller.signal.aborted) return
       const status = caught instanceof ApiError ? caught.status : 0
-      if (status === 503) setAvailable(false)
       setError(status === 400 ? 'Use a public search phrase without private information.'
         : status === 429 ? 'The search allowance has been reached. No further search was sent.'
           : status === 503 ? 'Public search is currently unavailable.'
@@ -62,7 +61,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <section aria-label="Public web search" className="max-h-[38dvh] overflow-y-auto rounded-xl border border-white/10 bg-hive-panel p-3 text-sm">
+    <section id={panelId} aria-label="Public web search" className="max-h-[38dvh] overflow-y-auto rounded-xl border border-white/10 bg-hive-panel p-3 text-sm">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold text-white">Search the public web</h2>
         <button type="button" aria-label="Close web search" onClick={onClose}
@@ -81,7 +80,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
           <div className="flex flex-wrap items-center gap-2">
             <input type="search" aria-label="Public search query" aria-describedby={queryNotice}
               value={query} maxLength={webSearchMaxQuery} autoComplete="off" placeholder="Enter a public search phrase"
-              disabled={busy} onChange={event => setQuery(event.target.value)}
+              disabled={busy} onChange={event => { setQuery(event.target.value); setResults(null); setError('') }}
               className="min-h-10 min-w-[10rem] flex-1 rounded-lg border border-white/15 bg-hive-canvas px-3 text-sm text-white" />
             <button type="submit" disabled={busy || query.trim().length < 2}
               className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-cyan-300 px-3 font-medium text-slate-950 disabled:opacity-50">
@@ -112,13 +111,14 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
 export function PublicWebSearch() {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const panelId = useId()
   return (
     <div className="mx-auto mb-2 max-w-4xl space-y-2">
-      <button ref={trigger} type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
+      <button ref={trigger} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen(value => !value)}
         className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/10 px-2.5 text-xs text-slate-200 hover:border-cyan-300/40">
         <Globe className="h-4 w-4" aria-hidden="true" /> Search the web
       </button>
-      {open && <SearchPanel onClose={() => { setOpen(false); trigger.current?.focus() }} />}
+      {open && <SearchPanel panelId={panelId} onClose={() => { setOpen(false); trigger.current?.focus() }} />}
     </div>
   )
 }

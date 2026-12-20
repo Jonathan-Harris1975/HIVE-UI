@@ -54,8 +54,8 @@ export async function handlePublicWebSearch(
   }
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)])
   const query = status ? null : publicSearchInput(await readBoundedJson(request, webSearchMaxBody, signal))
-  if (!status && !query) return json({ ok: false, code: 'web_search_query_invalid' }, 400)
   if (signal.aborted) return status ? json({ available: false }) : json({ ok: false, code: 'web_search_unverified' }, 502)
+  if (!status && !query) return json({ ok: false, code: 'web_search_query_invalid' }, 400)
   try {
     const upstream = await fetch(new URL(webSearchPath + (status ? '/status' : ''), base).href, {
       method: status ? 'GET' : 'POST',

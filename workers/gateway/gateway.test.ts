@@ -840,11 +840,15 @@ test('public search sends only one canonical query to the existing primary and n
   } as Parameters<typeof gateway.fetch>[1]
   const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
     provider: 'Tavily', results: [
-      { title: 'Example report', url: 'https://www.gov.uk/example-report', snippet: 'Public source excerpt.' },
+      { title: 'Example report', url: 'https://www.gov.uk/example-report?tracking=fixture#section', snippet: 'Public source excerpt.' },
       { title: 'Private address', url: 'https://127.0.0.1/admin', snippet: 'Drop it' },
+      { title: 'Untrusted dynamic host', url: 'https://test-host.localtest.me/reference', snippet: '' },
       { title: 'Unsafe link', url: 'javascript:alert(1)', snippet: '' },
     ],
   })).mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://unapproved.example' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }))
+    .mockResolvedValueOnce(Response.json({ available: true }))
+    .mockResolvedValueOnce(new Response(null, { status: 500 }))
   const path = origin + '/api/v1/chat/web-search'
   for (const body of ['{"query":"public council website","files":[]}', '{"query":"a public report","query":"other text"}',
     '{"query":"private@example.com"}', JSON.stringify({ query: 'x'.repeat(1100) })]) {
@@ -858,9 +862,16 @@ test('public search sends only one canonical query to the existing primary and n
   ] })
   expect(success.headers.get('cache-control')).toContain('no-store')
   expect(upstream).toHaveBeenCalledWith('https://backend.example/v1/chat/web-search', expect.objectContaining({
-    body: '{"query":"public council website"}', redirect: 'manual',
+    body: '{"query":"public council website"}', redirect: 'manual', method: 'POST', cache: 'no-store',
+    headers: expect.objectContaining({ Authorization: 'Bearer test-only-admin-token' }),
   }))
   expect(Object.keys(upstream.mock.calls[0]?.[1]?.headers ?? {}).sort()).toEqual(['Accept', 'Authorization', 'Content-Type'])
   expect((await run()).status).toBe(502)
-  expect(upstream).toHaveBeenCalledTimes(2)
+  const limit = await run()
+  expect(limit.status).toBe(429)
+  expect(await limit.json()).toMatchObject({ code: 'web_search_limit' })
+  const getStatus = () => gateway.fetch(new Request(path + '/status', { headers }), env)
+  expect(await (await getStatus()).json()).toEqual({ available: true })
+  expect(await (await getStatus()).json()).toEqual({ available: false })
+  expect(upstream).toHaveBeenCalledTimes(5)
 })

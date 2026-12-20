@@ -31,9 +31,9 @@ function publicSearchUrl(raw: unknown): string | null {
     if (url.protocol !== 'https:' || url.username || url.password || url.port
       || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)
       || /(?:^|\.)(?:localhost|local|localdomain|lan|home|internal|invalid|test|example|onion|arpa)$/.test(host)) return null
-    for (const name of url.searchParams.keys()) {
-      if (/token|secret|signature|credential|api[-_]?key|password/i.test(name)) return null
-    }
+    if (/(?:^|\.)(?:nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me|127-0-0-1\.org|localhost\.run)$/.test(host)) return null
+    url.search = ''
+    url.hash = ''
     return url.href
   } catch {
     return null
