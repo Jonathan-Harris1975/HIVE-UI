@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { afterEach, expect, test, vi } from 'vitest'
 import gateway from './index'
 import {
@@ -664,6 +666,27 @@ test('privilege policy preserves ordinary UI and evidence routes', () => {
   expect(isPrivilegedBrowserPath('v1/system/ops-events/nested', 'DELETE')).toBe(true)
 })
 
+
+test('redaction assets allow only the reviewed editor script on both HTML URLs', async () => {
+  const html = await readFile('public/tools/device-redaction.html', 'utf8')
+  const source = await readFile('public/tools/device-redaction.js')
+  const expected = 'sha256-' + createHash('sha256').update(source).digest('base64')
+  expect(html).toContain(`integrity="${expected}"`)
+  expect(html).toContain(`script-src '${expected}'`)
+  const env = {
+    ASSETS: { fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }) },
+  } as Parameters<typeof gateway.fetch>[1]
+  for (const path of ['/tools/device-redaction.html', '/tools/device-redaction']) {
+    const response = await gateway.fetch(new Request('https://hive.example' + path), env)
+    const policy = response.headers.get('content-security-policy')
+    expect(response.status).toBe(200)
+    expect(policy).toContain(`script-src '${expected}';`)
+    expect(policy).not.toContain("script-src 'self'")
+    expect(policy).toContain("connect-src 'none'")
+    expect(policy).toContain("form-action 'none'")
+    expect(response.headers.get('cache-control')).toContain('no-transform')
+  }
+})
 
 test('health exposes the complete source SHA and retains the legacy short commit', async () => {
   const { HIVE_UI_BUILD_SHA } = await import('./build-meta')

@@ -1266,7 +1266,7 @@ function handleHealth(request: Request, env: Env): Response {
 
 function secureAssetResponse(response: Response, isDeviceRedaction: boolean): Response {
   const headers = new Headers(response.headers)
-  headers.set('cache-control', response.headers.get('cache-control') || 'no-store, max-age=0')
+  headers.set('cache-control', isDeviceRedaction ? 'no-store, max-age=0, no-transform' : response.headers.get('cache-control') || 'no-store, max-age=0')
   headers.set('cross-origin-opener-policy', 'same-origin')
   headers.set('cross-origin-resource-policy', 'same-origin')
   headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()')
@@ -1281,7 +1281,7 @@ function secureAssetResponse(response: Response, isDeviceRedaction: boolean): Re
     headers.set(
       'content-security-policy',
       isDeviceRedaction
-        ? "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'"
+        ? "default-src 'none'; script-src 'sha256-cFRZpPfcmHIKeESgB7R2kERkIfQY7OmfOasU51ikbzg='; script-src-attr 'none'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'"
         : [
         "default-src 'self';",
         "script-src 'self';",
@@ -1324,7 +1324,9 @@ async function serveAssets(request: Request, env: Env): Promise<Response> {
       response = await env.ASSETS.fetch(new Request(url.toString(), request))
     }
   }
-  return secureAssetResponse(response, new URL(request.url).pathname === '/tools/device-redaction.html')
+  const pathname = new URL(request.url).pathname
+  const isDeviceRedaction = /^\/tools\/device-redaction(?:\.html)?\/?$/.test(pathname)
+  return secureAssetResponse(response, isDeviceRedaction)
 }
 
 export class LoginRateLimiter {
