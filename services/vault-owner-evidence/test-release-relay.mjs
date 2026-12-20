@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { generateKeyPair, SignJWT } from 'jose'
-import { verifyAccessJwt } from './delivery-access.mjs'
+import { verifyAccessJwt } from './access-jwt.mjs'
+import { verifyAccessJwt as legacyVerifier } from './delivery-access.mjs'
 import { canonical, control, durableDispatch, evidenceUrl, internal, ownerFetch, ownerUrl, RelayState, runtimeFetch, upload } from './release-relay.mjs'
 
 const at = 1_800_000_000
@@ -168,6 +169,7 @@ test('opaque SQLite admission is atomic, hard bounded and retires only expired p
 
 
 test('the production pinned JWT verifier rejects modifying the signature under the same claimed service', async () => {
+  assert.equal(legacyVerifier, verifyAccessJwt)
   const { privateKey, publicKey } = await generateKeyPair('RS256')
   const token = await new SignJWT({ type: 'app', common_name: service, sub: '' })
     .setProtectedHeader({ alg: 'RS256' })

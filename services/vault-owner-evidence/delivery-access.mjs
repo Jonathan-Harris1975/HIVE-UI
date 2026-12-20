@@ -1,4 +1,6 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { createRemoteJWKSet } from 'jose'
+import { verifyAccessJwt } from './access-jwt.mjs'
+export { verifyAccessJwt } from './access-jwt.mjs'
 import { exact, decode } from './owner-evidence.mjs'
 
 const receiver = 'https://vault-approval-evidence.internal/v1/owner-delivery-evidence/consume'
@@ -62,13 +64,6 @@ async function readJson(message, max, canonical = true) {
 async function actualJWT(assertion, { issuer, audience }) {
   const keys = createRemoteJWKSet(new URL('/cdn-cgi/access/certs', issuer), { timeoutDuration: 4000, cooldownDuration: 5000 })
   return verifyAccessJwt(assertion, { issuer, audience }, keys)
-}
-
-export async function verifyAccessJwt(assertion, { issuer, audience }, keySet) {
-  const { payload } = await jwtVerify(assertion, keySet, {
-    issuer, audience, algorithms: ['RS256'], requiredClaims: ['exp', 'iat', 'sub', 'common_name', 'type'],
-  })
-  return payload
 }
 
 function config(env) {
