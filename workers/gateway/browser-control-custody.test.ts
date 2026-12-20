@@ -16,7 +16,7 @@ async function fixture() {
   let now = initial
   const gateway = createPrivateBrowserFixture(secret, () => now)
   const issue = async (owner = true, idle = 120) => (
-    await createSessionToken(secret, 300, idle, owner, true, initial)
+    await createSessionToken(secret, 300, idle, false, true, initial, owner)
   ).token
   const own = await issue()
   function request(path: string, raw = '{}', token: string | null = own, origin = host, method = 'POST', extra = {}) {

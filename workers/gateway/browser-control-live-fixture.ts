@@ -20,7 +20,7 @@ export class PrivateBrowserTest {
     if (request.url !== fixtureInternalRevoke) return this.control(request)
     if (request.method !== 'POST' || this.secret.length < 24) return new Response(null, { status: 403 })
     const session = await verifySessionToken(readCookie(request, SESSION_COOKIE_NAME), this.secret, Math.floor(Date.now() / 1000), true)
-    if (!session?.hive_owner) return new Response(null, { status: 403 })
+    if (session?.browser_fixture_operator !== true) return new Response(null, { status: 403 })
     this.control.revoke(session.sid, session.exp)
     return new Response(null, { status: 204 })
   }

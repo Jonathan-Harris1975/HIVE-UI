@@ -1,7 +1,7 @@
 import { expect, test, vi, afterEach } from 'vitest'
 import gateway from './index'
 import { PrivateBrowserTest } from './browser-control-live-fixture'
-import { createSessionToken, sessionCookie } from './security'
+import { createSessionToken, sessionCookie, verifySessionToken } from './security'
 
 const secret = 'test-private-browser-gateway-secret'
 const origin = 'https://hive.jonathan-harris.online'
@@ -18,9 +18,9 @@ async function setup(enabled = true) {
     HIVE_PRIVATE_BROWSER_TEST_ENABLED: enabled ? 'true' : 'false',
     PRIVATE_BROWSER_TEST: { idFromName: vi.fn(), get: () => ({ fetch: stub }) },
   } as unknown as Parameters<typeof gateway.fetch>[1]
-  const owner = (await createSessionToken(secret, 3600, 1800, true, false)).token
-  const anotherOwner = (await createSessionToken(secret, 3600, 1800, true, false)).token
-  const notOwner = (await createSessionToken(secret, 3600, 1800, false, false)).token
+  const owner = (await createSessionToken(secret, 3600, 1800, false, false, undefined, true)).token
+  const anotherOwner = (await createSessionToken(secret, 3600, 1800, false, false, undefined, true)).token
+  const notOwner = (await createSessionToken(secret, 3600, 1800, true, true)).token
   const req = (path: string, token: string | null = owner, body?: string, source = origin) =>
     gateway.fetch(new Request(origin + path, {
       method: body === undefined ? 'GET' : 'POST',
@@ -63,4 +63,30 @@ test('default off, authentication and route boundaries remain closed', async () 
   expect((await t.req(root + '/open?extra=1', t.owner, '{}')).status).toBe(404)
   expect((await t.req('/api/%70rivate-browser-fixture/open', t.owner, '{}')).status).toBe(404)
   expect(t.stub).not.toHaveBeenCalled()
+})
+
+test('real UI-key login grants fixture access without claiming HIVE lifecycle ownership', async () => {
+  const object = new PrivateBrowserTest({} as DurableObjectState, envType)
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ ready: true })).mockResolvedValueOnce(Response.json({ status: 'healthy' }))
+  const env = {
+    ...envType,
+    HIVE_PRIVATE_BROWSER_TEST_ENABLED: 'true',
+    HIVE_UI_ACCESS_KEY: 'fixture-ui-test-access',
+    KOYEB_TOKEN: 'fixture-koyeb-test-access',
+    KOYEB_SERVICE_ID_AIMS: 'fixture-aims-test-id',
+    LOGIN_RATE_LIMITER: { idFromName: () => 'fixture', get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }) },
+    PRIVATE_BROWSER_TEST: { idFromName: () => 'fixture', get: () => ({ fetch: (r: Request) => object.fetch(r) }) },
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  const login = await gateway.fetch(new Request(origin + '/api/auth/login', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ access_key: 'fixture-ui-test-access' }),
+  }), env)
+  expect(login.status).toBe(200)
+  const cookie = login.headers.get('set-cookie')?.split(';')[0]
+  expect(cookie).toBeTruthy()
+  const saved = cookie!.split('=')[1]
+  const payload = await verifySessionToken(saved, secret)
+  expect(payload).toMatchObject({ hive_owner: false, aims_owner: false, browser_fixture_operator: true })
+  const status = await gateway.fetch(new Request(origin + root + '/status', { headers: { cookie: cookie! } }), env)
+  expect(await status.json()).toEqual({ available: true })
 })

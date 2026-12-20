@@ -98,7 +98,7 @@ export function createPrivateBrowserFixture(
     if (signingSecret.trim().length < 24) return reply(503, { error: 'unavailable' })
     const session = await verifySessionToken(readCookie(request, SESSION_COOKIE_NAME), signingSecret, now())
     if (!session) return reply(401, { error: 'sign_in' })
-    if (!session.hive_owner) return reply(403, { error: 'owner_required' })
+    if (session.browser_fixture_operator !== true) return reply(403, { error: 'owner_required' })
     const raw = await decodeFixtureBody(request)
     const at = now()
     for (const [id, expiry] of revoked) if (at >= expiry) revoked.delete(id)
