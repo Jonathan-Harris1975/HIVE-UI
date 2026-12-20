@@ -43,8 +43,8 @@ export function ownerEntryReserved(path: string) {
   const decoded = path.replace(/%2f/ig, '/')
   let clean = decoded
   try { clean = decodeURIComponent(decoded) } catch { /* still reserve known namespace */ }
-  return /^\/(?:api\/v1\/)?vault-(?:enrollment|identity)(?:[\/%]|$)/i.test(clean.replace(/\/{2,}/g, '/'))
-    || /^\/(?:api\/v1\/)?vault-(?:enrollment|identity)(?:[\/%]|$)/i.test(decoded)
+  return /^\/(?:api\/v1\/)?vault-(?:enrollment|identity)(?:[/%]|$)/i.test(clean.replace(/\/{2,}/g, '/'))
+    || /^\/(?:api\/v1\/)?vault-(?:enrollment|identity)(?:[/%]|$)/i.test(decoded)
 }
 function config(env: VaultOwnerEntryEnv, kind: 'candidate' | 'identity', continuity?: VaultContinuation) {
   if (!validOrigin(env.HIVE_VAULT_ENTRY_ORIGIN) || !valid(numericOwner,env.HIVE_VAULT_ENTRY_OWNER_ID)) return false
