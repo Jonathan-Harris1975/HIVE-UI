@@ -42,6 +42,9 @@ import { redactedGatewayBase } from '../../shared/redacted-analysis'
 import { handleRedactedAnalysis } from './redacted-analysis'
 import { handlePublicWebSearch } from './public-web-search'
 import { webSearchPath } from '../../shared/public-web-search'
+import { decodeFixtureBody, fixtureRoot } from './browser-control-custody'
+import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fixture'
+export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
 interface Env {
@@ -52,6 +55,8 @@ interface Env {
   HIVE_API_FALLBACK_URLS?: string
   HIVE_API_TIMEOUT_MS?: string
   HIVE_WEB_SEARCH_ENABLED?: string
+  HIVE_PRIVATE_BROWSER_TEST_ENABLED?: string
+  PRIVATE_BROWSER_TEST?: DurableObjectNamespace
   HIVE_REDACTED_ANALYSIS_ENABLED?: string
   HIVE_REDACTED_ANALYSIS_PAID_ENABLED?: string
   AIMS_API_BASE_URL?: string
@@ -779,13 +784,21 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       return errorResponse('cross_origin_denied', 'Cross-origin logout requests are not allowed.', 403, requestId)
     }
     const session = await readSessionForLogout(request, sessionSecret)
+    const testStub = session?.hive_owner ? browserTestStub(env) : undefined
+    let browserTestRelease = 'not-configured'
+    if (testStub) {
+      try {
+        const stopped = await testStub.fetch(fixtureInternalRevoke, { method: 'POST', headers: { cookie: browserTestCookie(request) } })
+        browserTestRelease = stopped.status === 204 ? 'closed' : 'unconfirmed'
+      } catch { browserTestRelease = 'unconfirmed' }
+    }
     const releases = await releaseSessionServices(env, session, requestId)
     const logoutHeaders = new Headers({ 'x-hive-auth-state': 'signed-out' })
     logoutHeaders.append('set-cookie', clearSessionCookie())
     logoutHeaders.append('set-cookie', clearGitHubOwnerTokenCookie())
     logoutHeaders.append('set-cookie', clearGitHubOAuthStateCookie())
     return jsonResponse(
-      { ok: true, authenticated: false, hive_release: releases.hive, aims_release: releases.aims },
+      { ok: true, authenticated: false, hive_release: releases.hive, aims_release: releases.aims, browser_test_release: browserTestRelease },
       200,
       requestId,
       logoutHeaders,
@@ -895,12 +908,51 @@ function buildResponseHeaders(upstreamHeaders: Headers, requestId: string): Head
   return hardenHeaders(headers, requestId)
 }
 
+function browserTestStub(env: Env) {
+  const binding = env.PRIVATE_BROWSER_TEST
+  return binding?.get(binding.idFromName('hive-operator-browser-fixture-v1'))
+}
+
+function browserTestCookie(request: Request): string {
+  return `${SESSION_COOKIE_NAME}=${readCookie(request, SESSION_COOKIE_NAME)}`
+}
+
+async function routeBrowserTest(request: Request, env: Env, requestId: string): Promise<Response> {
+  const url = new URL(request.url)
+  const status = url.pathname === fixtureRoot + '/status'
+  if (url.origin !== fixtureOrigin || url.search || ![fixtureRoot + '/open', fixtureRoot + '/action', fixtureRoot + '/status'].includes(url.pathname))
+    return errorResponse('browser_test_not_found', 'Unknown browser test route.', 404, requestId)
+  if (request.method !== (status ? 'GET' : 'POST')) return errorResponse('method_not_allowed', 'Unsupported browser test method.', 405, requestId)
+  if (!isSameOriginRequest(request) || (!status && request.headers.get('origin') !== fixtureOrigin)) {
+    return errorResponse('cross_origin_denied', 'Same-origin browser testing is required.', 403, requestId)
+  }
+  const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
+  const session = secret.length >= 24 ? await readSession(request, secret) : null
+  if (!session) return errorResponse('ui_session_invalid', 'Sign in to use the browser test.', 401, requestId)
+  const stub = env.HIVE_PRIVATE_BROWSER_TEST_ENABLED === 'true' && session.hive_owner ? browserTestStub(env) : undefined
+  if (!stub) return status ? jsonResponse({ available: false }, 200, requestId) : errorResponse('browser_test_off', 'The operator browser test is off.', 503, requestId)
+  if (status) return jsonResponse({ available: true }, 200, requestId)
+  try {
+    const value = await decodeFixtureBody(request)
+    if (value === null) return errorResponse('browser_test_invalid', 'Invalid browser test request.', 400, requestId)
+    const headers = { origin: fixtureOrigin, cookie: browserTestCookie(request), 'content-type': 'application/json' }
+    const res = await stub.fetch(new Request(request.url, { method: 'POST', headers, body: JSON.stringify(value), signal: request.signal }))
+    return new Response(res.body, { status: res.status, headers: hardenHeaders(new Headers(res.headers), requestId) })
+  } catch {
+    return errorResponse('browser_test_unavailable', 'The synthetic browser test could not be reached.', 503, requestId)
+  }
+}
+
 async function handleApi(request: Request, env: Env, path: string): Promise<Response> {
   const requestId = getRequestId(request)
 
   if (path === 'auth/comms-handoff') return handleCommsHandoff(request, env, requestId)
   if (path === 'auth/comms-identity') return handleCommsIdentity(request, env, requestId)
   if (path.startsWith('auth/')) return handleAuth(request, env, path, requestId)
+  // This reserved namespace must never proxy unknown or encoded versions.
+  let testPath = ''
+  try { testPath = decodeURIComponent(new URL(request.url).pathname).toLowerCase() } catch { /* handled below */ }
+  if (testPath === fixtureRoot || testPath.startsWith(fixtureRoot + '/')) return routeBrowserTest(request, env, requestId)
 
   if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
     return errorResponse('method_not_allowed', 'This HTTP method is not supported by the HIVE proxy.', 405, requestId)

@@ -69,3 +69,11 @@ class_name = "NotificationPushHub"
 [[migrations]]
 tag = "notification-push-hub-v1"
 new_sqlite_classes = ["NotificationPushHub"]
+
+[[durable_objects.bindings]]
+name = "PRIVATE_BROWSER_TEST"
+class_name = "PrivateBrowserTest"
+
+[[migrations]]
+tag = "private-browser-test-v1"
+new_sqlite_classes = ["PrivateBrowserTest"]
