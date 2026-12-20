@@ -39,6 +39,7 @@ import type {
 import { ChatMessage } from '../components/ChatMessage'
 import { ModelPicker } from '../components/ModelPicker'
 import { StatusBadge } from '../components/StatusBadge'
+import { PublicWebSearch } from '../components/PublicWebSearch'
 
 const modeOptions: Array<{ value: ChatMode; label: string }> = [
   { value: 'auto', label: 'Auto route' },
@@ -582,6 +583,7 @@ export function ChatPage() {
           "sm:pb-[max(12px,env(safe-area-inset-bottom))] sm:pt-3"
         }
       >
+        {!hasAttachedFiles && mode !== 'file_analysis' && !streaming && <PublicWebSearch />}
         <form onSubmit={handleSubmit} aria-busy={streaming} className="mx-auto max-w-4xl">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-400">
             <p>Draft and analyse without applying changes. Redact sensitive details and leave out credentials.</p>
