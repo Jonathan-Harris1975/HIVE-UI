@@ -665,6 +665,22 @@ test('privilege policy preserves ordinary UI and evidence routes', () => {
 })
 
 
+test('redaction assets allow only the reviewed editor script on both HTML URLs', async () => {
+  const env = {
+    ASSETS: { fetch: async () => new Response('<html></html>', { headers: { 'content-type': 'text/html' } }) },
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  for (const path of ['/tools/device-redaction.html', '/tools/device-redaction']) {
+    const response = await gateway.fetch(new Request('https://hive.example' + path), env)
+    const policy = response.headers.get('content-security-policy')
+    expect(response.status).toBe(200)
+    expect(policy).toMatch(/script-src 'sha256-[A-Za-z0-9+/]{43}=';/)
+    expect(policy).not.toContain("script-src 'self'")
+    expect(policy).toContain("connect-src 'none'")
+    expect(policy).toContain("form-action 'none'")
+    expect(response.headers.get('cache-control')).toContain('no-transform')
+  }
+})
+
 test('health exposes the complete source SHA and retains the legacy short commit', async () => {
   const { HIVE_UI_BUILD_SHA } = await import('./build-meta')
   const configuredSha = '0123456789abcdef0123456789abcdef01234567'

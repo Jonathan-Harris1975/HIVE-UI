@@ -7,7 +7,10 @@ test('redacts a local file without a request, validates the copy and clears the 
   const response = await page.goto('/tools/device-redaction.html')
   expect(response?.ok()).toBeTruthy()
   if (process.env.HIVE_UI_E2E_BASE_URL) {
-    expect(response?.headers()['content-security-policy']).toContain("connect-src 'none'")
+    const policy = response?.headers()['content-security-policy']
+    expect(policy).toContain("connect-src 'none'")
+    expect(policy).toContain("script-src 'sha256-")
+    expect(policy).not.toContain("script-src 'self'")
   }
   const field = page.getByRole('textbox', { name: 'Text on this device' })
   await expect(field).toBeEnabled()
@@ -38,8 +41,9 @@ test('redacts a local file without a request, validates the copy and clears the 
   expect(blocked).toBe(true)
   await page.getByRole('button', { name: 'Clear this tab' }).click()
   await expect(field).toHaveValue('')
-  expect(baseRequests.map(url => new URL(url).pathname).sort())
-    .toEqual(['/tools/device-redaction.css', '/tools/device-redaction.html', '/tools/device-redaction.js'])
+  const paths = baseRequests.map(url => new URL(url).pathname)
+  expect(paths).toEqual(expect.arrayContaining(['/tools/device-redaction.html', '/tools/device-redaction.js', '/tools/device-redaction.css']))
+  expect(paths.every(path => /^\/tools\/device-redaction(?:\.(?:html|js|css))?$/.test(path))).toBe(true)
 })
 
 test('rejects binary files, clears source on reload, and never adds chat history', async ({ page }) => {
@@ -53,4 +57,22 @@ test('rejects binary files, clears source on reload, and never adds chat history
   expect(stored).not.toContain('Dummy content')
   await page.reload()
   await expect(field).toHaveValue('')
+})
+
+test('a same-origin script injected into HTML cannot execute or fetch', async ({ page }) => {
+  test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL), 'Synthetic local HTML injection')
+  let observed = false
+  await page.route('**/tools/untrusted-test-script.js', route => {
+    observed = true
+    return route.fulfill({ contentType: 'application/javascript', body: "document.title = 'Unexpected'" })
+  })
+  await page.route('**/tools/device-redaction.html', async route => {
+    const response = await route.fetch()
+    const body = (await response.text()).replace('</head>', '<script src="untrusted-test-script.js"></script></head>')
+    await route.fulfill({ response, body })
+  })
+  await page.goto('/tools/device-redaction.html')
+  await expect(page.getByRole('textbox', { name: 'Text on this device' })).toBeEnabled()
+  await expect(page).toHaveTitle('On-device redaction · HIVE')
+  expect(observed).toBe(false)
 })

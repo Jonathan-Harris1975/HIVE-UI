@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
@@ -50,4 +51,13 @@ test('Operational alert deletion updates the inbox without a full page refresh',
   const deletion = page.slice(page.indexOf('const deleteOpsEvents'), page.indexOf('const previewDatabaseReset'))
   assert.match(deletion, /setOpsEvents\(\(current\)/)
   assert.doesNotMatch(deletion, /await loadOps\(\)/)
+})
+
+test('redaction policies and script tag pin the actual editor source', () => {
+  const expected = 'sha256-' + createHash('sha256').update(source('public/tools/device-redaction.js')).digest('base64')
+  const editor = source('public/tools/device-redaction.html')
+  const gateway = source('workers/gateway/index.ts')
+  assert.ok(editor.includes(`integrity="${expected}"`))
+  assert.ok(editor.includes(`script-src '${expected}';`))
+  assert.ok(gateway.includes(`script-src '${expected}';`))
 })
