@@ -107,3 +107,10 @@ Separate read-only provider smoke test: the genuine GitHub sign-in page
 rendered with scripts disabled and only GET requests to approved origins and
 asset classes, four requests were blocked, and Browserbase confirmed cleanup.
 That was not a sign-in and is not exercised by this panel.
+
+The synthetic panel entitlement is explicit and is set only on successful
+HIVE UI access-key login. The existing lifecycle flag is unrelated: it is
+false in normal logins by design. The deploy does not grant any extra backend,
+GitHub or AIMS access. Previously issued sessions need to sign in again to
+acquire the synthetic-test entitlement. Normal Chat and credential custody
+are unchanged.

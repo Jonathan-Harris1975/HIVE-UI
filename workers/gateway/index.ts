@@ -614,6 +614,8 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       idleTimeoutSeconds,
       false,
       aimsLifecycle.owner,
+      Math.floor(Date.now() / 1000),
+      true,
     )
     return jsonResponse(
       {
@@ -784,7 +786,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       return errorResponse('cross_origin_denied', 'Cross-origin logout requests are not allowed.', 403, requestId)
     }
     const session = await readSessionForLogout(request, sessionSecret)
-    const testStub = session?.hive_owner ? browserTestStub(env) : undefined
+    const testStub = session?.browser_fixture_operator === true ? browserTestStub(env) : undefined
     let browserTestRelease = 'not-configured'
     if (testStub) {
       try {
@@ -929,7 +931,7 @@ async function routeBrowserTest(request: Request, env: Env, requestId: string): 
   const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
   const session = secret.length >= 24 ? await readSession(request, secret) : null
   if (!session) return errorResponse('ui_session_invalid', 'Sign in to use the browser test.', 401, requestId)
-  const stub = env.HIVE_PRIVATE_BROWSER_TEST_ENABLED === 'true' && session.hive_owner ? browserTestStub(env) : undefined
+  const stub = env.HIVE_PRIVATE_BROWSER_TEST_ENABLED === 'true' && session.browser_fixture_operator === true ? browserTestStub(env) : undefined
   if (!stub) return status ? jsonResponse({ available: false }, 200, requestId) : errorResponse('browser_test_off', 'The operator browser test is off.', 503, requestId)
   if (status) return jsonResponse({ available: true }, 200, requestId)
   try {

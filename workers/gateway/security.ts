@@ -14,6 +14,8 @@ export interface SessionPayload {
   idle_exp: number
   hive_owner: boolean
   aims_owner: boolean
+  // Set only after the configured UI access key passes the login flow.
+  browser_fixture_operator?: true
 }
 
 export interface GitHubOAuthStatePayload {
@@ -171,6 +173,7 @@ export async function createSessionToken(
   hiveOwner = false,
   aimsOwner = false,
   nowSeconds = Math.floor(Date.now() / 1000),
+  browserFixtureOperator = false,
 ): Promise<{ token: string; payload: SessionPayload }> {
   const nonce = crypto.getRandomValues(new Uint8Array(18))
   const payload: SessionPayload = {
@@ -181,6 +184,7 @@ export async function createSessionToken(
     idle_exp: Math.min(nowSeconds + ttlSeconds, nowSeconds + idleTimeoutSeconds),
     hive_owner: hiveOwner,
     aims_owner: aimsOwner,
+    ...(browserFixtureOperator ? { browser_fixture_operator: true as const } : {}),
   }
   const payloadPart = base64UrlEncode(encoder.encode(JSON.stringify(payload)))
   const signaturePart = base64UrlEncode(await hmac(secret, payloadPart))
@@ -217,6 +221,7 @@ export async function verifySessionToken(
       || typeof parsed.sid !== 'string'
       || typeof parsed.hive_owner !== 'boolean'
       || typeof parsed.aims_owner !== 'boolean'
+      || (parsed.browser_fixture_operator !== undefined && parsed.browser_fixture_operator !== true)
     ) {
       return null
     }
