@@ -1,0 +1,40 @@
+name: Selkies offline fixture smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/selkies-fixture-smoke.yml'
+      - 'tests/fixtures/selkies/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selkies-fixture-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fixture:
+    name: Offline Docker smoke
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Test offline harness contracts
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          python3 -B -m unittest discover -s tests/fixtures/selkies -v
+
+      - name: Preload the pinned image
+        run: |
+          timeout 240 docker pull docker.io/linuxserver/chromium@sha256:9a0ba085234aa7e61d614f4dbe3e2b1be23e3a05160bff7b8eb0b1013436200b
+
+      - name: Check offline boundary, viewer authentication and teardown
+        run: timeout -s TERM -k 45 120 python3 -B tests/fixtures/selkies/run.py --smoke
