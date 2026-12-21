@@ -29,6 +29,15 @@ binding. The Docker source is the same immutable OCI index used in the
 `node --test tests/fixtures/cloudflare-selkies/probe.test.mjs` exercises the
 safety contract without starting a container.
 
+The isolated build check uses the explicitly pinned Wrangler 4.176.0 and checks
+only bundling/configuration; it does not upload an image or validate the real
+runtime. From the repository root, the equivalent local preparation is:
+
+```sh
+npm exec --yes --package=wrangler@4.176.0 --   wrangler deploy --config tests/fixtures/cloudflare-selkies/wrangler.toml --dry-run
+docker build --platform=linux/amd64 --network=none   --file tests/fixtures/cloudflare-selkies/Dockerfile tests/fixtures
+```
+
 Do not deploy or flip the checked-in default. For the separately approved
 compatibility run, first review the image and plan, then stage the isolated
 Worker using the repo's existing Wrangler flow and a new private invoker. Stage
