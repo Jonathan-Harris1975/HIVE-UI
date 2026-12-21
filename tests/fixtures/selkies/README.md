@@ -20,4 +20,6 @@ python3 tests/fixtures/selkies/run.py
 4. Press Ctrl+C; the viewer should disconnect and the terminal should confirm container removal. Start again and verify the input is empty, the result is initially collapsed, and the previous viewer credential no longer works. Test only the loopback viewer; do not add external URLs.
 5. Without Docker, run `python3 -B -m unittest discover -s tests/fixtures/selkies -p 'test_*.py' -v`. These are safety-contract tests, **not** a substitute for steps 1–4.
 
+The PR workflow also runs an interactive acceptance check: two fresh containers, fixed dummy input through the Selkies viewer, a streamed click result, and no old state or credential accepted by the second session. The browser checks in-memory pixel markers from the offline document and does not retain screenshots or traces. This is not a real-site sign-in test.
+
 Do not add a proxy, public route, HIVE session binding, or allowlisted external sites to this fixture. A separate release needs independently verified browser/host isolation, no public or shareable control path, fail-closed network policy including background traffic, HIVE identity binding and revocation, plus a predictable cost. See [Selkies hardening](https://docs.linuxserver.io/selkies/user-guide/security/) for the upstream controls used here.

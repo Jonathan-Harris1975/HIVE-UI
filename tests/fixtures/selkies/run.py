@@ -172,7 +172,7 @@ def wait_for_auth(port, password):
     raise RuntimeError("The isolated Selkies viewer did not start within 60 seconds")
 
 
-def run(smoke=False):
+def run(smoke=False, viewer_test=None):
     if not shutil.which(DOCKER[0]):
         raise RuntimeError("Local Linux Docker is required; no container was started")
     # No automatic registry calls. The operator preloads the pinned image.
@@ -197,7 +197,9 @@ def run(smoke=False):
             started = True
             wait_for_auth(port, password)
             print("PASS: no container network except loopback; viewer denies anonymous and permits fixture-only auth", flush=True)
-            if not smoke:
+            if viewer_test is not None:
+                viewer_test(origin, password)
+            elif not smoke:
                 print(f"{origin}/\nUser: {AUTH_USER}\nOne-time dummy password: {password}\n"
                       f"Use only the built-in fixture. Press Ctrl+C to close, or it closes after {MAX_AGE_SECONDS // 60} minutes.", flush=True)
                 threading.Event().wait(MAX_AGE_SECONDS)

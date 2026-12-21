@@ -18,7 +18,7 @@ jobs:
     name: Offline Docker smoke
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 13
     steps:
       - name: Check out the exact PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,5 +36,15 @@ jobs:
         run: |
           timeout 240 docker pull docker.io/linuxserver/chromium@sha256:9a0ba085234aa7e61d614f4dbe3e2b1be23e3a05160bff7b8eb0b1013436200b
 
-      - name: Check offline boundary, viewer authentication and teardown
-        run: timeout -s TERM -k 45 120 python3 -B tests/fixtures/selkies/run.py --smoke
+      - name: Set up repository-pinned Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.node-version'
+
+      - name: Install locked Playwright and runner browser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install --with-deps chromium
+
+      - name: Exercise rendered input, click and clean restart through the offline viewer
+        run: timeout -s TERM -k 45 260 python3 -B tests/fixtures/selkies/test_viewer_e2e.py
