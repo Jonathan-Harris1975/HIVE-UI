@@ -6,7 +6,7 @@ export const fixtureInternalRevoke = fixtureOrigin + fixtureRoot + '/internal-re
 type FixtureEnv = { HIVE_UI_SESSION_SECRET?: string }
 
 // This binding is internal only. Restarting the object drops all synthetic
-// leases; it has no disk or vendor access, and never opens Browserbase.
+// leases; it has no disk access and never opens an external site.
 export class PrivateBrowserTest {
   private readonly secret: string
   private readonly control: ReturnType<typeof createPrivateBrowserFixture>

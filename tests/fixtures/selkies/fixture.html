@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<style>
+body { font: 22px system-ui; margin: 40px; }
+input, summary { box-sizing: border-box; display: block; min-height: 56px; width: 430px; margin: 12px 0 24px; color: white; border: 0; cursor: pointer; }
+input { font: inherit; padding: 12px; background: rgb(210, 20, 20); }
+input:valid:not(:placeholder-shown) { background: rgb(20, 210, 20); color: black; }
+summary { padding: 12px; background: rgb(20, 20, 210); }
+details[open] summary { background: rgb(210, 20, 210); }
+</style>
+<title>HIVE Synthetic Browser Fixture</title>
+<h1>HIVE Synthetic Browser Fixture</h1>
+<p>Offline only. Do not enter a real username, password or personal data.</p>
+<label>Dummy input (type SYNTHETIC-721)
+  <input type="text" required pattern="SYNTHETIC-721" placeholder="Dummy text only" autocomplete="off" spellcheck="false">
+</label>
+<details>
+  <summary>Reveal fixture result</summary>
+  <p>SELKIES-FIXTURE-721</p>
+</details>
