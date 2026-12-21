@@ -56,7 +56,7 @@ export function PrivateBrowserTest() {
       const status = error instanceof ApiError ? error.status : 0
       if ([401, 404, 503].includes(status)) setLease(null)
       setNotice(status === 409 ? 'A browser test is already open, or this action is out of date. Wait for the current test to end.'
-        : 'The browser test could not be confirmed. Nothing was sent to GitHub.')
+        : 'The browser test could not be confirmed. This test does not open external sites.')
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -72,7 +72,7 @@ export function PrivateBrowserTest() {
       </button>
       {lease && (
         <section id={panelId} aria-label="Private browser test" aria-busy={busy} className="rounded-lg border border-white/10 bg-hive-panel p-3 text-sm text-white">
-          <p className="mb-2 text-xs text-slate-300">Simulation only. Nothing goes to GitHub, Browserbase, or the chat model. No credentials are needed.</p>
+          <p className="mb-2 text-xs text-slate-300">Simulation only. No external site or chat model is used. No credentials are needed.</p>
           <p role="status" className="mb-2">{lease.view.title}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={() => { void run(lease.view.action) }}
