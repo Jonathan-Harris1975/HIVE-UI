@@ -1,11 +1,13 @@
 import { Check, Copy } from 'lucide-react'
-import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, Children, isValidElement, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import remarkGfm from 'remark-gfm'
 
 function CodeBlock({ className, children }: { className?: string; children?: ReactNode }) {
   const [copied, setCopied] = useState('Copy')
+  const [expanded, setExpanded] = useState(true)
+  const codeId = useId()
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
   const code = useRef<HTMLElement>(null)
@@ -20,18 +22,21 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
   return (
     <div className="my-4 overflow-hidden rounded-xl border border-white/10 bg-hive-code">
       <div className="flex items-center justify-between border-b border-white/10 px-3 py-2 text-xs uppercase tracking-[0.15em] text-slate-400">
-        <span>{language}</span>
+        <button type="button" aria-expanded={expanded} aria-controls={codeId}
+          className="min-h-11 text-left text-slate-300 hover:text-cyan-200" onClick={() => setExpanded(value => !value)}>
+          {expanded ? 'Collapse' : 'Expand'} {language} code
+        </button>
         <button type="button" onClick={copyCode} className="flex items-center gap-1.5 text-slate-400 hover:text-cyan-200">
           {copied === 'Copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
           <span role={copied === 'Copy' ? undefined : 'status'}>{copied}</span>
         </button>
       </div>
-      <pre className="overflow-x-auto p-4 text-[13px] leading-6"><code ref={code} className={className}>{children}</code></pre>
+      <pre id={codeId} hidden={!expanded} className="overflow-x-auto p-4 text-[13px] leading-6"><code ref={code} className={className}>{children}</code></pre>
     </div>
   )
 }
 
-export function MarkdownMessage({ content }: { content: string }) {
+export const MarkdownMessage = memo(function MarkdownMessage({ content }: { content: string }) {
   return (
     <div className="prose-hive">
       <ReactMarkdown
@@ -68,4 +73,4 @@ export function MarkdownMessage({ content }: { content: string }) {
       </ReactMarkdown>
     </div>
   )
-}
+})

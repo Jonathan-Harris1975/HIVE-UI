@@ -41,7 +41,8 @@ describe('HIVE Elements audio notifications', () => {
     notifyNewHIVEEvents([{ event_id: 'routine', event_type: 'ci_failed', severity: 'warning' }])
     expect(play).not.toHaveBeenCalled()
     const review = { event_id: 'review-1', event_type: 'review_required', severity: 'warning', details: { requires_action: true } }
-    notifyNewHIVEEvents([review])
+    localStorage.setItem('hive-notification-seen-v1', 'null')
+    notifyNewHIVEEvents([review, review])
     notifyNewHIVEEvents([review])
     expect(play).toHaveBeenCalledTimes(1)
     acknowledgeHIVENotification('review-2')

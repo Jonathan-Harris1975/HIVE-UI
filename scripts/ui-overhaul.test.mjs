@@ -357,3 +357,31 @@ test('chat keeps one visible restricted state and avoids fixed composer offsets'
   assert.match(chat, /<PrivateBrowserExcerpt/)
   assert.match(chat, /<PublicWebSearch/)
 })
+
+test('workspace search ranks direct pages and searches only the provided metadata', async () => {
+  const { searchWorkspace } = await import('../src/lib/workspace-search.ts')
+  const items = [
+    { to: '/ops', label: 'Operations' },
+    { to: '/chat', label: 'Synthetic review', kind: 'Conversation', conversationId: 'chat-1', keywords: 'code model' },
+    { to: '/ops#review', label: 'Needs my review', kind: 'Report', keywords: 'maintenance operations' },
+  ]
+  assert.deepEqual(searchWorkspace(items, '').map(item => item.to), ['/ops'])
+  assert.equal(searchWorkspace(items, 'MODEL synthetic')[0].conversationId, 'chat-1')
+  assert.deepEqual(searchWorkspace(items, 'operations').map(item => item.to), ['/ops', '/ops#review'])
+  assert.equal(searchWorkspace(items, 'unavailable message body').length, 0)
+})
+
+test('conversation grouping preserves pins, exact date order, unknown dates and one row per entry', async () => {
+  const { groupConversations } = await import('../src/lib/workspace-search.ts')
+  const conversations = [
+    { id: 'older', updated_at: '2026-12-20T10:00:00Z' },
+    { id: 'unknown' },
+    { id: 'newer', updated_at: '2026-12-22T12:00:00Z' },
+  ]
+  const groups = groupConversations(conversations, ['older', 'missing'])
+  assert.equal(groups[0][0], 'Pinned')
+  assert.equal(groups[0][1][0].id, 'older')
+  assert.equal(groups[1][1][0].id, 'newer')
+  assert.equal(groups[2][0], 'Date unavailable')
+  assert.equal(groups.flatMap(([, rows]) => rows).length, conversations.length)
+})

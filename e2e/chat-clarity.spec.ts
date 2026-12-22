@@ -52,3 +52,39 @@ test('compact chat keeps the restricted status visible once with descriptive ind
   await expect(page.getByRole('textbox', { name: 'Message HIVE' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible()
 })
+
+test('workspace search opens existing conversations and shares pins across navigation', async ({ page }) => {
+  test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL), 'Synthetic browser test only')
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const conversations = [
+    { id: 'fixture-chat', title: 'Synthetic saved conversation', updated_at: '2026-12-20T10:00:00Z' },
+    { id: 'fixture-fail', title: 'Synthetic unavailable conversation', updated_at: '2026-12-19T10:00:00Z' },
+  ]
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/v1/db/conversations/fixture-fail') return route.fulfill({ status: 503, json: { error: 'Unavailable' } })
+    if (path === '/api/v1/db/conversations/fixture-chat') {
+      return route.fulfill({ json: { ok: true, messages: [{ id: 'saved', role: 'user', content: 'Synthetic saved message' }] } })
+    }
+    return route.fulfill({ json: { ok: true, authenticated: true, conversations, models: [], presets: [] } })
+  })
+  await page.goto('/overview')
+  await page.getByRole('button', { name: 'Open command palette' }).click()
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  await palette.getByRole('combobox', { name: 'Search workspace' }).fill('Synthetic saved')
+  await palette.getByRole('option', { name: /Synthetic saved conversation/ }).click()
+  await expect(page).toHaveURL(/\/chat$/)
+  await expect(page.getByText('Synthetic saved message')).toBeVisible()
+  const saved = page.getByRole('button', { name: /Synthetic saved conversation/ })
+  await saved.locator('..').getByRole('button', { name: 'Pin conversation' }).click()
+  await expect(page.getByRole('region', { name: 'Pinned' }).getByRole('button', { name: /Synthetic saved conversation/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Open command palette' }).click()
+  await palette.getByRole('combobox', { name: 'Search workspace' }).fill('Synthetic unavailable')
+  await palette.getByRole('option', { name: /Synthetic unavailable conversation/ }).click()
+  await expect(palette.getByRole('alert')).toContainText('Could not open that item')
+  await palette.getByRole('button', { name: 'Close command palette' }).click()
+  await expect(page.getByText('Synthetic saved message')).toBeVisible()
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Overview' }).click()
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Chat' }).click()
+  await expect(page.getByRole('region', { name: 'Pinned' })).toBeVisible()
+})

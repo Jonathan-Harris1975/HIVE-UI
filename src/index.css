@@ -443,3 +443,13 @@ input::placeholder, textarea::placeholder { opacity: 1; }
 
 /* The restricted workspace link already presents a visible state label. */
 .hive-restricted-lamp .hive-signal-description { display: none; }
+
+/* Exception-first overview: keep supporting evidence accessible without crowding decisions. */
+.hive-exceptions { border-inline-start: 3px solid var(--color-hive-accent); }
+.hive-exception-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-hive-accent-strong); text-decoration: underline; text-underline-offset: 3px; }
+.hive-service-disclosure { align-self: start; }
+.hive-service-disclosure summary { overflow-wrap: anywhere; }
+.hive-service-disclosure:not([open]) { padding-block: 8px; }
+.hive-alert-list li > div { overflow-wrap: anywhere; }
+
+@media (max-width: 479px) { .hive-exception-link { font-size: .8rem; } }
