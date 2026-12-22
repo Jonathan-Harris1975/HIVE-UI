@@ -1,0 +1,58 @@
+name: Cloudflare Selkies offline build
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cloudflare-selkies-offline.yml'
+      - 'tests/fixtures/cloudflare-selkies/**'
+      - 'tests/fixtures/selkies/fixture.html'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-selkies-offline-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Credential-free dry-run and image build
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out exact PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Use repository-pinned Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.node-version'
+
+      - name: Run offline contracts
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          node --test tests/fixtures/cloudflare-selkies/probe.test.mjs
+
+      - name: Validate and bundle the unrouted Worker with pinned Wrangler
+        run: |
+          set -euo pipefail
+          env -i PATH="$PATH" HOME="$HOME" CI=1 WRANGLER_SEND_METRICS=false \
+            npm exec --yes --package=wrangler@4.176.0 -- wrangler deploy \
+            --config tests/fixtures/cloudflare-selkies/wrangler.toml --dry-run \
+            --outdir "$RUNNER_TEMP/selkies-worker-dry-run"
+
+      - name: Build the pinned amd64 image without running a container
+        run: |
+          set -euo pipefail
+          timeout 240 docker build --platform=linux/amd64 --network=none \
+            --file tests/fixtures/cloudflare-selkies/Dockerfile \
+            --iidfile "$RUNNER_TEMP/selkies-offline-image-id" tests/fixtures
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$(cat "$RUNNER_TEMP/selkies-offline-image-id")")" = "linux/amd64"
+
+      - name: Verify the real non-root boot without network or published ports
+        run: timeout -s TERM -k 10 80 bash tests/fixtures/cloudflare-selkies/docker-smoke.sh "$RUNNER_TEMP/selkies-offline-image-id"
