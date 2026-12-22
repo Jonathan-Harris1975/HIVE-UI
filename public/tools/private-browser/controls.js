@@ -8,6 +8,127 @@
   const keys = document.querySelector('#keys')
   const status = document.querySelector('#status')
   const encoder = new TextEncoder()
+  const form = document.querySelector('#address-form')
+  const address = document.querySelector('#address')
+  const navigate = document.querySelector('#navigate')
+  const save = document.querySelector('#save')
+  const deviceLink = document.querySelector('#device-link')
+  const feedback = document.querySelector('#address-status')
+  const savedSites = document.querySelector('#saved-sites')
+  const bookKey = 'hive:private-browser:urls:v1'
+  const bookLimit = 20
+  let navigating = false
+
+  function validAddress(text) {
+    const raw = text.trim()
+    if (!raw || encoder.encode(raw).length > 512 || Array.from(raw).some(char => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127) || raw.includes('\\')) return null
+    try {
+      const candidate = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : 'https://' + raw
+      const u = new URL(candidate)
+      if (u.protocol !== 'https:' || u.username || u.password || u.port) return null
+      if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(u.hostname)) return null
+      if (/(?:^|\.)(?:localhost|local|internal|test|invalid|onion|example|home|corp|lan)$/.test(u.hostname)) return null
+      return encoder.encode(u.href).length <= 512 ? u : null
+    } catch { return null }
+  }
+  const approved = u => u?.hostname === 'github.com'
+  function bookmark(u) {
+    const copy = new URL(u.href)
+    copy.search = ''
+    copy.hash = ''
+    return copy.href
+  }
+  function readBook() {
+    try {
+      const list = JSON.parse(localStorage.getItem(bookKey) || '[]')
+      if (!Array.isArray(list)) return []
+      return [...new Set(list.slice(0, bookLimit).flatMap(raw => {
+        if (typeof raw !== 'string') return []
+        const url = validAddress(raw)
+        return url ? [bookmark(url)] : []
+      }))]
+    } catch { return [] }
+  }
+  function refreshBook() {
+    const list = readBook()
+    savedSites.replaceChildren()
+    if (!list.length) {
+      const li = document.createElement('li')
+      li.textContent = 'No saved sites.'
+      savedSites.append(li)
+      return
+    }
+    for (const url of list) {
+      const li = document.createElement('li')
+      const use = document.createElement('button')
+      use.type = 'button'
+      use.textContent = url
+      use.addEventListener('click', () => { address.value = url; refreshAddress(); address.focus() })
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.textContent = 'Remove'
+      remove.setAttribute('aria-label', 'Remove ' + url)
+      remove.addEventListener('click', () => {
+        try {
+          localStorage.setItem(bookKey, JSON.stringify(readBook().filter(value => value !== url)))
+          refreshBook()
+          feedback.textContent = 'Saved site removed.'
+        } catch { feedback.textContent = 'The saved site could not be removed on this device.' }
+      })
+      li.append(use, remove)
+      savedSites.append(li)
+    }
+  }
+  function refreshAddress() {
+    const u = validAddress(address.value)
+    navigate.disabled = !active || navigating || !approved(u)
+    save.disabled = !u
+    deviceLink.hidden = !u || approved(u)
+    if (u && !approved(u)) deviceLink.href = u.href
+    else deviceLink.removeAttribute('href')
+  }
+  address.addEventListener('input', () => {
+    refreshAddress()
+    feedback.textContent = ''
+  })
+  save.addEventListener('click', () => {
+    const u = validAddress(address.value)
+    if (!u) return
+    const saved = bookmark(u)
+    try {
+      localStorage.setItem(bookKey, JSON.stringify([saved, ...readBook().filter(value => value !== saved)].slice(0, bookLimit)))
+      refreshBook()
+      feedback.textContent = (u.search || u.hash) ? 'Saved without the query string or fragment.' : 'Site saved on this device.'
+    } catch { feedback.textContent = 'This device did not allow the site to be saved.' }
+  })
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    const u = validAddress(address.value)
+    if (!active || !approved(u) || navigating) return
+    if (pending) { feedback.textContent = 'Wait for the current browser action to finish.'; return }
+    navigating = true
+    // Stop polling until the remote navigation completes. The old screen
+    // should not remain interactive while a different page is loading.
+    const epoch = ++version
+    frames?.abort()
+    screen.removeAttribute('src')
+    if (image) URL.revokeObjectURL(image)
+    image = ''
+    refreshAddress()
+    feedback.textContent = 'Opening ' + u.hostname + ' in the private browser…'
+    try {
+      const r = await request('navigate', { url: u.href }, AbortSignal.timeout(15500))
+      if (active && epoch === version) feedback.textContent = r.ok ? 'Address opened in the private browser.' : 'The private browser could not open that address.'
+    } catch {
+      if (active && epoch === version) feedback.textContent = 'The navigation result could not be confirmed.'
+    } finally {
+      if (epoch === version) {
+        navigating = false
+        refreshAddress()
+        if (active) void showFrames(version)
+      }
+    }
+  })
   const allowed = new Set(['Enter','Backspace','Delete','Tab','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'])
   let active = false, image = '', pending = 0, frames, version = 0
   let actions = Promise.resolve()
@@ -20,6 +141,8 @@
   function hide() {
     active = false
     ++version
+    navigating = false
+    refreshAddress()
     frames?.abort()
     keys.value = ''
     panel.hidden = true
@@ -58,7 +181,7 @@
     }
   }
   function input(value) {
-    if (!active) return
+    if (!active || navigating) return
     if (pending >= 16) { end('The connection could not keep up. The controls stopped.'); return }
     const epoch = version
     ++pending
@@ -113,6 +236,7 @@
       if (!r.ok) { note(r.status === 409 ? 'A private browser session is already open.' : 'The private browser could not be opened.'); return }
       active = true
       panel.hidden = false
+      refreshAddress()
       note('Private browser open. Tap the remote page to focus a field.')
       close.focus()
       void showFrames(++version)
@@ -125,6 +249,8 @@
     hide()
     void request('close', {}, undefined, true).catch(() => {})
   })
+  refreshBook()
+  refreshAddress()
   void request('status', undefined, AbortSignal.timeout(6000)).then(async r => {
     if (r.status === 401) { note('Sign in to HIVE to use the private browser.'); return }
     if (!r.ok || (await r.json()).available !== true) { note('Private browsing is off.'); return }

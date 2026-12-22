@@ -40,3 +40,14 @@ This covers a GitHub-only browser. Other websites and third-party sign-in
 providers are unavailable unless reviewed and explicitly added. A real
 GitHub login, passkey or MFA flow requires the owner to complete it; the
 service does not store or input the owner's credentials for them.
+
+
+### Address bar and bookmarks
+
+Private navigation accepts a canonical HTTPS URL on `github.com` only.
+The gateway and Chromium runner both verify that origin before navigation;
+other sites are still denied by the private transport. A public HTTPS URL
+can be opened in the device's normal browser instead, with no remote-session
+cookies or credentials transferred. The device link uses no referrer or
+opener access. Saved addresses stay on that device, without query strings
+or fragments. The viewer doesn't save passwords or cookies.

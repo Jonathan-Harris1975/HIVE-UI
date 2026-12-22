@@ -5,3 +5,5 @@ button:disabled{opacity:.58}a{color:#a5f3fc}img{display:block;width:100%;aspect-
 img:not([src]){visibility:hidden}section{padding:.5rem 0}.row{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:.65rem 0}
 label{display:block}input{max-width:100%;width:18rem}p{color:#d1d8e3}button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #67e8f9;outline-offset:2px}
 [hidden]{display:none!important}
+
+#address{width:min(100%,38rem)}#saved-sites{padding-left:1.2rem}#saved-sites li{margin:.4rem 0;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}#saved-sites li button{overflow-wrap:anywhere;max-width:100%}#device-link{min-height:44px;display:inline-flex;align-items:center}h2{font-size:1rem;margin-bottom:0.25rem}
