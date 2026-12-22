@@ -8,6 +8,12 @@
   const actualSize = document.querySelector('#actual-size')
   const zoomHint = document.querySelector('#zoom-hint')
   const keys = document.querySelector('#keys')
+  const pickExcerpt = document.querySelector('#pick-excerpt')
+  const excerptReview = document.querySelector('#excerpt-review')
+  const excerptText = document.querySelector('#excerpt-text')
+  const shareExcerpt = document.querySelector('#share-excerpt')
+  let selectingExcerpt = false, readingExcerpt = false
+  let excerptChannel, excerptTimer
   const status = document.querySelector('#status')
   const scope = document.querySelector('#browser-scope')
   const signIn = document.querySelector('#sign-in')
@@ -88,7 +94,7 @@
   }
   function refreshAddress() {
     const u = validAddress(address.value)
-    navigate.disabled = !available || opening || closing || navigating || sizing || !approved(u)
+    navigate.disabled = !available || opening || closing || navigating || sizing || readingExcerpt || !approved(u)
     save.disabled = !u
     const onDevice = available && u && !approved(u)
     deviceLink.hidden = !onDevice
@@ -125,10 +131,11 @@
   form.addEventListener('submit', async event => {
     event.preventDefault()
     const u = validAddress(address.value)
-    if (!available || opening || closing || !approved(u) || navigating || sizing) return
+    if (!available || opening || closing || !approved(u) || navigating || sizing || readingExcerpt) return
     if (!active && !await start()) return
     if (pending) { feedback.textContent = 'Wait for the current browser action to finish.'; return }
     navigating = true
+    clearExcerpt()
     // Stop polling until the remote navigation completes. The old screen
     // should not remain interactive while a different page is loading.
     const epoch = ++version
@@ -163,6 +170,7 @@
   })
   function hide() {
     active = false
+    clearExcerpt()
     clearTimeout(resizeTimer)
     ++version
     navigating = false
@@ -224,7 +232,7 @@
     }
   }
   function input(value) {
-    if (!active || navigating || sizing) return
+    if (!active || navigating || sizing || readingExcerpt) return
     if (pending >= 16) { end('The connection could not keep up. The controls stopped.'); return }
     const epoch = version
     ++pending
@@ -245,8 +253,72 @@
     const y = Math.floor((event.clientY - rect.top) * frameHeight / rect.height)
     return x >= 0 && x < frameWidth && y >= 0 && y < frameHeight ? { x, y } : null
   }
+  function clearExcerpt() {
+    selectingExcerpt = false
+    pickExcerpt.setAttribute('aria-pressed','false')
+    excerptReview.hidden = true
+    excerptText.value = ''
+    clearTimeout(excerptTimer)
+    excerptChannel?.close()
+    excerptChannel = null
+  }
+  pickExcerpt.addEventListener('click', () => {
+    selectingExcerpt = !selectingExcerpt
+    pickExcerpt.setAttribute('aria-pressed', String(selectingExcerpt))
+    note(selectingExcerpt ? 'Tap a paragraph, heading or list item to review it. This tap won’t click the website.' : '')
+  })
+  async function reviewExcerpt(where) {
+    selectingExcerpt = false
+    pickExcerpt.setAttribute('aria-pressed','false')
+    if (!active || navigating || pending || sizing || readingExcerpt) { note('Wait for the current page action to finish.'); return }
+    readingExcerpt = true
+    const epoch = ++version
+    frames?.abort()
+    refreshAddress()
+    try {
+      const r = await request('excerpt', where, AbortSignal.timeout(14800))
+      if (!active || epoch !== version) return
+      if (r.status === 401) { signInRequired(); return }
+      const result = r.ok ? await r.json() : null
+      if (!active || epoch !== version) return
+      if (!result || typeof result.text !== 'string' || encoder.encode(result.text).length > 1800) {
+        note('No shareable paragraph was found. Try a heading or another paragraph.');
+        return
+      }
+      excerptText.value = result.text
+      excerptReview.hidden = false
+      note('Review the excerpt before sharing.')
+      excerptText.focus()
+    } catch { if (active && epoch === version) note('The excerpt could not be read.') }
+    finally {
+      readingExcerpt = false
+      refreshAddress()
+      if (active && epoch === version) void showFrames(version)
+    }
+  }
+  document.querySelector('#discard-excerpt').addEventListener('click', () => { clearExcerpt(); note('Excerpt discarded.') })
+  shareExcerpt.addEventListener('click', () => {
+    if (!active || excerptReview.hidden || excerptChannel) return
+    const text = excerptText.value.trim()
+    if (!text || encoder.encode(text).length > 1800) { note('Enter a shorter redacted excerpt.'); return }
+    // Broadcast only after a click, to a one-use, same-origin inbox. The address holds only the random ticket.
+    const ticket = crypto.randomUUID()
+    excerptChannel = new BroadcastChannel('hive-browser-excerpt:' + ticket)
+    excerptChannel.onmessage = event => {
+      if (event.data === 'request') excerptChannel?.postMessage({ text })
+      if (event.data === 'received') { clearExcerpt(); note('Excerpt opened as a HIVE Chat draft.') }
+    }
+    excerptTimer = setTimeout(() => {
+      excerptChannel?.close()
+      excerptChannel = null
+      note('The Chat tab did not confirm receipt. Tap Open Chat draft to try again.')
+    }, 15000)
+    window.open('/chat#browser-excerpt=' + ticket, '_blank', 'noopener,noreferrer')
+  })
+
   screen.addEventListener('click', event => {
     const where = locationInFrame(event)
+    if (selectingExcerpt) { if (where) void reviewExcerpt(where); return }
     if (where) {
       input({ kind: 'click', ...where })
       keys.focus({ preventScroll: true })
@@ -350,7 +422,7 @@
     if (!active || !dynamicViewport) return
     resizeTimer = setTimeout(() => {
       if (!active) return
-      if (opening || navigating || sizing || pending) { queueResize(); return }
+      if (opening || navigating || sizing || pending || readingExcerpt) { queueResize(); return }
       void resizeViewport()
     }, 240)
   }
@@ -380,6 +452,7 @@
     const capability = await r.json()
     if (capability.available !== true) { note('Private browsing is off.'); return }
     publicHttps = capability.public_https === true
+    pickExcerpt.hidden = !(publicHttps && capability.excerpt_review === true && 'BroadcastChannel' in window)
     dynamicViewport = publicHttps && capability.dynamic_viewport === true
     viewport.classList.toggle('responsive', dynamicViewport)
     if (dynamicViewport) actualSize.textContent = 'Desktop size'

@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6cGHvIjZK41jTZMEqDDMfSHtBghKIgRV6hy6/qeJCvU='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-3hAnnrweKHOPWThEVFAqDTkLy4VTGgbhzk//86vVwC4='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
   <title>Private browser · HIVE</title>
   <link rel="stylesheet" href="/tools/private-browser/viewer.css">
-  <script src="/tools/private-browser/controls.js" integrity="sha256-6cGHvIjZK41jTZMEqDDMfSHtBghKIgRV6hy6/qeJCvU=" defer></script>
+  <script src="/tools/private-browser/controls.js" integrity="sha256-3hAnnrweKHOPWThEVFAqDTkLy4VTGgbhzk//86vVwC4=" defer></script>
 </head>
 <body>
 <header class="hive-header">
@@ -40,12 +40,23 @@
   <section id="panel" aria-label="Remote browser controls" hidden>
     <div class="viewport-tools">
       <button id="actual-size" type="button" aria-pressed="false" aria-controls="viewport">Actual size</button>
+      <button id="pick-excerpt" type="button" aria-pressed="false" hidden>Pick text for Chat</button>
       <button id="close" type="button">Close private browser</button>
     </div>
     <p id="zoom-hint" class="zoom-hint" hidden>Swipe or scroll within the frame to pan across the wider page.</p>
     <div id="viewport" class="viewport" role="region" aria-label="Browser viewport" tabindex="0">
       <img id="screen" alt="Remote browser screen. Tap a field on the remote page before typing." width="1024" height="768" draggable="false">
     </div>
+    <section id="excerpt-review" class="excerpt-review" aria-labelledby="excerpt-title" hidden>
+      <h2 id="excerpt-title">Review text for HIVE Chat</h2>
+      <p>Remove private details and secrets. Only share public or redacted text. This creates a draft, not a model request.</p>
+      <label for="excerpt-text">Text to share</label>
+      <textarea id="excerpt-text" rows="4" maxlength="750" spellcheck="false" autocomplete="off"></textarea>
+      <div class="row">
+        <button id="share-excerpt" type="button">Open Chat draft</button>
+        <button id="discard-excerpt" type="button">Discard</button>
+      </div>
+    </section>
     <div class="row">
       <label for="keys">Type into the remote page</label>
       <input id="keys" type="password" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">

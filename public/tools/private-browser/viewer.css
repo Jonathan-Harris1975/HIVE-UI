@@ -62,3 +62,7 @@ summary { min-height: 44px; padding-block: .6rem; font-size: .875rem; font-weigh
 }
 
 .sign-in { min-height: 44px; display: inline-flex; align-items: center; border: 1px solid #24718a; background: #113249; border-radius: .625rem; padding-inline: .75rem; font-size: .875rem; font-weight: 650; text-decoration: none; }
+
+.excerpt-review { padding: .65rem; margin-block: .6rem; background: var(--raised); border: 1px solid var(--border); border-radius: .75rem; }
+.excerpt-review h2 { margin: 0; font-size: 1rem; }
+.excerpt-review textarea { width: 100%; padding: .6rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--canvas); color: var(--text); font: inherit; }
