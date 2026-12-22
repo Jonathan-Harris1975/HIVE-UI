@@ -31,6 +31,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { CommandPalette } from './CommandPalette'
 import { EmptyState } from './EmptyState'
 import { HiveLogo } from './HiveLogo'
+import { PrivateBrowserLink } from './PrivateBrowserLink'
 
 // Keep the shell deliberately small. Secondary tools remain available as contextual
 // tabs inside their parent workspace rather than permanent sidebar destinations.
@@ -696,6 +697,7 @@ export function AppShell() {
           </div>
         </header>
         <ContextTabs pathname={pathname} />
+        {pathname === '/chat' && <PrivateBrowserLink />}
 
         {/* Long routes can scroll here; fitted panes such as Chat keep their own scrolling. */}
         <main id="hive-main-content" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto" tabIndex={-1}>

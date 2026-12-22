@@ -17,7 +17,8 @@ test('Chat shows only the live private browser and leaves public search availabl
     return route.fulfill({ json: { ok: true, authenticated: true, conversations: [], models: [], presets: [] } })
   })
 
-  const live = page.getByRole('link', { name: 'Open private browser', exact: true })
+  const views = page.getByRole('navigation', { name: 'Chat views' })
+  const live = views.getByRole('link', { name: 'Private browser', exact: true })
   const legacy = page.getByRole('button', { name: 'Start private browser test', exact: true })
   const search = page.getByRole('button', { name: 'Search the web', exact: true })
   const statusRead = () => page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/browser-workspace/status')
@@ -34,7 +35,8 @@ test('Chat shows only the live private browser and leaves public search availabl
   await page.reload()
   await enabled
   await expect(live).toBeVisible()
-  await expect(live).toHaveAttribute('href', '/tools/private-browser.html')
+  await expect(live).toHaveAttribute('href', '/tools/private-browser')
+  await expect(views.getByRole('link', { name: 'Chat', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(legacy).toHaveCount(0)
   await expect(search).toBeVisible()
   expect(fixtureRequests).toEqual([])

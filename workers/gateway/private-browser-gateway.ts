@@ -15,8 +15,8 @@ export interface PrivateBrowserGatewayEnv {
   HIVE_PRIVATE_BROWSER_BROKER?: Broker
 }
 
-type Operation = 'status' | 'open' | 'frame' | 'input' | 'navigate' | 'close'
-const methods = { status: 'GET', open: 'POST', frame: 'GET', input: 'POST', navigate: 'POST', close: 'POST' } as const
+type Operation = 'status' | 'open' | 'frame' | 'input' | 'navigate' | 'resize' | 'close'
+const methods = { status: 'GET', open: 'POST', frame: 'GET', input: 'POST', navigate: 'POST', resize: 'POST', close: 'POST' } as const
 
 function securityHeaders(type: string): HeadersInit {
   return {
@@ -120,6 +120,10 @@ async function postPayload(request: Request, op: Operation, publicHttps: boolean
   const bytes = await bounded(request.body, 1024)
   if (!bytes?.length) return null
   const value: unknown = JSON.parse(new TextDecoder('utf-8',{ fatal: true }).decode(bytes))
+  if (op === 'resize') {
+    if (!publicHttps || !plain(value) || !exact(value,['width','height'])) return null
+    return integer(value.width,280,1024) && integer(value.height,220,768) ? value : null
+  }
   if (op === 'navigate') {
     if (!plain(value) || !exact(value,['url']) || typeof value.url !== 'string' ||
         encoder.encode(value.url).length > 512 || value.url.includes('\\') ||
@@ -140,7 +144,7 @@ function brokerRequest(op: Operation | 'revoke', handle: string, exp: number, pa
   if (payload) headers.set('content-type','application/json')
   return new Request(brokerOrigin + '/' + op, {
     method: op === 'revoke' ? 'POST' : methods[op], headers, body: payload ? JSON.stringify(payload) : undefined,
-    redirect: 'manual', signal: AbortSignal.timeout(op === 'open' ? 43000 : op === 'navigate' ? 14000 : op === 'frame' ? 9000 : 3500),
+    redirect: 'manual', signal: AbortSignal.timeout(op === 'open' ? 43000 : op === 'navigate' ? 14000 : op === 'resize' ? 12000 : op === 'frame' ? 9000 : 3500),
   })
 }
 
@@ -179,7 +183,8 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
       if (op !== 'status') return json({ ok: true },200)
       const publicHttps = env.HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS === 'true'
         && reply.headers.get('x-hive-browser-scope') === 'public-https'
-      return json({ available: true, public_https: publicHttps },200)
+      const viewport = publicHttps && reply.headers.get('x-hive-browser-viewport') === 'dynamic-v1'
+      return json({ available: true, public_https: publicHttps, ...(viewport ? { dynamic_viewport: true } : {}) },200)
     }
     return failure('browser_workspace_unavailable',503)
   } catch { return failure('browser_workspace_unavailable',503) }

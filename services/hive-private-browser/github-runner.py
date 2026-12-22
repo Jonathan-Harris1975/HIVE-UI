@@ -32,7 +32,7 @@ KEYS = {
     "Enter": 13, "Backspace": 8, "Delete": 46, "Tab": 9, "Escape": 27,
     "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "Home": 36, "End": 35,
 }
-DUMMY_XY = (1024, 768)
+DEFAULT_VIEWPORT = (1024, 768)
 MAX_FRAME = 1536 * 1024
 
 class Browser:
@@ -42,6 +42,7 @@ class Browser:
         self.buffer = bytearray()
         self.seq = 0
         self.session = None
+        self.viewport = DEFAULT_VIEWPORT
         self.phase = "browser-native-start"
         exe = "/usr/lib/chromium/chromium"
         self.process = subprocess.Popen(
@@ -115,7 +116,7 @@ class Browser:
         login_target=self.raw("Target.createTarget",{"url":"about:blank","browserContextId":context})["targetId"]
         self.session=self.raw("Target.attachToTarget",{"targetId":login_target,"flatten":True})["sessionId"]
         self.tab("Page.enable")
-        self.tab("Emulation.setDeviceMetricsOverride",{"width":1024,"height":768,"deviceScaleFactor":1,"mobile":False})
+        self.set_viewport(*self.viewport)
         self.phase = "deny-downloads"
         self.raw("Browser.setDownloadBehavior",{"behavior":"deny","browserContextId":context})
         self.phase = "deny-file-chooser"
@@ -132,6 +133,22 @@ class Browser:
             raise RuntimeError("navigation")
         self.phase = "github-form"
         self.wait_fixture("location.origin==='https://github.com' && !!document.querySelector('input[name=login]') && !!document.querySelector('input[type=password]')",lambda ok:ok is True)
+    def set_viewport(self,width,height):
+        self.tab("Emulation.setDeviceMetricsOverride",{
+            "width":width,"height":height,"screenWidth":width,"screenHeight":height,
+            "deviceScaleFactor":1,"mobile":False,
+        })
+        self.viewport=(width,height)
+
+    def resize(self,data):
+        if not PUBLIC or type(data) is not dict or set(data)!={"width","height"}:
+            raise ValueError("viewport")
+        w,h=data["width"],data["height"]
+        if type(w) is not int or type(h) is not int or not (280<=w<=1024 and 220<=h<=768):
+            raise ValueError("viewport")
+        if (w,h)!=self.viewport:
+            self.set_viewport(w,h)
+
     def navigate(self, data):
         if type(data) is not dict or set(data) != {"url"} or type(data["url"]) is not str:
             raise ValueError("destination")
@@ -166,7 +183,7 @@ class Browser:
             raise ValueError("input")
         k=data.get("kind")
         def position(names):
-            return set(data)==set(names) and type(data["x"]) is int and type(data["y"]) is int and 0<=data["x"]<DUMMY_XY[0] and 0<=data["y"]<DUMMY_XY[1]
+            return set(data)==set(names) and type(data["x"]) is int and type(data["y"]) is int and 0<=data["x"]<self.viewport[0] and 0<=data["y"]<self.viewport[1]
         if k=="click" and position(("kind","x","y")):
             for action in ("mousePressed","mouseReleased"):
                 self.tab("Input.dispatchMouseEvent",{"type":action,"x":data["x"],"y":data["y"],"button":"left","clickCount":1})
@@ -183,8 +200,11 @@ class Browser:
     def frame(self):
         capture={"format":"png","captureBeyondViewport":False,"optimizeForSpeed":True}
         png=base64.b64decode(self.tab("Page.captureScreenshot",capture)["data"],validate=True)
-        if not 1024<len(png)<=MAX_FRAME or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        if not 24<len(png)<=MAX_FRAME or not png.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("frame")
+        dimensions=(int.from_bytes(png[16:20],"big"),int.from_bytes(png[20:24],"big"))
+        if dimensions!=self.viewport:
+            raise RuntimeError("stale frame")
         return png
     def stop(self):
         os.close(self.to_browser)
@@ -366,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404)
     def do_POST(self):
         if not self.server.ready:self.reply(503);return
-        if self.path not in ("/input","/navigate"):
+        if self.path not in ("/input","/navigate","/resize"):
             self.reply(404)
             return
         try:
@@ -375,6 +395,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("length")
             data=json.loads(self.rfile.read(int(raw)))
             if self.path=="/navigate":self.server.browser.navigate(data)
+            elif self.path=="/resize":self.server.browser.resize(data)
             else:self.server.browser.input(data)
             self.reply(204)
         except (ValueError,TypeError):

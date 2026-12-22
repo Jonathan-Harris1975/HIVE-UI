@@ -8,7 +8,7 @@ const MAX_DAILY=8;
 const MAX_FRAME=1536*1024;
 const MAX_CHANNEL_BYTES=5242880;
 const GITHUB=['github.com','github.githubassets.com','avatars.githubusercontent.com'];
-const OP={status:'GET',open:'POST',frame:'GET',input:'POST',navigate:'POST',close:'POST',revoke:'POST'};
+const OP={status:'GET',open:'POST',frame:'GET',input:'POST',navigate:'POST',resize:'POST',close:'POST',revoke:'POST'};
 import PAYLOAD from './github-runner.py';
 import PUBLIC_DIALER_PROGRAM from './public-egress-proxy.py';
 const PUBLIC_CARRIER='http://hive-public-relay.test';
@@ -239,7 +239,10 @@ export class BrowserLease extends DurableObject{
    if(this.ctx.storage.sql.exec('SELECT 1 FROM browser_revoked WHERE owner=?',owner).toArray().length)return reply(404);
    if(active&&active.deadline<=now){await this.stop();active=undefined;}
    const publicHttps=this.env.BROWSER_PUBLIC_HTTPS==='on'&&!!this.env.PUBLIC_DIALER;
-   if(op==='status')return c?.images.base ? new Response(null,{status:204,headers:{...HEADERS,'x-hive-browser-scope':publicHttps?'public-https':'github-only'}}) : reply(503);
+   if(op==='status'){
+    const scope=publicHttps?{'x-hive-browser-scope':'public-https','x-hive-browser-viewport':'dynamic-v1'}:{'x-hive-browser-scope':'github-only'};
+    return c?.images.base?new Response(null,{status:204,headers:{...HEADERS,...scope}}):reply(503);
+   }
    if(op==='close'){if(!active||active.owner!==owner)return reply(404);await this.stop();return reply(204);}
    if(op==='open'){
     if(!c?.images.base)return reply(503);
@@ -279,10 +282,11 @@ export class BrowserLease extends DurableObject{
    }
    if(!active||active.owner!==owner||!c?.running)return reply(404);
    const port=c.getTcpPort(3001);
-   if(op==='input'||op==='navigate'){
+   if(op==='resize'&&!publicHttps)return reply(404);
+   if(op==='input'||op==='navigate'||op==='resize'){
     if(req.headers.get('content-type')!=='application/json')return reply(400);
     const b=await bytes(req.body,1024);if(!b?.length)return reply(400);
-    const r=await port.fetch('http://container/'+op,{method:'POST',headers:{'content-type':'application/json'},body:b,redirect:'manual',signal:AbortSignal.timeout(op==='navigate'?12500:2900)});
+    const r=await port.fetch('http://container/'+op,{method:'POST',headers:{'content-type':'application/json'},body:b,redirect:'manual',signal:AbortSignal.timeout(op==='navigate'?12500:op==='resize'?7600:2900)});
     await r.body?.cancel();if(r.status===204||r.status===400)return reply(r.status);
     await this.stop();return reply(502);
    }

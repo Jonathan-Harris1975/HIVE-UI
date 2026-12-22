@@ -121,6 +121,26 @@ describe('private browser HIVE owner gateway', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('advertises dynamic viewport only from a supporting private runtime and bounds dimensions', async () => {
+    const { env, fetch } = setup(() => new Response(null,{status:204,headers:{
+      'x-hive-browser-scope':'public-https','x-hive-browser-viewport':'dynamic-v1',
+    }}))
+    const scoped = { ...env, HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS: 'true' }
+    const status = await privateBrowserGateway(request('status'),scoped,owner,secret)
+    expect(await status.json()).toEqual({ available:true, public_https:true, dynamic_viewport:true })
+    expect((await privateBrowserGateway(request('resize',{width:320,height:520}),scoped,owner,secret)).status).toBe(200)
+    expect(await fetch.mock.calls.at(-1)?.[0].json()).toEqual({width:320,height:520})
+    for (const v of [{width:279,height:520},{width:1025,height:700},{width:320,height:769},
+      {width:360,height:219},{width:'360',height:520},{width:365.5,height:520},{width:300,height:520,url:'https://example.org'}]) {
+      expect((await privateBrowserGateway(request('resize',v),scoped,owner,secret)).status).toBe(400)
+    }
+    expect((await privateBrowserGateway(request('resize',{width:320,height:520}),env,owner,secret)).status).toBe(400)
+    const before = fetch.mock.calls.length
+    const foreign = request('resize',{width:320,height:520},{origin:'https://external.example'})
+    expect((await privateBrowserGateway(foreign,scoped,owner,secret)).status).toBe(403)
+    expect(fetch.mock.calls).toHaveLength(before)
+  })
+
   it('never redirects or forwards broker headers; frames are PNG and cannot be cached', async () => {
     const frame = Uint8Array.of(137,80,78,71,13,10,26,10,0)
     const { env } = setup(() => new Response(frame, { headers: { 'content-type':'image/png', 'set-cookie':'hidden' } }))

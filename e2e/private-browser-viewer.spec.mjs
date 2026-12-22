@@ -10,7 +10,7 @@ const publicPath=new Map([
  [tools+'/viewer.css',['public/tools/private-browser/viewer.css','text/css']],
 ])
 test.use({ viewport: { width:360, height:760 }, isMobile:true, hasTouch:true })
-async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false) {
+async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false) {
  const calls=[]
  await page.route('**/*', async route=>{
   const url=new URL(route.request().url())
@@ -28,7 +28,7 @@ async function fixture(page, available, public_https=false, openStatus=200, slow
   else if(op==='frame' && slowFrame && calls.filter(([kind])=>kind==='frame').length===1) {
    await route.fulfill({status:503,json:{ok:false}})
   } else if(op==='frame') await route.fulfill({status:200,body:Buffer.from(png,'base64'),contentType:'image/png'})
-  else await route.fulfill({status:200,json:op==='status'?{available,public_https}:{ok:true}})
+  else await route.fulfill({status:200,json:op==='status'?{available,public_https,dynamic_viewport:dynamic}:{ok:true}})
  })
  return calls
 }
@@ -66,6 +66,7 @@ test('bookmarks stay local and other public URLs can open only on this device',a
  const address=page.getByRole('textbox',{name:'Website address',exact:true})
  await address.fill('https://github.com/topics?secret=do-not-save#fragment')
  await page.getByRole('button',{name:'Save URL'}).tap()
+ await page.getByText('Saved sites',{exact:true}).tap()
  await expect(page.getByRole('button',{name:'https://github.com/topics',exact:true})).toBeVisible()
  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('hive:private-browser:urls:v1')))).toEqual(['https://github.com/topics'])
  expect(calls.filter(([op])=>op==='navigate')).toHaveLength(0)
@@ -123,4 +124,56 @@ test('a slow first frame recovers without starting a second session',async({page
    ['open',{}],['navigate',{url:'https://login.one.com/mail'}],
  ])
  expect(calls.filter(([op])=>op==='frame').length).toBeGreaterThanOrEqual(2)
+})
+
+test('HIVE tabs and fit mode keep the remote image correctly proportioned on a phone',async({page})=>{
+ await fixture(page,true,true)
+ await page.goto(origin+tools+'.html')
+ const tabs=page.getByRole('navigation',{name:'Chat views'})
+ await expect(tabs.getByRole('link',{name:'Private browser'})).toHaveAttribute('aria-current','page')
+ await expect(tabs.getByRole('link',{name:'Chat',exact:true})).toHaveAttribute('href','/chat')
+ await page.getByRole('textbox',{name:'Website address'}).fill('example.org')
+ await page.getByRole('button',{name:'Go in private browser'}).tap()
+ const screen=page.locator('#screen')
+ await expect(screen).toHaveAttribute('src',/^blob:/)
+ const fit=await screen.boundingBox()
+ expect(fit.width).toBeLessThanOrEqual(360)
+ expect(fit.height).toBeCloseTo(fit.width*3/4,0)
+ const viewport=page.getByRole('region',{name:'Browser viewport'})
+ await page.getByRole('button',{name:'Actual size'}).tap()
+ await expect(page.getByRole('button',{name:'Fit to screen'})).toHaveAttribute('aria-pressed','true')
+ const actual=await screen.boundingBox()
+ expect([actual.width,actual.height]).toEqual([1024,768])
+ expect(await viewport.evaluate(el=>el.scrollWidth)).toBe(1024)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360)
+ await page.getByRole('button',{name:'Fit to screen'}).tap()
+ expect((await screen.boundingBox()).height).toBeCloseTo(fit.height,0)
+ await page.setViewportSize({width:1024,height:710})
+ const desktop=await screen.boundingBox()
+ expect(desktop.height).toBeCloseTo(desktop.width*3/4,0)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(1024)
+})
+
+
+test('rotation sends new viewport dimensions within the same private session',async({page})=>{
+ const calls=await fixture(page,true,true,200,false,true)
+ await page.goto(origin+tools+'.html')
+ await page.getByRole('textbox',{name:'Website address'}).fill('example.org')
+ await page.getByRole('button',{name:'Go in private browser'}).tap()
+ await expect.poll(()=>calls.filter(([op])=>op==='resize').length).toBe(1)
+ const first=calls.find(([op])=>op==='resize')[1]
+ expect(first.width).toBeLessThan(360)
+ expect(first.height).toBeGreaterThan(400)
+ await expect.poll(()=>calls.filter(([op])=>['open','resize','navigate'].includes(op)).map(([op])=>op)).toEqual(['open','resize','navigate'])
+ await page.setViewportSize({width:760,height:360})
+ await expect.poll(()=>calls.filter(([op])=>op==='resize').length).toBe(2)
+ const landscape=calls.filter(([op])=>op==='resize')[1][1]
+ expect(landscape.width).toBeGreaterThan(650)
+ expect(landscape.height).toBeLessThan(300)
+ await page.getByRole('button',{name:'Desktop size'}).tap()
+ await expect.poll(()=>calls.filter(([op])=>op==='resize').at(-1)?.[1]).toEqual({width:1024,height:768})
+ await page.getByRole('button',{name:'Fit to screen'}).tap()
+ await expect.poll(()=>calls.filter(([op])=>op==='resize').at(-1)?.[1]).toEqual(landscape)
+ expect(calls.filter(([op])=>op==='open')).toHaveLength(1)
+ expect(calls.filter(([op])=>op==='navigate')).toHaveLength(1)
 })
