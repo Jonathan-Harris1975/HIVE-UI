@@ -23,3 +23,12 @@ This code has no real-site mode or external egress. Production still requires
 a transport that enforces an approved destination list, an authenticated HIVE
 viewer, and on-device acceptance. Never substitute this fixture for a live
 browser setting.
+
+
+A second private Workflow exercised the HIVE gate with genuinely signed,
+synthetic HIVE cookies and the actual named Cloudflare service binding. It
+denied missing and non-owner sessions, started the approved session, received
+a frame, accepted input, and denied another owner's frame. Logout destroyed
+the browser and reopening with the old cookie was denied. The initial 12-second
+startup budget was too short from a cold container; the checked 26-second
+budget succeeds. Both test Workers were disabled and no instances remained.
