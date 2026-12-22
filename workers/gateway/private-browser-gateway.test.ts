@@ -93,6 +93,21 @@ describe('private browser HIVE owner gateway', () => {
     expect(await fetch.mock.calls[0][0].json()).toEqual({ url: 'https://github.com/topics' })
   })
 
+  it('admits approved public HTTPS only when the broad-mode gate is enabled', async () => {
+    const { env, fetch } = setup(() => new Response(null,{status:204,headers:{'x-hive-browser-scope':'public-https'}}))
+    const scoped = { ...env, HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS: 'true' }
+    const current = await privateBrowserGateway(request('status'),env,owner,secret)
+    expect(await current.json()).toEqual({ available:true, public_https:false })
+    expect(await (await privateBrowserGateway(request('status'),scoped,owner,secret)).json()).toEqual({ available:true, public_https:true })
+    const first = 'https://www.cloudflare.com/robots.txt'
+    expect((await privateBrowserGateway(request('navigate',{ url:first }),scoped,owner,secret)).status).toBe(200)
+    expect(await fetch.mock.calls.at(-1)?.[0].json()).toEqual({url:first})
+    for (const wrong of ['http://example.org/','https://localhost/','https://gateway.internal/','https://127.0.0.1/','https://169.254.169.254/','https://[::1]/','https://example.org:444/','https://u:p@example.org/']) {
+      expect((await privateBrowserGateway(request('navigate',{ url:wrong }),scoped,owner,secret)).status).toBe(400)
+    }
+    expect(fetch.mock.calls).toHaveLength(3)
+  })
+
   it('denies invalid controls, arbitrary destinations and oversized bodies', async () => {
     const { env, fetch } = setup()
     for (const [op, payload] of [

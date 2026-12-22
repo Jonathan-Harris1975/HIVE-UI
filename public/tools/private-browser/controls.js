@@ -17,7 +17,7 @@
   const savedSites = document.querySelector('#saved-sites')
   const bookKey = 'hive:private-browser:urls:v1'
   const bookLimit = 20
-  let navigating = false
+  let navigating = false, publicHttps = false
 
   function validAddress(text) {
     const raw = text.trim()
@@ -31,7 +31,7 @@
       return encoder.encode(u.href).length <= 512 ? u : null
     } catch { return null }
   }
-  const approved = u => u?.hostname === 'github.com'
+  const approved = u => !!u && (publicHttps || u.hostname === 'github.com')
   function bookmark(u) {
     const copy = new URL(u.href)
     copy.search = ''
@@ -232,7 +232,7 @@
     open.disabled = true
     note('Opening the private browser…')
     try {
-      const r = await request('open', {}, AbortSignal.timeout(28000))
+      const r = await request('open', {}, AbortSignal.timeout(45000))
       if (!r.ok) { note(r.status === 409 ? 'A private browser session is already open.' : 'The private browser could not be opened.'); return }
       active = true
       panel.hidden = false
@@ -253,7 +253,14 @@
   refreshAddress()
   void request('status', undefined, AbortSignal.timeout(6000)).then(async r => {
     if (r.status === 401) { note('Sign in to HIVE to use the private browser.'); return }
-    if (!r.ok || (await r.json()).available !== true) { note('Private browsing is off.'); return }
+    if (!r.ok) { note('Private browsing is off.'); return }
+    const capability = await r.json()
+    if (capability.available !== true) { note('Private browsing is off.'); return }
+    publicHttps = capability.public_https === true
+    document.querySelector('#browser-scope').textContent = publicHttps
+      ? 'Open public HTTPS websites inside HIVE. Local and private network addresses are blocked.'
+      : 'The private browser opens GitHub. Other public sites can be saved here and opened on this device.'
+    refreshAddress()
     note('Private browser available.')
     open.disabled = false
   }).catch(() => note('Private browsing is unavailable.'))

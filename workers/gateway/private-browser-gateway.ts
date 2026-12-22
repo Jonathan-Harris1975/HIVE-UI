@@ -11,6 +11,7 @@ type Broker = { fetch(request: Request): Promise<Response> }
 export interface PrivateBrowserGatewayEnv {
   HIVE_PRIVATE_BROWSER_ENABLED?: string
   HIVE_PRIVATE_BROWSER_SINGLE_OWNER_ACCESS_KEY?: string
+  HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS?: string
   HIVE_PRIVATE_BROWSER_BROKER?: Broker
 }
 
@@ -114,7 +115,7 @@ function validInput(value: unknown): value is Record<string, unknown> {
   }
 }
 
-async function postPayload(request: Request, op: Operation): Promise<Record<string, unknown> | null> {
+async function postPayload(request: Request, op: Operation, publicHttps: boolean): Promise<Record<string, unknown> | null> {
   if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') return null
   const bytes = await bounded(request.body, 1024)
   if (!bytes?.length) return null
@@ -124,7 +125,11 @@ async function postPayload(request: Request, op: Operation): Promise<Record<stri
         encoder.encode(value.url).length > 512 || value.url.includes('\\') ||
         Array.from(value.url).some(char => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)) return null
     const url = new URL(value.url)
-    if (url.origin !== 'https://github.com' || url.username || url.password || encoder.encode(url.href).length > 512) return null
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || encoder.encode(url.href).length > 512) return null
+    if (publicHttps) {
+      if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(url.hostname)
+        || /(?:^|\.)(?:arpa|localhost|local|localdomain|internal|test|invalid|onion|example|home|corp|lan)$/.test(url.hostname)) return null
+    } else if (url.origin !== 'https://github.com') return null
     return { url: url.href }
   }
   return op === 'input' ? validInput(value) ? value : null : plain(value) && exact(value, []) ? value : null
@@ -135,7 +140,7 @@ function brokerRequest(op: Operation | 'revoke', handle: string, exp: number, pa
   if (payload) headers.set('content-type','application/json')
   return new Request(brokerOrigin + '/' + op, {
     method: op === 'revoke' ? 'POST' : methods[op], headers, body: payload ? JSON.stringify(payload) : undefined,
-    redirect: 'manual', signal: AbortSignal.timeout(op === 'open' ? 26000 : op === 'navigate' ? 14000 : 3500),
+    redirect: 'manual', signal: AbortSignal.timeout(op === 'open' ? 43000 : op === 'navigate' ? 14000 : 3500),
   })
 }
 
@@ -154,7 +159,7 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
   let body: Record<string, unknown> | undefined
   if (methods[op] === 'POST') {
     try {
-      const payload = await postPayload(request, op)
+      const payload = await postPayload(request, op, env.HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS === 'true')
       if (payload === null) return failure('browser_workspace_invalid_input',400)
       body = payload
     } catch { return failure('browser_workspace_invalid_input',400) }
@@ -171,7 +176,7 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
     if (reply.status === 409) return failure('browser_workspace_busy',409)
     if (reply.status === 404) return failure('browser_workspace_closed',404)
     if (op !== 'frame' && reply.status === 204) {
-      return op === 'status' ? json({ available: true },200) : json({ ok: true },200)
+      return op === 'status' ? json({ available: true, public_https: env.HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS === 'true' && reply.headers.get('x-hive-browser-scope') === 'public-https' },200) : json({ ok: true },200)
     }
     return failure('browser_workspace_unavailable',503)
   } catch { return failure('browser_workspace_unavailable',503) }
