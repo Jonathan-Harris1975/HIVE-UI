@@ -9,6 +9,9 @@
   const zoomHint = document.querySelector('#zoom-hint')
   const keys = document.querySelector('#keys')
   const status = document.querySelector('#status')
+  const scope = document.querySelector('#browser-scope')
+  const signIn = document.querySelector('#sign-in')
+  const resumeKey = 'hive:private-browser:resume:v1'
   const encoder = new TextEncoder()
   const form = document.querySelector('#address-form')
   const address = document.querySelector('#address')
@@ -87,10 +90,24 @@
     const u = validAddress(address.value)
     navigate.disabled = !available || opening || closing || navigating || sizing || !approved(u)
     save.disabled = !u
-    deviceLink.hidden = !u || approved(u)
-    if (u && !approved(u)) deviceLink.href = u.href
+    const onDevice = available && u && !approved(u)
+    deviceLink.hidden = !onDevice
+    if (onDevice) deviceLink.href = u.href
     else deviceLink.removeAttribute('href')
   }
+  signIn.addEventListener('click', () => {
+    const u = validAddress(address.value)
+    try {
+      if (u) sessionStorage.setItem(resumeKey, bookmark(u))
+      else sessionStorage.removeItem(resumeKey)
+    } catch { /* The user can re-enter the address after signing in. */ }
+  })
+  try {
+    const resumed = sessionStorage.getItem(resumeKey)
+    sessionStorage.removeItem(resumeKey)
+    const u = resumed ? validAddress(resumed) : null
+    if (u) address.value = bookmark(u)
+  } catch { /* Keep sign-in usable even when browser storage is unavailable. */ }
   address.addEventListener('input', () => {
     refreshAddress()
     feedback.textContent = ''
@@ -123,6 +140,7 @@
     feedback.textContent = 'Opening ' + u.hostname + ' in the private browser…'
     try {
       const r = await request('navigate', { url: u.href }, AbortSignal.timeout(15500))
+      if (active && epoch === version && r.status === 401) { signInRequired(); return }
       if (active && epoch === version) feedback.textContent = r.ok ? 'Address opened in the private browser.' : 'The private browser could not open that address.'
     } catch {
       if (active && epoch === version) feedback.textContent = 'The navigation result could not be confirmed.'
@@ -156,6 +174,14 @@
     if (image) URL.revokeObjectURL(image)
     image = ''
   }
+  function signInRequired() {
+    available = false
+    hide()
+    feedback.textContent = ''
+    scope.textContent = 'Sign in to browse public HTTPS websites inside HIVE.'
+    signIn.hidden = false
+    note('HIVE sign-in is required. No website will open until you continue.')
+  }
   function end(message) {
     if (!active) return
     hide()
@@ -164,6 +190,7 @@
     note(message)
     // Do not retry keyboard input or a click when delivery is uncertain.
     void request('close', {}, AbortSignal.timeout(4000), true).then(r => {
+      if (r.status === 401) { signInRequired(); return }
       if (!r.ok && r.status !== 404) note('Controls stopped. Remote closure could not be confirmed.')
     }).catch(() => note('Controls stopped. Remote closure could not be confirmed.')).finally(() => {
       closing = false
@@ -176,6 +203,7 @@
     while (active && epoch === version) {
       try {
         const r = await request('frame', undefined, AbortSignal.any([frames.signal, AbortSignal.timeout(10500)]))
+        if (active && epoch === version && r.status === 401) { signInRequired(); return }
         if (r.status === 503 && missed++ === 0) {
           await new Promise(resolve => setTimeout(resolve, 700))
           continue
@@ -203,6 +231,7 @@
     actions = actions.then(async () => {
       if (!active || epoch !== version) return
       const r = await request('input', value, AbortSignal.timeout(4200))
+      if (active && epoch === version && r.status === 401) { signInRequired(); return }
       if (!r.ok) throw new Error('input unavailable')
     }).catch(() => {
       if (active && epoch === version) end('A remote action could not be confirmed. The controls stopped.')
@@ -252,8 +281,7 @@
       const r = await request('open', {}, AbortSignal.timeout(45000))
       if (!r.ok) {
         if (r.status === 401) {
-          available = false
-          note('Your HIVE session expired. Sign in again to use the private browser.')
+          signInRequired()
         } else if (r.status === 409) {
           note('A private browser session is already open or today’s start limit was reached.')
         } else {
@@ -301,6 +329,7 @@
     try {
       const r = await request('resize', target, AbortSignal.timeout(13400))
       if (!active || epoch !== version) return
+      if (r.status === 401) { signInRequired(); return }
       if (!r.ok) throw new Error('viewport unavailable')
       frameWidth = target.width
       frameHeight = target.height
@@ -346,7 +375,7 @@
   refreshBook()
   refreshAddress()
   void request('status', undefined, AbortSignal.timeout(6000)).then(async r => {
-    if (r.status === 401) { note('Sign in to HIVE to use the private browser.'); return }
+    if (r.status === 401) { signInRequired(); return }
     if (!r.ok) { note('Private browsing is off.'); return }
     const capability = await r.json()
     if (capability.available !== true) { note('Private browsing is off.'); return }
@@ -354,7 +383,7 @@
     dynamicViewport = publicHttps && capability.dynamic_viewport === true
     viewport.classList.toggle('responsive', dynamicViewport)
     if (dynamicViewport) actualSize.textContent = 'Desktop size'
-    document.querySelector('#browser-scope').textContent = publicHttps
+    scope.textContent = publicHttps
       ? 'Open public HTTPS websites inside HIVE. Local and private network addresses are blocked.'
       : 'The private browser opens GitHub. Other public sites can be saved here and opened on this device.'
     available = true

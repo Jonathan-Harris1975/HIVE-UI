@@ -10,7 +10,7 @@ const publicPath=new Map([
  [tools+'/viewer.css',['public/tools/private-browser/viewer.css','text/css']],
 ])
 test.use({ viewport: { width:360, height:760 }, isMobile:true, hasTouch:true })
-async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false) {
+async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false, statusCode=200) {
  const calls=[]
  await page.route('**/*', async route=>{
   const url=new URL(route.request().url())
@@ -24,7 +24,8 @@ async function fixture(page, available, public_https=false, openStatus=200, slow
   const op=url.pathname.slice(api.length)
   const body=route.request().postDataJSON()
   calls.push([op,body])
-  if(op==='open' && openStatus!==200) await route.fulfill({status:openStatus,json:{ok:false}})
+  if(op==='status' && statusCode!==200) await route.fulfill({status:statusCode,json:{ok:false}})
+  else if(op==='open' && openStatus!==200) await route.fulfill({status:openStatus,json:{ok:false}})
   else if(op==='frame' && slowFrame && calls.filter(([kind])=>kind==='frame').length===1) {
    await route.fulfill({status:503,json:{ok:false}})
   } else if(op==='frame') await route.fulfill({status:200,body:Buffer.from(png,'base64'),contentType:'image/png'})
@@ -176,4 +177,29 @@ test('rotation sends new viewport dimensions within the same private session',as
  await expect.poll(()=>calls.filter(([op])=>op==='resize').at(-1)?.[1]).toEqual(landscape)
  expect(calls.filter(([op])=>op==='open')).toHaveLength(1)
  expect(calls.filter(([op])=>op==='navigate')).toHaveLength(1)
+})
+
+test('signed-out viewer does not mislabel one.com or offer a device handoff',async({page})=>{
+ const calls=await fixture(page,true,true,200,false,true,401)
+ await page.goto(origin+tools+'.html')
+ await page.getByRole('textbox',{name:'Website address'}).fill('https://login.one.com/mail?test=not-for-storage#fragment')
+ await expect(page.getByRole('button',{name:'Go in private browser'})).toBeDisabled()
+ await expect(page.getByRole('link',{name:'Open on this device'})).toBeHidden()
+ await expect(page.locator('#browser-scope')).not.toContainText('GitHub')
+ const login=page.getByRole('link',{name:'Sign in to HIVE',exact:true})
+ await expect(login).toHaveAttribute('href','/resume-private-browser')
+ await Promise.all([page.waitForURL('**/resume-private-browser',{waitUntil:'load'}),login.tap()])
+ const value=await page.evaluate(()=>sessionStorage.getItem('hive:private-browser:resume:v1'))
+ expect(value).toBe('https://login.one.com/mail')
+ expect(calls).toEqual([['status',null]])
+})
+
+test('an expired HIVE session during startup offers the same recovery',async({page})=>{
+ const calls=await fixture(page,true,true,401)
+ await page.goto(origin+tools+'.html')
+ await page.getByRole('textbox',{name:'Website address'}).fill('https://login.one.com/mail')
+ await page.getByRole('button',{name:'Go in private browser'}).tap()
+ await expect(page.getByRole('link',{name:'Sign in to HIVE',exact:true})).toBeVisible()
+ await expect(page.getByRole('link',{name:'Open on this device'})).toBeHidden()
+ expect(calls).toEqual([['status',null],['open',{}]])
 })
