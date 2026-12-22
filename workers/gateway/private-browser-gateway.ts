@@ -10,6 +10,7 @@ const encoder = new TextEncoder()
 type Broker = { fetch(request: Request): Promise<Response> }
 export interface PrivateBrowserGatewayEnv {
   HIVE_PRIVATE_BROWSER_ENABLED?: string
+  HIVE_PRIVATE_BROWSER_SINGLE_OWNER_ACCESS_KEY?: string
   HIVE_PRIVATE_BROWSER_BROKER?: Broker
 }
 
@@ -50,9 +51,8 @@ function browserOriginValid(request: Request, method: 'GET' | 'POST'): boolean {
     && (method === 'POST' ? origin === operatorOrigin : origin === null || origin === operatorOrigin)
 }
 
-function approvedOperator(session: SessionPayload | null): session is SessionPayload {
-  return !!session?.hive_owner && session.browser_fixture_operator === true
-    && /^[A-Za-z0-9_-]{16,64}$/.test(session.sid)
+function accessKeyOperator(session: SessionPayload | null): session is SessionPayload {
+  return session?.browser_fixture_operator === true && /^[A-Za-z0-9_-]{16,64}$/.test(session.sid)
 }
 
 async function ownerHandle(session: SessionPayload, signingSecret: string): Promise<string> {
@@ -137,7 +137,9 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
   if (request.method !== methods[op]) return failure('browser_workspace_method_denied',405)
   if (!browserOriginValid(request, methods[op])) return failure('browser_workspace_cross_origin_denied',403)
   if (!session || sessionSecret.length < 24) return failure('browser_workspace_sign_in_required',401)
-  if (!approvedOperator(session)) return failure('browser_workspace_owner_only',403)
+  if (!accessKeyOperator(session) || (!session.hive_owner && env.HIVE_PRIVATE_BROWSER_SINGLE_OWNER_ACCESS_KEY !== 'true')) {
+    return failure('browser_workspace_owner_only',403)
+  }
 
   const broker = env.HIVE_PRIVATE_BROWSER_ENABLED === 'true' ? env.HIVE_PRIVATE_BROWSER_BROKER : undefined
   if (!broker) return op === 'status' ? json({ available: false }, 200) : failure('browser_workspace_off',503)
@@ -168,7 +170,7 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
 
 // A logout can end a bound session even after the UI flag is turned off.
 export async function releasePrivateBrowser(env: PrivateBrowserGatewayEnv, session: SessionPayload | null, sessionSecret: string): Promise<'not-configured' | 'closed' | 'unconfirmed'> {
-  if (!approvedOperator(session) || !env.HIVE_PRIVATE_BROWSER_BROKER || sessionSecret.length < 24) return 'not-configured'
+  if (!accessKeyOperator(session) || !env.HIVE_PRIVATE_BROWSER_BROKER || sessionSecret.length < 24) return 'not-configured'
   try {
     const result = await env.HIVE_PRIVATE_BROWSER_BROKER.fetch(brokerRequest('revoke', await ownerHandle(session, sessionSecret), session.exp, {}))
     await result.body?.cancel()

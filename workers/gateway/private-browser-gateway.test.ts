@@ -33,6 +33,17 @@ describe('private browser HIVE owner gateway', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('supports the signed HIVE login on an explicitly single-owner installation only', async () => {
+    const { env, fetch } = setup()
+    const accessKeySession = { ...owner, hive_owner: false }
+    expect((await privateBrowserGateway(request('status'),env,accessKeySession,secret)).status).toBe(403)
+    const singleOwner = { ...env, HIVE_PRIVATE_BROWSER_SINGLE_OWNER_ACCESS_KEY: 'true' }
+    expect((await privateBrowserGateway(request('status'),singleOwner,accessKeySession,secret)).status).toBe(200)
+    expect((await privateBrowserGateway(request('status'),singleOwner,{ ...accessKeySession, browser_fixture_operator: undefined },secret)).status).toBe(403)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0][0].headers.get('cookie')).toBeNull()
+  })
+
   it('never admits cross-origin, encoded, query-bearing or top-level frame requests', async () => {
     const { env, fetch } = setup()
     expect((await privateBrowserGateway(request('open',{}, { origin:'https://foreign.example' }),env,owner,secret)).status).toBe(403)
