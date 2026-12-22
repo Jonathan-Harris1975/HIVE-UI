@@ -135,9 +135,20 @@ class Browser:
         u=urlsplit(raw)
         if u.scheme!="https" or u.netloc.lower() not in ("github.com","github.com:443") or u.username or u.password:
             raise ValueError("destination")
+        previous=self.tab("Page.getFrameTree")["frameTree"]["frame"].get("url","")
         nav=self.tab("Page.navigate",{"url":raw})
         if nav.get("errorText"):
             raise ValueError("navigation")
+        deadline=time.monotonic()+6
+        while time.monotonic()<deadline:
+            frame=self.tab("Page.getFrameTree")["frameTree"]["frame"]
+            current=frame.get("url","")
+            destination=urlsplit(current)
+            if not frame.get("unreachableUrl") and destination.scheme=="https" and destination.hostname=="github.com":
+                if current == raw or (current != previous and (destination.path or "/") == (u.path or "/")):
+                    return
+            time.sleep(.16)
+        raise ValueError("unconfirmed navigation")
 
     def input(self, data):
         if type(data) is not dict:
