@@ -8,7 +8,7 @@ const MAX_DAILY=8;
 const MAX_FRAME=1536*1024;
 const MAX_CHANNEL_BYTES=5242880;
 const GITHUB=['github.com','github.githubassets.com','avatars.githubusercontent.com'];
-const OP={status:'GET',open:'POST',frame:'GET',input:'POST',close:'POST',revoke:'POST'};
+const OP={status:'GET',open:'POST',frame:'GET',input:'POST',navigate:'POST',close:'POST',revoke:'POST'};
 import PAYLOAD from './github-runner.py';
 const HEADERS={'cache-control':'no-store, max-age=0, no-transform','x-content-type-options':'nosniff'};
 const reply=(status)=>new Response(null,{status,headers:HEADERS});
@@ -206,10 +206,10 @@ export class BrowserLease extends DurableObject{
    }
    if(!active||active.owner!==owner||!c?.running)return reply(404);
    const port=c.getTcpPort(3001);
-   if(op==='input'){
+   if(op==='input'||op==='navigate'){
     if(req.headers.get('content-type')!=='application/json')return reply(400);
     const b=await bytes(req.body,1024);if(!b?.length)return reply(400);
-    const r=await port.fetch('http://container/input',{method:'POST',headers:{'content-type':'application/json'},body:b,redirect:'manual',signal:AbortSignal.timeout(2900)});
+    const r=await port.fetch('http://container/'+op,{method:'POST',headers:{'content-type':'application/json'},body:b,redirect:'manual',signal:AbortSignal.timeout(op==='navigate'?12500:2900)});
     await r.body?.cancel();if(r.status===204||r.status===400)return reply(r.status);
     await this.stop();return reply(502);
    }

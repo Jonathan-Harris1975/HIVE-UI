@@ -5,16 +5,31 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XEb2L6FRQZKkYGRpXLF48R3ZGIy+QyIBoKwNBkrGXJg='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GJzaSRUwalot9QAnySK34dOMMAC3j/omBydOc9z5DbU='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
   <title>Private browser · HIVE</title>
   <link rel="stylesheet" href="/tools/private-browser/viewer.css">
-  <script src="/tools/private-browser/controls.js" integrity="sha256-XEb2L6FRQZKkYGRpXLF48R3ZGIy+QyIBoKwNBkrGXJg=" defer></script>
+  <script src="/tools/private-browser/controls.js" integrity="sha256-GJzaSRUwalot9QAnySK34dOMMAC3j/omBydOc9z5DbU=" defer></script>
 </head>
 <body>
 <main>
   <a href="/">Back to HIVE</a>
   <h1>Private browser</h1>
-  <p>Only approved websites are available. Your screen and input go to the remote browser, not to HIVE Chat.</p>
+  <p>The private browser opens GitHub. Other public sites can be saved here and opened on this device.</p>
+  <form id="address-form" aria-label="Website address">
+    <label for="address">Website address</label>
+    <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" placeholder="github.com">
+    <div class="row">
+      <button id="navigate" type="submit" disabled>Go in private browser</button>
+      <button id="save" type="button" disabled>Save URL</button>
+      <a id="device-link" target="_blank" rel="noopener noreferrer" hidden>Open on this device</a>
+    </div>
+  </form>
+  <p id="address-status" role="status" aria-live="polite"></p>
+  <section aria-label="Saved sites">
+    <h2>Saved sites</h2>
+    <p>Saved on this device only. Query strings and fragments aren’t saved.</p>
+    <ul id="saved-sites"></ul>
+  </section>
   <p id="status" role="status" aria-live="polite">Checking availability…</p>
   <button id="open" type="button" disabled>Open private browser</button>
   <section id="panel" aria-label="Remote browser controls" hidden>

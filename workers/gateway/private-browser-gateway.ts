@@ -14,8 +14,8 @@ export interface PrivateBrowserGatewayEnv {
   HIVE_PRIVATE_BROWSER_BROKER?: Broker
 }
 
-type Operation = 'status' | 'open' | 'frame' | 'input' | 'close'
-const methods = { status: 'GET', open: 'POST', frame: 'GET', input: 'POST', close: 'POST' } as const
+type Operation = 'status' | 'open' | 'frame' | 'input' | 'navigate' | 'close'
+const methods = { status: 'GET', open: 'POST', frame: 'GET', input: 'POST', navigate: 'POST', close: 'POST' } as const
 
 function securityHeaders(type: string): HeadersInit {
   return {
@@ -119,6 +119,14 @@ async function postPayload(request: Request, op: Operation): Promise<Record<stri
   const bytes = await bounded(request.body, 1024)
   if (!bytes?.length) return null
   const value: unknown = JSON.parse(new TextDecoder('utf-8',{ fatal: true }).decode(bytes))
+  if (op === 'navigate') {
+    if (!plain(value) || !exact(value,['url']) || typeof value.url !== 'string' ||
+        encoder.encode(value.url).length > 512 || value.url.includes('\\') ||
+        Array.from(value.url).some(char => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)) return null
+    const url = new URL(value.url)
+    if (url.origin !== 'https://github.com' || url.username || url.password || encoder.encode(url.href).length > 512) return null
+    return { url: url.href }
+  }
   return op === 'input' ? validInput(value) ? value : null : plain(value) && exact(value, []) ? value : null
 }
 
@@ -127,7 +135,7 @@ function brokerRequest(op: Operation | 'revoke', handle: string, exp: number, pa
   if (payload) headers.set('content-type','application/json')
   return new Request(brokerOrigin + '/' + op, {
     method: op === 'revoke' ? 'POST' : methods[op], headers, body: payload ? JSON.stringify(payload) : undefined,
-    redirect: 'manual', signal: AbortSignal.timeout(op === 'open' ? 26000 : 3500),
+    redirect: 'manual', signal: AbortSignal.timeout(op === 'open' ? 26000 : op === 'navigate' ? 14000 : 3500),
   })
 }
 
@@ -159,6 +167,7 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
       return new Response(bytes, { headers: securityHeaders('image/png') })
     }
     await reply.body?.cancel()
+    if (reply.status === 400) return failure('browser_workspace_invalid_input',400)
     if (reply.status === 409) return failure('browser_workspace_busy',409)
     if (reply.status === 404) return failure('browser_workspace_closed',404)
     if (op !== 'frame' && reply.status === 204) {

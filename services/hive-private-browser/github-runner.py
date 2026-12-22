@@ -16,6 +16,7 @@ import socketserver
 import urllib.request
 import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit
 
 DEVICE = """import fcntl,os,sys
 originals=tuple(map(int,sys.argv[1:3]))
@@ -125,6 +126,30 @@ class Browser:
             raise RuntimeError("navigation")
         self.phase = "github-form"
         self.wait_fixture("location.origin==='https://github.com' && !!document.querySelector('input[name=login]') && !!document.querySelector('input[type=password]')",lambda ok:ok is True)
+    def navigate(self, data):
+        if type(data) is not dict or set(data) != {"url"} or type(data["url"]) is not str:
+            raise ValueError("destination")
+        raw=data["url"]
+        if not raw or len(raw.encode())>512 or "\\" in raw or any(ord(char)<=32 or ord(char)==127 for char in raw):
+            raise ValueError("destination")
+        u=urlsplit(raw)
+        if u.scheme!="https" or u.netloc.lower() not in ("github.com","github.com:443") or u.username or u.password:
+            raise ValueError("destination")
+        previous=self.tab("Page.getFrameTree")["frameTree"]["frame"].get("url","")
+        nav=self.tab("Page.navigate",{"url":raw})
+        if nav.get("errorText"):
+            raise ValueError("navigation")
+        deadline=time.monotonic()+6
+        while time.monotonic()<deadline:
+            frame=self.tab("Page.getFrameTree")["frameTree"]["frame"]
+            current=frame.get("url","")
+            destination=urlsplit(current)
+            if not frame.get("unreachableUrl") and destination.scheme=="https" and destination.hostname=="github.com":
+                if current == raw or (current != previous and (destination.path or "/") == (u.path or "/")):
+                    return
+            time.sleep(.16)
+        raise ValueError("unconfirmed navigation")
+
     def input(self, data):
         if type(data) is not dict:
             raise ValueError("input")
@@ -266,14 +291,16 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404)
     def do_POST(self):
         if not self.server.ready:self.reply(503);return
-        if self.path != "/input":
+        if self.path not in ("/input","/navigate"):
             self.reply(404)
             return
         try:
             raw=self.headers.get("Content-Length","")
             if self.headers.get("Content-Type")!="application/json" or not re.fullmatch(r"[1-9]\d{0,3}",raw) or int(raw)>1024:
                 raise ValueError("length")
-            self.server.browser.input(json.loads(self.rfile.read(int(raw))))
+            data=json.loads(self.rfile.read(int(raw)))
+            if self.path=="/navigate":self.server.browser.navigate(data)
+            else:self.server.browser.input(data)
             self.reply(204)
         except (ValueError,TypeError):
             self.reply(400)

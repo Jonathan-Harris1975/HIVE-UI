@@ -80,6 +80,19 @@ describe('private browser HIVE owner gateway', () => {
     expect(await one.json()).toEqual(input)
   })
 
+  it('navigates only to a canonical HTTPS GitHub URL without credentials', async () => {
+    const { env, fetch } = setup()
+    for (const url of [
+      'http://github.com/', 'https://example.org/', 'https://github.com.example.org/',
+      'https://user:password@github.com/', 'https://github.com:444/', 'javascript:alert(1)',
+      'https://127.0.0.1/', 'https://github.com\\@example.org/', 
+    ]) expect((await privateBrowserGateway(request('navigate',{ url }),env,owner,secret)).status).toBe(400)
+    expect(fetch).not.toHaveBeenCalled()
+    expect((await privateBrowserGateway(request('navigate',{ url: 'https://GitHub.com:443/topics' }),env,owner,secret)).status).toBe(200)
+    expect(fetch.mock.calls[0][0].url).toBe('https://browser-workspace.internal/navigate')
+    expect(await fetch.mock.calls[0][0].json()).toEqual({ url: 'https://github.com/topics' })
+  })
+
   it('denies invalid controls, arbitrary destinations and oversized bodies', async () => {
     const { env, fetch } = setup()
     for (const [op, payload] of [
