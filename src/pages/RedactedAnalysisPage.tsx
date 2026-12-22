@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
-import { Button, Card, PageHeader } from '../components/ui'
+import { Button, Card } from '../components/ui'
 import { ApiError, apiFetch } from '../lib/api'
 import {
   paidRedactedAnalysePath, paidRedactedAvailability, paidRedactedAvailabilityPath, paidRedactedMode,
@@ -163,7 +163,7 @@ export function RedactedAnalysisPage() {
   return (
     <div className="h-full overflow-y-auto p-4 sm:p-6 lg:p-8">
       <div className="mx-auto max-w-3xl space-y-4">
-        <PageHeader title="Redacted text analysis" description="A separate, single-pass tool. Nothing is added to HIVE chat history." />
+        <p className="text-sm leading-6 text-hive-muted">A separate, single-pass tool. Nothing is added to HIVE chat history.</p>
         <Card>
           <p className="text-sm leading-6 text-slate-300">
             Remove personal information, private details and credentials before pasting. This tool accepts plain redacted text only.

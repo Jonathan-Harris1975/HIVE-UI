@@ -271,7 +271,9 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     for (const [width, height] of [[320, 600], [360, 720], [768, 1024], [1440, 900]]) {
       await page.setViewportSize({ width, height })
       await page.goto('/github-approvals')
-      await expect(page.getByRole('heading', { name: 'GitHub risk reviews' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'GitHub risk reviews', level: 1 })).toBeVisible()
+      await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
+      await expect(page.getByRole('main')).toHaveCount(1)
       const approve = page.getByRole('button', { name: 'Approve', exact: true })
       if (width <= 360) await swipeContentToReach(page, approve)
       await approve.click()

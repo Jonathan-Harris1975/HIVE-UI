@@ -95,7 +95,6 @@ export function OverviewPage() {
       <div className="hive-overview-inner">
         <section className="hive-command-hero" aria-labelledby="command-title">
           <div>
-            <p className="hive-kicker">HIVE / Control centre</p>
             <h2 id="command-title">Your ecosystem at a glance</h2>
             <p>Exceptions, evidence and operational activity.</p>
           </div>
@@ -175,7 +174,7 @@ export function OverviewPage() {
         </div>
 
         <section aria-labelledby="workspace-title">
-          <div className="hive-section-heading"><div><h2 id="workspace-title">Your workspaces</h2><p>Go directly to the tools you need.</p></div></div>
+          <div className="hive-section-heading"><div><h2 id="workspace-title">Your workspaces</h2></div></div>
           <div className="hive-workspace-grid">
             {destinations.map(({ to, title, description, icon: Icon }) => (
               <Link to={to} key={to} className="hive-workspace-card">

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { Card, PageHeader, Section, Stat } from '../components/ui'
+import { Card, Section, Stat } from '../components/ui'
 import { apiFetch } from '../lib/api'
 import { comparisonHint, spendDate, spendMoney, type SpendResponse } from '../lib/llm-spend'
 
@@ -59,16 +59,14 @@ export function LlmSpendPage() {
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
-      <PageHeader
-        title="Daily LLM spend"
-        description="OpenRouter charges across your account, with model costs and clear evidence gaps."
-        action={
-          <button className={button} disabled={loading} onClick={() => setRevision((value) => value + 1)}>
-            <RefreshCw className="mr-2 inline h-4 w-4" aria-hidden="true" />
-            Reload report
-          </button>
-        }
-      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm leading-6 text-hive-muted">
+          OpenRouter charges across your account, with model costs and clear evidence gaps.
+        </p>
+        <button type="button" className={button} disabled={loading} onClick={() => setRevision((value) => value + 1)}>
+          <RefreshCw className="mr-2 inline h-4 w-4" aria-hidden="true" /> Reload report
+        </button>
+      </div>
       <form onSubmit={viewDate} className="flex flex-wrap items-end gap-3">
         <label className="space-y-1 text-sm text-slate-300">
           <span className="block">Reporting date</span>

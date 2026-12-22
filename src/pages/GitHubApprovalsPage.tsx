@@ -471,12 +471,10 @@ export function GitHubApprovalsPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Governed repository actions</p>
-          <h1 className="mt-2 text-2xl font-semibold text-white">GitHub risk reviews</h1>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
+          <p className="max-w-3xl text-sm leading-6 text-slate-300">
             Review open PRs carrying `autonomy:risk-approval-required`, `high-risk`, `risk:high`, `risk/high` or `risk-high`.
             HIVE refreshes the PR, confirms the exact head SHA and checks CI immediately
             before it submits an owner review.
@@ -734,6 +732,6 @@ export function GitHubApprovalsPage() {
         durable audit entry before submission and rechecks the PR head and reported checks;
         stale or incomplete evidence fails closed.
       </p>
-    </main>
+    </div>
   )
 }
