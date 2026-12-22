@@ -14,5 +14,5 @@ export async function invokeCompatibilityWorkflow(env, event, step, probe) {
   return await step.do("Run one private synthetic compatibility probe", {
     retries: { limit: 0, delay: "1 second" },
     timeout: "3 minutes",
-  }, async () => await probe());
+  }, async () => probe());
 }
