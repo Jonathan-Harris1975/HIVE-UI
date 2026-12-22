@@ -141,6 +141,24 @@ describe('private browser HIVE owner gateway', () => {
     expect(fetch.mock.calls).toHaveLength(before)
   })
 
+  it('returns only short reviewed text through the existing owner gate', async () => {
+    const { env, fetch } = setup(() => Response.json({ text:'Example Domain' }))
+    const scoped = { ...env, HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS:'true' }
+    expect((await privateBrowserGateway(request('excerpt',{x:100,y:200}),scoped,null,secret)).status).toBe(401)
+    expect((await privateBrowserGateway(request('excerpt',{x:100,y:200}),env,owner,secret)).status).toBe(400)
+    expect((await privateBrowserGateway(request('excerpt',{x:1024,y:200}),scoped,owner,secret)).status).toBe(400)
+    expect((await privateBrowserGateway(request('excerpt',{x:100,y:200,url:'https://example.org'}),scoped,owner,secret)).status).toBe(400)
+    expect(fetch).toHaveBeenCalledTimes(0)
+    const reply=await privateBrowserGateway(request('excerpt',{x:100,y:200}),scoped,owner,secret)
+    expect(reply.status).toBe(200)
+    expect(await reply.json()).toEqual({ text:'Example Domain' })
+    expect(reply.headers.get('cache-control')).toContain('no-store')
+    const flagged=setup(()=>Response.json({text:'password: fake-secret-value'}))
+    const unsafe=await privateBrowserGateway(request('excerpt',{x:100,y:200}),
+      {...flagged.env,HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS:'true'},owner,secret)
+    expect(unsafe.status).toBe(400)
+  })
+
   it('never redirects or forwards broker headers; frames are PNG and cannot be cached', async () => {
     const frame = Uint8Array.of(137,80,78,71,13,10,26,10,0)
     const { env } = setup(() => new Response(frame, { headers: { 'content-type':'image/png', 'set-cookie':'hidden' } }))

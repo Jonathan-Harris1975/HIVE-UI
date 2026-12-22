@@ -10,7 +10,7 @@ const publicPath=new Map([
  [tools+'/viewer.css',['public/tools/private-browser/viewer.css','text/css']],
 ])
 test.use({ viewport: { width:360, height:760 }, isMobile:true, hasTouch:true })
-async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false, statusCode=200) {
+async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false, statusCode=200, excerpt=false) {
  const calls=[]
  await page.route('**/*', async route=>{
   const url=new URL(route.request().url())
@@ -25,11 +25,12 @@ async function fixture(page, available, public_https=false, openStatus=200, slow
   const body=route.request().postDataJSON()
   calls.push([op,body])
   if(op==='status' && statusCode!==200) await route.fulfill({status:statusCode,json:{ok:false}})
+  else if(op==='excerpt') await route.fulfill({json:{text:'A harmless webpage paragraph.'}})
   else if(op==='open' && openStatus!==200) await route.fulfill({status:openStatus,json:{ok:false}})
   else if(op==='frame' && slowFrame && calls.filter(([kind])=>kind==='frame').length===1) {
    await route.fulfill({status:503,json:{ok:false}})
   } else if(op==='frame') await route.fulfill({status:200,body:Buffer.from(png,'base64'),contentType:'image/png'})
-  else await route.fulfill({status:200,json:op==='status'?{available,public_https,dynamic_viewport:dynamic}:{ok:true}})
+  else await route.fulfill({status:200,json:op==='status'?{available,public_https,dynamic_viewport:dynamic,excerpt_review:excerpt}:{ok:true}})
  })
  return calls
 }
@@ -202,4 +203,21 @@ test('an expired HIVE session during startup offers the same recovery',async({pa
  await expect(page.getByRole('link',{name:'Sign in to HIVE',exact:true})).toBeVisible()
  await expect(page.getByRole('link',{name:'Open on this device'})).toBeHidden()
  expect(calls).toEqual([['status',null],['open',{}]])
+})
+
+test('text picking is explicit, previews a paragraph and never clicks the site',async({page})=>{
+ const calls=await fixture(page,true,true,200,false,false,200,true)
+ await page.goto(origin+tools+'.html')
+ await page.getByRole('textbox',{name:'Website address'}).fill('example.org')
+ await page.getByRole('button',{name:'Go in private browser'}).tap()
+ const screen=page.locator('#screen')
+ await expect(screen).toHaveAttribute('src',/^blob:/)
+ await page.getByRole('button',{name:'Pick text for Chat'}).tap()
+ await screen.tap({position:{x:30,y:40}})
+ await expect(page.getByRole('textbox',{name:'Text to share'})).toHaveValue('A harmless webpage paragraph.')
+ expect(calls.filter(([op])=>op==='input')).toHaveLength(0)
+ expect(calls.filter(([op])=>op==='excerpt')).toHaveLength(1)
+ await page.getByRole('button',{name:'Discard',exact:true}).tap()
+ await expect(page.getByRole('textbox',{name:'Text to share'})).toBeHidden()
+ expect(calls.every(([op])=>['status','open','navigate','frame','excerpt'].includes(op))).toBe(true)
 })

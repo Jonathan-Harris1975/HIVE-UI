@@ -66,3 +66,21 @@ test('private browser returns to the viewer after HIVE sign-in',async({page})=>{
   await expect(page.getByRole('button',{name:'Go in private browser'})).toBeEnabled()
   expect(await page.evaluate(()=>sessionStorage.getItem('hive:private-browser:resume:v1'))).toBeNull()
 })
+
+test('a private browser excerpt stays a draft until the operator sends it',async({page})=>{
+  test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL),'This test uses a local same-origin handoff')
+  const writes: string[]=[]
+  await page.route('**/api/**',r=>{
+    if(r.request().method()==='POST')writes.push(new URL(r.request().url()).pathname)
+    return r.fulfill({json:{ok:true,authenticated:true,conversations:[],models:[],presets:[]}})
+  })
+  const id='4167bedc-ef99-47dc-b794-86ceb1f44fa0'
+  await page.addInitScript(ticket=>{
+    const c=new BroadcastChannel('hive-browser-excerpt:'+ticket)
+    c.onmessage=e=>{ if(e.data==='request')c.postMessage({text:'Synthetic paragraph for review.'}) }
+  },id)
+  await page.goto('/chat#browser-excerpt='+id)
+  await page.getByRole('button',{name:'Add to draft',exact:true}).click()
+  await expect(page.locator('textarea').last()).toHaveValue(/Synthetic paragraph for review/)
+  expect(writes.filter(p=>/(chat|stream|conversation)/i.test(p))).toEqual([])
+})

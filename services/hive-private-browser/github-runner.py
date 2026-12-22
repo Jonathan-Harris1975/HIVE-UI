@@ -178,6 +178,28 @@ class Browser:
             time.sleep(.16)
         raise ValueError("unconfirmed navigation")
 
+    def excerpt(self,data):
+        if not PUBLIC or type(data) is not dict or set(data)!={"x","y"}:
+            raise ValueError("excerpt")
+        x,y=data["x"],data["y"]
+        if type(x) is not int or type(y) is not int or not (0<=x<self.viewport[0] and 0<=y<self.viewport[1]):
+            raise ValueError("position")
+        guard='input,textarea,select,button,form,[contenteditable],[role="textbox"],[role="button"],[hidden],[aria-hidden="true"]'
+        js="""(([x,y],guard)=>{
+          const hit=document.elementFromPoint(x,y);
+          if(location.protocol!=="https:" || !hit || hit.closest(guard))return "";
+          const block=hit.closest("p,li,blockquote,h1,h2,h3,h4,h5,h6,td,th,pre,figcaption");
+          if(!block || block.closest(guard) || block.querySelector(guard))return "";
+          return (block.innerText||"").trim().slice(0,500);
+        })("""+json.dumps([x,y])+","+json.dumps(guard)+")"
+        top=self.tab("Page.getFrameTree")["frameTree"]["frame"]["id"]
+        world=self.tab("Page.createIsolatedWorld",{"frameId":top,"worldName":"HIVE excerpt"})
+        result=self.tab("Runtime.evaluate",{"expression":js,"contextId":world["executionContextId"],"returnByValue":True})
+        value=result.get("result",{}).get("value") if not result.get("exceptionDetails") else None
+        if type(value) is not str or not value or len(value.encode())>1800:
+            raise ValueError("excerpt unavailable")
+        return value
+
     def input(self, data):
         if type(data) is not dict:
             raise ValueError("input")
@@ -361,14 +383,14 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(2.0)
-    def reply(self,status, body=b""):
+    def reply(self,status, body=b"", media="image/png"):
         self.send_response(status)
         self.send_header("Cache-Control","no-store")
         if self.path=="/ready":
             self.send_header("X-Browser-Stage",self.server.browser.phase)
             self.send_header("X-Relay-Stage",RELAY_STATE)
         if body:
-            self.send_header("Content-Type","image/png")
+            self.send_header("Content-Type",media)
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
         if body:
@@ -386,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404)
     def do_POST(self):
         if not self.server.ready:self.reply(503);return
-        if self.path not in ("/input","/navigate","/resize"):
+        if self.path not in ("/input","/navigate","/resize","/excerpt"):
             self.reply(404)
             return
         try:
@@ -394,6 +416,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Content-Type")!="application/json" or not re.fullmatch(r"[1-9]\d{0,3}",raw) or int(raw)>1024:
                 raise ValueError("length")
             data=json.loads(self.rfile.read(int(raw)))
+            if self.path=="/excerpt":
+                text=self.server.browser.excerpt(data)
+                self.reply(200,json.dumps({"text":text},ensure_ascii=False).encode(),"application/json")
+                return
             if self.path=="/navigate":self.server.browser.navigate(data)
             elif self.path=="/resize":self.server.browser.resize(data)
             else:self.server.browser.input(data)
