@@ -23,15 +23,17 @@ binding. The Docker source is the same immutable OCI index used in the
 - The local fixture requires 1 GiB /dev/shm. Cloudflare does not document a
   configurable Docker `--shm-size`; the probe reports a small/unknown amount
   and stops rather than changing isolation or claiming compatibility.
-  The LinuxServer image requires working s6/Chromium process startup in the
-  real runtime. A local stand-in cannot establish Cloudflare compatibility.
+  The fixture uses upstream's native Selkies session launcher under UID 1000,
+  not LinuxServer's root s6 boot. It still uses the existing Chromium wrapper,
+  valid for the offline fixed page only. Cloudflare's native scheduling capabilities
+  mean UID alone does not establish a browser protection boundary. A local stand-in cannot establish Cloudflare compatibility.
 
 `node --test tests/fixtures/cloudflare-selkies/probe.test.mjs` exercises the
 safety contract without starting a container.
 
 The isolated build check uses the explicitly pinned Wrangler 4.176.0 and checks
-only bundling/configuration; it does not upload an image or validate the real
-runtime. From the repository root, the equivalent local preparation is:
+bundling, a local image build and a non-root Docker startup/auth/shutdown check.
+It does not upload an image or validate the Cloudflare runtime. From the repository root, the equivalent local preparation is:
 
 ```sh
 npm exec --yes --package=wrangler@4.176.0 --   wrangler deploy --config tests/fixtures/cloudflare-selkies/wrangler.toml --dry-run

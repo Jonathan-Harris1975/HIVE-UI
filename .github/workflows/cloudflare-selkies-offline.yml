@@ -19,7 +19,7 @@ jobs:
     name: Credential-free dry-run and image build
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - name: Check out exact PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,3 +53,6 @@ jobs:
             --file tests/fixtures/cloudflare-selkies/Dockerfile \
             --iidfile "$RUNNER_TEMP/selkies-offline-image-id" tests/fixtures
           test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$(cat "$RUNNER_TEMP/selkies-offline-image-id")")" = "linux/amd64"
+
+      - name: Verify the real non-root boot without network or published ports
+        run: timeout -s TERM -k 10 80 bash tests/fixtures/cloudflare-selkies/docker-smoke.sh "$RUNNER_TEMP/selkies-offline-image-id"
