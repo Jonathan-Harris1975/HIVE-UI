@@ -10,8 +10,8 @@ import { healthyServiceCount, healthEvidenceFresh, serviceAttentionRank } from '
 import type { HealthResponse, OpsEventsResponse, RepoHealthResponse } from '../types/api'
 
 const destinations = [
-  { to: '/ops', title: 'Operations', description: 'Runtime health, alerts and lifecycle evidence', icon: Activity },
-  { to: '/repositories', title: 'Repositories', description: 'Governed snapshots, service health and scheduled work', icon: FolderGit2 },
+  { to: '/ops', title: 'Operations', description: 'Alerts, reviews, scheduled work and maintenance reports', icon: Activity },
+  { to: '/repositories', title: 'Repositories', description: 'Current release evidence and governed snapshots', icon: FolderGit2 },
   { to: '/execution', title: 'Execution', description: 'Prepare controlled plans and review decisions', icon: Workflow },
   { to: '/chat', title: 'Chat', description: 'Ask HIVE, investigate evidence and continue conversations', icon: Bot },
   { to: '/files', title: 'Files', description: 'Browse and work with authenticated storage', icon: Files },

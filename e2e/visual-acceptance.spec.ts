@@ -386,6 +386,12 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await page.route('**/api/v1/workflow-graphs/templates', (route) => route.fulfill({ json: { ok: true, templates: {} } }))
     await page.route('**/api/v1/db/purge-reset/targets', (route) => route.fulfill({ json: { ok: true, targets: [] } }))
     await page.route('**/api/v1/system/ops-events?*', (route) => route.fulfill({ json: { ok: true, count: 0, items: [] } }))
+    await page.route('**/api/v1/system/repo-health?*', (route) => route.fulfill({ json: {
+      ok: true, generated_at: now, repos: [{ repo: 'MAST', status: 'healthy',
+        operational: { status: 'healthy', payload: { last_tick_at: now, recent_jobs: [
+          { job: 'Synthetic scheduled execution', group: 'test', ok: false, finished_at: now },
+        ] } } }],
+    } }))
     await page.route('**/api/v1/system/lifecycle-reviews', (route) => route.fulfill({ json: {
       ok: true, scope: 'persisted_human_review_records', verification_status: 'verified', observed_at: now,
       count: 1, unverified_count: 0, unverified_items: [], items: [{
@@ -413,6 +419,10 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     } }))
     await page.goto('/ops', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('ops-snapshot-time')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Recent scheduled work' })).toContainText('Synthetic scheduled execution')
+    await expect(page.getByRole('region', { name: 'Recent scheduled work' })).toContainText('Failed execution: 1')
+    await expect(page.getByRole('region', { name: 'Ecosystem production readiness' })).toHaveCount(0)
+
     await expect(page.getByText(r2Key, { exact: false })).toBeVisible()
     await expect(page.getByText(sha, { exact: false })).toBeVisible()
     const menu = page.getByRole('button', { name: 'Open navigation' })
@@ -428,6 +438,9 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await checkViewport(page, 'Synthetic Ops at 320 px')
     await checkOpsScrollRegion()
     await page.getByText('Review details', { exact: true }).click()
+    await expect(page.getByText('Per-repository report evidence', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Open report for HIVE', exact: true })).toBeHidden()
+    await page.getByText('Per-repository report evidence', { exact: true }).click()
     await page.getByText('Report history (1)', { exact: true }).click()
     await expect(page.getByText(checkName, { exact: false })).toBeVisible()
     await expect(page.getByText(historyKey, { exact: true })).toBeVisible()
@@ -435,7 +448,7 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await checkOpsScrollRegion()
     await checkControlNames(page, 'Synthetic Ops expanded at 320 px')
 
-    const weeklySection = page.getByRole('region', { name: /Weekly repository overview/ })
+    const weeklySection = page.getByRole('region', { name: /Weekly maintenance reports/ })
     await expect(weeklySection.getByRole('link', { name: /Open report for/ })).toHaveCount(8)
     await expect(weeklySection.getByText('Verified at observation', { exact: true })).toHaveCount(8)
     const hiveRow = weeklySection.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Open report for HIVE', exact: true }) })

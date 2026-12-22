@@ -7,16 +7,14 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
-import { EcosystemProductionPanel, ScheduledWorkPanel } from '../components/EcosystemProductionPanel'
+import { Link, useSearchParams } from 'react-router'
+import { EcosystemProductionPanel } from '../components/EcosystemProductionPanel'
 import { RepositoryGitHubStatus } from '../components/RepositoryGitHubStatus'
 import { StatusBadge } from '../components/StatusBadge'
 import { apiFetch } from '../lib/api'
 import { formatBytes, formatDate } from '../lib/format'
-import { GOVERNED_REPOSITORIES, healthyServiceCount, healthEvidenceFresh } from '../lib/repositories'
+import { GOVERNED_REPOSITORIES } from '../lib/repositories'
 import type {
-  RepoHealthItem,
-  RepoHealthResponse,
   RepositoryListResponse,
   RepositoryRefreshConfiguration,
   RepositorySummary,
@@ -25,7 +23,6 @@ import type {
 type OverviewState = {
   repositories: RepositorySummary[]
   refreshConfig: RepositoryRefreshConfiguration | null
-  repoHealth: RepoHealthResponse | null
 }
 
 function freshnessStatus(
@@ -84,10 +81,6 @@ function repositoryReadiness(repo: RepositorySummary): string {
   return 'readonly'
 }
 
-function healthByRepository(repoHealth: RepoHealthResponse | null): Map<string, RepoHealthItem> {
-  return new Map((repoHealth?.repos ?? []).map((item) => [item.repo, item]))
-}
-
 function formatUnixDate(value?: number | null): string {
   if (!value) return 'Not reported'
   return formatDate(new Date(value * 1000).toISOString())
@@ -99,27 +92,21 @@ export function RepositoriesPage() {
   const [state, setState] = useState<OverviewState>({
     repositories: [],
     refreshConfig: null,
-    repoHealth: null,
   })
   const [loading, setLoading] = useState(true)
-  const [now, setNow] = useState(Date.now)
   const [error, setError] = useState<string | null>(null)
 
-  const loadOverview = useCallback(async (forceHealth = false) => {
+  const loadOverview = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const [repositoriesResult, refreshResult, healthResult] = await Promise.all([
+      const [repositoriesResult, refreshResult] = await Promise.all([
         apiFetch<RepositoryListResponse>('/v1/repositories'),
         apiFetch<RepositoryRefreshConfiguration>('/v1/repositories/refresh-config').catch(() => null),
-        apiFetch<RepoHealthResponse>(
-          `/v1/system/repo-health?force_refresh=${forceHealth}`,
-        ).catch(() => null),
       ])
       setState({
         repositories: repositoriesResult.repositories ?? [],
         refreshConfig: refreshResult,
-        repoHealth: healthResult,
       })
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Repository overview could not be loaded.')
@@ -130,29 +117,17 @@ export function RepositoriesPage() {
   }, [])
 
   useEffect(() => {
-    void loadOverview(false)
+    void loadOverview()
   }, [loadOverview])
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 15_000)
-    return () => window.clearInterval(timer)
-  }, [])
-
   const summariesById = useMemo(
     () => new Map(state.repositories.map((repo) => [repo.repository_id, repo])),
     [state.repositories],
   )
-  const healthMap = useMemo(() => healthByRepository(state.repoHealth), [state.repoHealth])
   const registeredCount = state.repositories.length
   const fullyCurrentCount = useMemo(
     () => state.repositories.filter((repo) => repositoryReadiness(repo) === 'ready').length,
     [state.repositories],
   )
-  const serviceHealthyCount = useMemo(
-    () => healthyServiceCount(state.repoHealth?.repos ?? []),
-    [state.repoHealth],
-  )
-  const currentHealth = !loading && !error && state.repoHealth?.ok === true && Boolean(state.repoHealth.repos?.length)
-    && healthEvidenceFresh(state.repoHealth.generated_at, now)
   const totalFiles = useMemo(
     () => state.repositories.reduce((sum, repo) => sum + repo.file_count, 0),
     [state.repositories],
@@ -170,22 +145,22 @@ export function RepositoriesPage() {
             <div>
               <h2 className="mt-2 text-2xl font-semibold text-white">Repository overview</h2>
               <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-                Read-only status for governed snapshots, Repository Memory, consolidated Intelligence and service health.
+                Current repository release evidence, governed snapshots, Repository Memory and Intelligence.
                 Refresh, QA, Council, repair and deployment work is owned by backend automation and repository CI.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => void loadOverview(true)}
+              onClick={() => void loadOverview()}
               disabled={loading}
               className="flex h-10 items-center justify-center gap-2 rounded-xl border border-white/8 bg-white/[0.04] px-4 text-xs font-medium text-slate-300 hover:bg-white/[0.07] disabled:opacity-50"
             >
               {loading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}
-              Refresh status
+              Refresh snapshots
             </button>
           </div>
 
-          <div className="mt-6 grid grid-cols-2 gap-3 border-t border-white/8 pt-5 xl:grid-cols-5">
+          <div className="mt-6 grid grid-cols-2 gap-3 border-t border-white/8 pt-5 xl:grid-cols-4">
             <div className="min-w-0 rounded-xl border border-[#25415b] bg-hive-raised p-3">
               <p className="text-xs font-medium text-hive-muted">Registered</p>
               <p className="mt-2 break-words text-xl font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${registeredCount}/${GOVERNED_REPOSITORIES.length}`}</p>
@@ -193,12 +168,6 @@ export function RepositoriesPage() {
             <div className="min-w-0 rounded-xl border border-[#25415b] bg-hive-raised p-3">
               <p className="text-xs font-medium text-hive-muted">Fully current</p>
               <p className="mt-2 break-words text-xl font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${fullyCurrentCount}/${GOVERNED_REPOSITORIES.length}`}</p>
-            </div>
-            <div className="min-w-0 rounded-xl border border-[#25415b] bg-hive-raised p-3">
-              <p className="text-xs font-medium text-hive-muted">{currentHealth ? 'Services healthy' : 'Last reported healthy'}</p>
-              <p className="mt-2 break-words text-xl font-semibold tabular-nums text-white">
-                {loading ? 'Loading…' : error ? 'Unavailable' : state.repoHealth?.ok && state.repoHealth.repos ? `${serviceHealthyCount}/${state.repoHealth.repos.length}` : 'Unknown'}
-              </p>
             </div>
             <div className="min-w-0 rounded-xl border border-[#25415b] bg-hive-raised p-3">
               <p className="text-xs font-medium text-hive-muted">Indexed files</p>
@@ -209,8 +178,8 @@ export function RepositoriesPage() {
               <p className="mt-2 break-words text-xl font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : formatBytes(totalBytes)}</p>
             </div>
           </div>
-          <p className="mt-2 text-xs text-slate-400">
-            {currentHealth ? 'Probe observed ' : 'Health evidence not current · last observed '}{formatDate(state.repoHealth?.generated_at)}
+          <p className="mt-3 text-xs text-slate-400">
+            For alerts, scheduled executions and maintenance history, <Link to="/ops" className="text-cyan-200 underline">open Operations</Link>.
           </p>
         </section>
 
@@ -220,25 +189,18 @@ export function RepositoriesPage() {
           </div>
         )}
 
-        <RepositoryGitHubStatus initialRepository={selectedRepository} />
-
         <EcosystemProductionPanel renderRepositoryDetails={(repositoryId) => {
           const repo = summariesById.get(repositoryId)
-          const service = healthMap.get(repositoryId)
           const readiness = repo ? repositoryReadiness(repo) : 'unknown'
           return (
             <div className="mt-3 space-y-2 border-t border-white/8 pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>Governed snapshot</span>
-                <StatusBadge status={readiness === 'readonly' ? 'warning' : readiness}
-                  label={repo ? (readiness === 'ready' ? 'Current' : 'Attention') : 'Missing'} compact />
+                <StatusBadge status={loading || error ? 'unknown' : readiness === 'readonly' ? 'warning' : readiness}
+                  label={loading || error ? 'Unknown' : repo ? (readiness === 'ready' ? 'Current' : 'Attention') : 'Missing'} compact />
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>Service</span>
-                <StatusBadge status={currentHealth ? service?.status ?? 'unknown' : 'unknown'} variant="operational" compact />
-              </div>
-              {!repo && <p className="leading-5 text-amber-200">No governed snapshot registered for this repository.</p>}
-              {repo && (
+              {!loading && !error && !repo && <p className="leading-5 text-amber-200">No governed snapshot registered for this repository.</p>}
+              {!loading && !error && repo && (
                 <details>
                   <summary className="cursor-pointer text-slate-300">Snapshot, memory and intelligence</summary>
                   <p className="mt-2 break-words">{repo.source_filename ?? 'Source filename unavailable'}</p>
@@ -258,9 +220,16 @@ export function RepositoriesPage() {
             </div>
           )
         }} key={selectedRepository} initialQuery={selectedRepository} />
-        <ScheduledWorkPanel scheduler={healthMap.get('MAST')} />
+        <details className="ui-disclosure mt-4" open={selectedRepository ? true : undefined}>
+          <summary>Pull request evidence</summary>
+          <div className="ui-disclosure-body">
+            <RepositoryGitHubStatus initialRepository={selectedRepository} />
+          </div>
+        </details>
 
-        <section className="mt-4 rounded-2xl border border-white/8 bg-hive-panel/60 p-4 sm:p-5">
+        <details className="ui-disclosure mt-4">
+          <summary>Snapshot automation configuration</summary>
+          <div className="ui-disclosure-body">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -295,7 +264,8 @@ export function RepositoriesPage() {
               </div>
             </div>
           )}
-        </section>
+          </div>
+        </details>
 
       </div>
     </div>

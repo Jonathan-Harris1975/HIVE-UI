@@ -94,7 +94,7 @@ const pageMeta: Record<string, { title: string; subtitle: string }> = {
   '/github-approvals': { title: 'GitHub risk reviews', subtitle: 'Owner-authenticated review of high-risk pull requests' },
   '/growth-intelligence': { title: 'Growth intelligence', subtitle: 'Dated brand and commercial evidence' },
   '/llm-spend': { title: 'Daily LLM spend', subtitle: 'Provider charges and evidence coverage' },
-  '/ops': { title: 'Operations', subtitle: 'Live runtime health, infrastructure and integrations' },
+  '/ops': { title: 'Operations', subtitle: 'Alerts, reviews, scheduled work and maintenance reports' },
   '/integrations': { title: 'Integrations', subtitle: 'Connector and governed storage status' },
   '/communications': { title: 'Communications', subtitle: 'Inbox, mail and outreach' },
 }
@@ -612,7 +612,7 @@ function WorkspacePalette({ onClose }: { onClose: () => void }) {
           to: '/chat', label: conversation.title || 'Untitled conversation', conversationId: conversation.id, kind: 'Conversation' as const,
           keywords: [conversation.mode, conversation.model].filter(Boolean).join(' '),
         })),
-        { to: '/ops#weekly-lifecycle-report-title', label: 'Weekly repository overview', kind: 'Report', keywords: 'CI maintenance report' },
+        { to: '/ops#weekly-lifecycle-report-title', label: 'Weekly maintenance reports', kind: 'Report', keywords: 'CI maintenance report' },
         { to: '/ops#lifecycle-review-title', label: 'Needs my review', kind: 'Report', keywords: 'maintenance approvals' },
         { to: '/ops#operational-alerts', label: 'Operational alerts', kind: 'Tool', keywords: 'events activity timeline' },
         { to: '/redacted-analysis', label: 'Redacted text analysis', kind: 'Tool' },

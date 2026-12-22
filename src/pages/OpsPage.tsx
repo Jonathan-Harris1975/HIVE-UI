@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { Link, useLocation } from 'react-router'
+import { ScheduledWorkPanel } from '../components/EcosystemProductionPanel'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import {
   acknowledgeHIVENotification,
@@ -27,12 +28,13 @@ import { ApiError, apiFetch, apiFetchWithMetadata } from '../lib/api'
 import { formatDate } from '../lib/format'
 import { weeklyEvidenceLabel, weeklyHistoryHtmlHref, weeklyReportHtmlHref, weeklyRepositoryReportHtmlHref } from '../lib/weekly-lifecycle-report'
 import { isHistoricalLifecycleReport, isSnapshotFresh, verifiedReviewSnapshot } from '../lib/ops-action-policy'
-import { GOVERNED_REPOSITORIES } from '../lib/repositories'
+import { GOVERNED_REPOSITORIES, healthEvidenceFresh } from '../lib/repositories'
 import type {
   ExecutionPreviewResponse,
   OpsEventItem,
   OpsEventsResponse,
   HealthResponse,
+  RepoHealthResponse,
   WorkflowGraphResponse,
   WorkflowNode,
   WorkflowTemplate,
@@ -175,6 +177,7 @@ export function OpsPage() {
   const { setPayload, setOpen } = useInspector()
   const [tab, setTab] = useState<OpsTab>('overview')
   const [health, setHealth] = useState<HealthResponse | null>(null)
+  const [scheduledEvidence, setScheduledEvidence] = useState<RepoHealthResponse | null>(null)
   const [opsEvents, setOpsEvents] = useState<OpsEventsResponse | null>(null)
   const [lifecycleReport, setLifecycleReport] = useState<WeeklyLifecycleReportCurrentResponse | null>(null)
   const [weeklyReportOpenError, setWeeklyReportOpenError] = useState<string | null>(null)
@@ -255,6 +258,7 @@ export function OpsPage() {
         lifecycleResult,
         lifecycleReviewsResult,
         reportHistoryResult,
+        schedulerResult,
       ] = await Promise.all([
         apiFetch<HealthResponse>('/health', { signal }),
         apiFetch<WorkflowTemplatesResponse>('/v1/workflow-graphs/templates', { signal }),
@@ -267,8 +271,10 @@ export function OpsPage() {
         apiFetch<WeeklyLifecycleReportCurrentResponse>('/v1/system/lifecycle-reports/current', { signal }).catch(() => null),
         apiFetch<{ items?: Array<Record<string, unknown>> }>('/v1/system/lifecycle-reviews', { signal }).catch(() => null),
         apiFetch<{ items?: Array<Record<string, unknown>> }>('/v1/system/lifecycle-reports/history?limit=12', { signal }).catch(() => ({ items: [] })),
+        apiFetch<RepoHealthResponse>('/v1/system/repo-health?force_refresh=false', { signal }).catch(() => null),
       ])
       setHealth(healthResult)
+      setScheduledEvidence(schedulerResult)
       setOpsEvents(opsEventsResult.ok === true && Array.isArray(opsEventsResult.items)
         ? opsEventsResult : { ok: false, error: 'Stored operational alerts could not be verified.' })
       const reviewSnapshot = verifiedReviewSnapshot(lifecycleReviewsResult, Date.now())
@@ -294,6 +300,7 @@ export function OpsPage() {
     } catch (caught) {
       // Clear the previous snapshot so a failed refresh cannot leave stale green status on screen.
       setHealth(null)
+      setScheduledEvidence(null)
       setOpsEvents(null)
       setLifecycleReport(null)
       setLifecycleReviews([])
@@ -321,6 +328,7 @@ export function OpsPage() {
   useEffect(() => {
     if (!snapshotUpdatedAt || operationalSnapshotFresh) return
     setHealth(null)
+    setScheduledEvidence(null)
     setOpsEvents(null)
     setLifecycleReport(null)
     setLifecycleReviews([])
@@ -625,7 +633,7 @@ export function OpsPage() {
         <section className="flex items-start justify-between gap-3 rounded-2xl border border-[#31536b] bg-gradient-to-r from-[#102b43] to-hive-panel px-4 py-5 sm:px-6">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <p className="text-lg font-semibold text-white">Runtime status</p>
+              <p className="text-lg font-semibold text-white">HIVE runtime status</p>
               <StatusBadge status={health?.ok ? 'healthy' : health ? 'down' : loading ? 'checking' : 'unknown'} variant="operational" compact />
             </div>
             <p className="mt-0.5 text-xs text-slate-400 break-words">{health?.build ?? (loading ? 'checking…' : 'unavailable')} · {health?.env ?? 'environment unavailable'}</p>
@@ -699,7 +707,7 @@ export function OpsPage() {
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs text-slate-400">
                       Showing up to 6 stored alerts. These are historical events; clearing them does not repair a job or certify current health.
-                      {' '}<Link to="/repositories" aria-label="Check current ecosystem readiness" className="text-cyan-200 underline">Check current ecosystem readiness</Link>.
+                      {' '}<Link to="/repositories" aria-label="Check live repository readiness" className="text-cyan-200 underline">Check live repository readiness</Link>.
                     </p>
                     <button
                       type="button"
@@ -854,14 +862,20 @@ export function OpsPage() {
               )}
             </section>
 
+            <ScheduledWorkPanel scheduler={
+              scheduledEvidence?.ok === true && healthEvidenceFresh(scheduledEvidence.generated_at, freshnessNow ?? 0)
+                ? scheduledEvidence.repos?.find((item) => item.repo === 'MAST')
+                : undefined
+            } />
+
             <section className="mt-3 rounded-2xl border border-white/8 bg-hive-panel/60 p-4" aria-labelledby="weekly-lifecycle-report-title">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 id="weekly-lifecycle-report-title" className="text-sm font-semibold text-white">
-                    Weekly repository overview · historical
+                    Weekly maintenance reports · historical
                   </h2>
                   <p className="mt-1 text-xs text-slate-400">
-                    Evidence at the time of the report, not a live health check. Council findings are separate.
+                    Historical CI and deployment evidence. For current status, <Link to="/repositories" className="text-cyan-200 underline">open Repositories</Link>. Council findings are separate.
                   </p>
                 </div>
                 {lifecycleReport?.available === true ? (
@@ -907,7 +921,9 @@ export function OpsPage() {
               )}
               {lifecycleReport?.available === true &&
                 Array.isArray((lifecycleReport.report as Record<string, unknown>)?.repositories) && (
-                  <ul className="mt-3 grid gap-1 sm:grid-cols-2">
+                  <details className="mt-3 rounded-lg border border-white/8 px-3 py-2" open={hash === '#weekly-lifecycle-report-title' ? true : undefined}>
+                    <summary className="cursor-pointer text-xs text-cyan-200">Per-repository report evidence</summary>
+                    <ul className="mt-3 grid gap-1 sm:grid-cols-2">
                     {(
                       (lifecycleReport.report as Record<string, unknown>)
                         .repositories as Array<Record<string, unknown>>
@@ -950,7 +966,8 @@ export function OpsPage() {
                         </li>
                       )
                     })}
-                  </ul>
+                    </ul>
+                  </details>
                 )}
               {reportHistory.length > 0 && (
                 <details open={lifecycleReport?.available === false} className="mt-3 rounded-lg border border-white/8 px-3 py-2">
