@@ -1,0 +1,103 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { SessionPayload } from './security'
+import { privateBrowserGateway, privateBrowserRoot, releasePrivateBrowser } from './private-browser-gateway'
+
+const origin = 'https://hive.jonathan-harris.online'
+const secret = 'test-session-signing-secret-at-least-24'
+const owner: SessionPayload = {
+  v: 1, iat: 50, exp: 500, idle_exp: 300, sid: 'only_test_session_handle_A',
+  hive_owner: true, aims_owner: false, browser_fixture_operator: true,
+}
+function request(op: string, body?: unknown, headers?: HeadersInit) {
+  const h = new Headers({ cookie: 'session=do-not-forward', authorization: 'Bearer do-not-forward', 'sec-fetch-site': 'same-origin' })
+  if (body !== undefined) {
+    h.set('content-type','application/json')
+    h.set('origin',origin)
+  }
+  for (const [key, value] of new Headers(headers)) h.set(key,value)
+  return new Request(origin + privateBrowserRoot + '/' + op, {
+    method: body === undefined ? 'GET' : 'POST', headers: h, body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+function setup(response: (req: Request) => Response = () => new Response(null, { status: 204 })) {
+  const fetch = vi.fn(async (req: Request) => response(req))
+  return { env: { HIVE_PRIVATE_BROWSER_ENABLED: 'true', HIVE_PRIVATE_BROWSER_BROKER: { fetch } }, fetch }
+}
+
+describe('private browser HIVE owner gateway', () => {
+  it('denies unauthenticated and non-owner sessions before reaching the private service', async () => {
+    const { env, fetch } = setup()
+    expect((await privateBrowserGateway(request('open',{}),env,null,secret)).status).toBe(401)
+    expect((await privateBrowserGateway(request('open',{}),env,{ ...owner, hive_owner: false },secret)).status).toBe(403)
+    expect((await privateBrowserGateway(request('open',{}),env,{ ...owner, browser_fixture_operator: undefined },secret)).status).toBe(403)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('never admits cross-origin, encoded, query-bearing or top-level frame requests', async () => {
+    const { env, fetch } = setup()
+    expect((await privateBrowserGateway(request('open',{}, { origin:'https://foreign.example' }),env,owner,secret)).status).toBe(403)
+    expect((await privateBrowserGateway(request('frame',undefined,{ 'sec-fetch-mode':'navigate' }),env,owner,secret)).status).toBe(403)
+    expect((await privateBrowserGateway(request('%6fpen',{}),env,owner,secret)).status).toBe(404)
+    expect((await privateBrowserGateway(request('status?target=foo'),env,owner,secret)).status).toBe(404)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('is off without an exact flag and binding, without exposing a setup or viewer URL', async () => {
+    const { fetch, env } = setup()
+    const res = await privateBrowserGateway(request('status'), { ...env, HIVE_PRIVATE_BROWSER_ENABLED: 'false' }, owner, secret)
+    expect(await res.json()).toEqual({ available: false })
+    expect((await privateBrowserGateway(request('open',{}), {}, owner, secret)).status).toBe(503)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('forwards only a derived session handle and bounded canonical input', async () => {
+    const { env, fetch } = setup()
+    const input = { kind: 'text', text:'DUMMY-642' }
+    expect((await privateBrowserGateway(request('input',input),env,owner,secret)).status).toBe(200)
+    await privateBrowserGateway(request('open',{}),env,{ ...owner, idle_exp: 400 },secret)
+    await privateBrowserGateway(request('open',{}),env,{ ...owner, sid: 'only_test_session_handle_B' },secret)
+    const [one,two,three] = fetch.mock.calls.map(args => args[0])
+    expect(one.url).toBe('https://browser-workspace.internal/input')
+    expect(one.headers.get('cookie')).toBeNull()
+    expect(one.headers.get('authorization')).toBeNull()
+    const handle = one.headers.get('x-hive-workspace-owner')
+    expect(handle).toMatch(/^[a-f0-9]{64}$/)
+    expect(handle).not.toContain(owner.sid)
+    expect(two.headers.get('x-hive-workspace-owner')).toBe(handle)
+    expect(three.headers.get('x-hive-workspace-owner')).not.toBe(handle)
+    expect(one.headers.get('x-hive-workspace-expires')).toBe('300')
+    expect(await one.json()).toEqual(input)
+  })
+
+  it('denies invalid controls, arbitrary destinations and oversized bodies', async () => {
+    const { env, fetch } = setup()
+    for (const [op, payload] of [
+      ['open', { url:'https://example.org' }], ['input', { kind:'javascript',script:'dummy' }],
+      ['input', { kind:'click',x:1024,y:0 }], ['input', { kind:'key',key:'Control+L' }],
+      ['input', { kind:'text',text:'x'.repeat(1025) }], ['input', { kind:'text',text:'bad\n' }],
+    ] as const) expect((await privateBrowserGateway(request(op,payload),env,owner,secret)).status).toBe(400)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('never redirects or forwards broker headers; frames are PNG and cannot be cached', async () => {
+    const frame = Uint8Array.of(137,80,78,71,13,10,26,10,0)
+    const { env } = setup(() => new Response(frame, { headers: { 'content-type':'image/png', 'set-cookie':'hidden' } }))
+    const out = await privateBrowserGateway(request('frame'),env,owner,secret)
+    expect(out.headers.get('set-cookie')).toBeNull()
+    expect(out.headers.get('cache-control')).toContain('no-store')
+    expect(new Uint8Array(await out.arrayBuffer())).toEqual(frame)
+    const bad = setup(() => new Response('not PNG', { headers: { 'content-type':'image/png' } }))
+    expect((await privateBrowserGateway(request('frame'),bad.env,owner,secret)).status).toBe(502)
+    const redir = setup(() => new Response(null,{ status:302,headers:{ location:'https://outside.example/' } }))
+    const denied = await privateBrowserGateway(request('frame'),redir.env,owner,secret)
+    expect(denied.status).toBe(503)
+    expect(denied.headers.get('location')).toBeNull()
+  })
+
+  it('revokes the private handle on logout even when new sessions are disabled', async () => {
+    const { env, fetch } = setup()
+    expect(await releasePrivateBrowser({ ...env, HIVE_PRIVATE_BROWSER_ENABLED:'false' },owner,secret)).toBe('closed')
+    expect(fetch.mock.calls[0][0].url).toBe('https://browser-workspace.internal/revoke')
+    expect(fetch.mock.calls[0][0].headers.get('x-hive-workspace-expires')).toBe('500')
+  })
+})
