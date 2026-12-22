@@ -63,7 +63,7 @@ class Browser:
         data = json.dumps(frame,separators=(",",":")).encode() + b"\0"
         if len(data) > 4096 or os.write(self.to_browser,data) != len(data):
             raise RuntimeError("oversize")
-        deadline = time.monotonic() + (15 if method=='Page.navigate' else 2.3)
+        deadline = time.monotonic() + {'Page.navigate':15, 'Page.captureScreenshot':6}.get(method,2.3)
         with selectors.DefaultSelector() as select:
             select.register(self.from_browser,selectors.EVENT_READ)
             while time.monotonic() < deadline:
@@ -115,6 +115,7 @@ class Browser:
         login_target=self.raw("Target.createTarget",{"url":"about:blank","browserContextId":context})["targetId"]
         self.session=self.raw("Target.attachToTarget",{"targetId":login_target,"flatten":True})["sessionId"]
         self.tab("Page.enable")
+        self.tab("Emulation.setDeviceMetricsOverride",{"width":1024,"height":768,"deviceScaleFactor":1,"mobile":False})
         self.phase = "deny-downloads"
         self.raw("Browser.setDownloadBehavior",{"behavior":"deny","browserContextId":context})
         self.phase = "deny-file-chooser"
@@ -180,8 +181,8 @@ class Browser:
         else:
             raise ValueError("input")
     def frame(self):
-        self.tab("Emulation.setDeviceMetricsOverride",{"width":1024,"height":768,"deviceScaleFactor":1,"mobile":False})
-        png=base64.b64decode(self.tab("Page.captureScreenshot",{"format":"png","captureBeyondViewport":False})["data"],validate=True)
+        capture={"format":"png","captureBeyondViewport":False,"optimizeForSpeed":True}
+        png=base64.b64decode(self.tab("Page.captureScreenshot",capture)["data"],validate=True)
         if not 1024<len(png)<=MAX_FRAME or not png.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("frame")
         return png
