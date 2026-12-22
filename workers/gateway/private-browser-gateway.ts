@@ -176,7 +176,10 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
     if (reply.status === 409) return failure('browser_workspace_busy',409)
     if (reply.status === 404) return failure('browser_workspace_closed',404)
     if (op !== 'frame' && reply.status === 204) {
-      return op === 'status' ? json({ available: true, public_https: env.HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS === 'true' && reply.headers.get('x-hive-browser-scope') === 'public-https' },200) : json({ ok: true },200)
+      if (op !== 'status') return json({ ok: true },200)
+      const publicHttps = env.HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS === 'true'
+        && reply.headers.get('x-hive-browser-scope') === 'public-https'
+      return json({ available: true, public_https: publicHttps },200)
     }
     return failure('browser_workspace_unavailable',503)
   } catch { return failure('browser_workspace_unavailable',503) }

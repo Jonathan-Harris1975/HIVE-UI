@@ -102,7 +102,10 @@ describe('private browser HIVE owner gateway', () => {
     const first = 'https://www.cloudflare.com/robots.txt'
     expect((await privateBrowserGateway(request('navigate',{ url:first }),scoped,owner,secret)).status).toBe(200)
     expect(await fetch.mock.calls.at(-1)?.[0].json()).toEqual({url:first})
-    for (const wrong of ['http://example.org/','https://localhost/','https://gateway.internal/','https://127.0.0.1/','https://169.254.169.254/','https://[::1]/','https://example.org:444/','https://u:p@example.org/']) {
+    for (const wrong of [
+      'http://example.org/', 'https://localhost/', 'https://gateway.internal/', 'https://127.0.0.1/',
+      'https://169.254.169.254/', 'https://[::1]/', 'https://example.org:444/', 'https://u:p@example.org/',
+    ]) {
       expect((await privateBrowserGateway(request('navigate',{ url:wrong }),scoped,owner,secret)).status).toBe(400)
     }
     expect(fetch.mock.calls).toHaveLength(3)
