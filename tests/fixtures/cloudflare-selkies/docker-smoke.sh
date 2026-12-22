@@ -41,6 +41,9 @@ for _ in $(seq 1 30); do
         docker rm -fv "$fixture" >/dev/null
         ! docker container inspect "$fixture" >/dev/null 2>&1
         echo "PASS: exact rootless fixture stopped and removed"
+        npm ci --ignore-scripts --no-audit --no-fund
+        npx --no-install playwright install chromium
+        python3 -B tests/fixtures/cloudflare-selkies/viewer-64m.py "$1"
         exit 0
       fi
       ;;
