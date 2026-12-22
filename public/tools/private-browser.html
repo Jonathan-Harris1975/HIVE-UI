@@ -5,35 +5,46 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uTBWjJhnPAZjb7PKGJFTQ+fd1pZh9RfeM8c4jKr1uLM='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kOcHgI70H0kDoEpYYoCFDxwPBhe1Qb95GjsEX2FMELA='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
   <title>Private browser · HIVE</title>
   <link rel="stylesheet" href="/tools/private-browser/viewer.css">
-  <script src="/tools/private-browser/controls.js" integrity="sha256-uTBWjJhnPAZjb7PKGJFTQ+fd1pZh9RfeM8c4jKr1uLM=" defer></script>
+  <script src="/tools/private-browser/controls.js" integrity="sha256-kOcHgI70H0kDoEpYYoCFDxwPBhe1Qb95GjsEX2FMELA=" defer></script>
 </head>
 <body>
-<main>
-  <a href="/">Back to HIVE</a>
-  <h1>Private browser</h1>
+<header class="hive-header">
+  <div class="shell-width">
+    <a class="wordmark" href="/overview" aria-label="HIVE overview">HIVE</a>
+    <h1>Private browser</h1>
+  </div>
+</header>
+<nav class="chat-tabs" aria-label="Chat views">
+  <div class="shell-width">
+    <a href="/chat">Chat</a>
+    <a href="/tools/private-browser" aria-current="page">Private browser</a>
+  </div>
+</nav>
+<main class="shell-width">
   <p id="browser-scope">The private browser opens GitHub. Other public sites can be saved here and opened on this device.</p>
-  <form id="address-form" aria-label="Website address">
+  <form class="address-bar" id="address-form" aria-label="Website address">
     <label for="address">Website address</label>
     <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" placeholder="example.org">
-    <div class="row">
+    <div class="address-actions">
       <button id="navigate" type="submit" disabled>Go in private browser</button>
       <button id="save" type="button" disabled>Save URL</button>
       <a id="device-link" target="_blank" rel="noopener noreferrer" hidden>Open on this device</a>
     </div>
   </form>
   <p id="address-status" role="status" aria-live="polite"></p>
-  <section aria-label="Saved sites">
-    <h2>Saved sites</h2>
-    <p>Saved on this device only. Query strings and fragments aren’t saved.</p>
-    <ul id="saved-sites"></ul>
-  </section>
   <p id="status" role="status" aria-live="polite">Checking availability…</p>
   <section id="panel" aria-label="Remote browser controls" hidden>
-    <div class="row"><button id="close" type="button">Close private browser</button></div>
-    <img id="screen" alt="Remote browser screen. Tap a field on the remote page before typing." width="1024" height="768" draggable="false">
+    <div class="viewport-tools">
+      <button id="actual-size" type="button" aria-pressed="false" aria-controls="viewport">Actual size</button>
+      <button id="close" type="button">Close private browser</button>
+    </div>
+    <p id="zoom-hint" class="zoom-hint" hidden>Swipe within the frame to pan across the page at actual size.</p>
+    <div id="viewport" class="viewport" role="region" aria-label="Browser viewport" tabindex="0">
+      <img id="screen" alt="Remote browser screen. Tap a field on the remote page before typing." width="1024" height="768" draggable="false">
+    </div>
     <div class="row">
       <label for="keys">Type into the remote page</label>
       <input id="keys" type="password" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
@@ -44,6 +55,11 @@
       <button type="button" data-key="Enter">Send Enter</button>
     </div>
   </section>
+  <details class="bookmarks">
+    <summary>Saved sites</summary>
+    <p>Saved on this device only. Query strings and fragments aren’t saved.</p>
+    <ul id="saved-sites"></ul>
+  </details>
   <noscript>JavaScript is required to control the private browser.</noscript>
 </main>
 </body>

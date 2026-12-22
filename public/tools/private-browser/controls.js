@@ -4,6 +4,9 @@
   const close = document.querySelector('#close')
   const panel = document.querySelector('#panel')
   const screen = document.querySelector('#screen')
+  const viewport = document.querySelector('#viewport')
+  const actualSize = document.querySelector('#actual-size')
+  const zoomHint = document.querySelector('#zoom-hint')
   const keys = document.querySelector('#keys')
   const status = document.querySelector('#status')
   const encoder = new TextEncoder()
@@ -267,6 +270,13 @@
       refreshAddress()
     }
   }
+  actualSize.addEventListener('click', () => {
+    const zoomed = viewport.classList.toggle('actual-size')
+    actualSize.setAttribute('aria-pressed', String(zoomed))
+    actualSize.textContent = zoomed ? 'Fit to screen' : 'Actual size'
+    zoomHint.hidden = !zoomed
+    if (!zoomed) viewport.scrollTo(0, 0)
+  })
   close.addEventListener('click', () => end('Private browser closed on this device.'))
   window.addEventListener('pagehide', () => {
     if (!active) return
