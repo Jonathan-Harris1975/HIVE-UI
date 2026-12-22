@@ -1,0 +1,196 @@
+"""Private, offline Chromium runtime. It has no real-site mode."""
+import base64
+import fcntl
+import json
+import os
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import quote
+
+HTML = """<!doctype html><title>HIVE private browser fixture</title>
+<label for="entry">Synthetic value</label><input id="entry">
+<button id="apply" onclick="document.querySelector('output').textContent=document.querySelector('input').value">Apply</button>
+<output></output>"""
+DEVICE = """import fcntl,os,sys
+originals=tuple(map(int,sys.argv[1:3]))
+a,b=(fcntl.fcntl(fd,fcntl.F_DUPFD_CLOEXEC,10) for fd in originals)
+os.dup2(a,3,inheritable=True); os.dup2(b,4,inheritable=True)
+os.close(a); os.close(b)
+for fd in originals:
+    if fd not in (3,4): os.close(fd)
+os.execv(sys.argv[3],sys.argv[3:])
+"""
+KEYS = {
+    "Enter": 13, "Backspace": 8, "Delete": 46, "Tab": 9, "Escape": 27,
+    "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "Home": 36, "End": 35,
+}
+DUMMY_XY = (1024, 768)
+MAX_FRAME = 1536 * 1024
+
+class Browser:
+    def __init__(self, home):
+        source, self.to_browser = os.pipe()
+        self.from_browser, sink = os.pipe()
+        self.buffer = bytearray()
+        self.seq = 0
+        self.session = None
+        exe = "/usr/lib/chromium/chromium"
+        self.process = subprocess.Popen(
+            [sys.executable, "-c", DEVICE, str(source), str(sink), exe,
+             "--headless", "--no-first-run", "--disable-dev-shm-usage", "--disable-gpu",
+             "--disable-background-networking", "--disable-quic", "--allow-chrome-scheme-url",
+             "--remote-debugging-pipe", "--window-size=1024,768", "--user-data-dir="+home+"/profile"],
+             env=dict(os.environ, HOME=home), pass_fds=(source,sink), start_new_session=True,
+             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(source)
+        os.close(sink)
+    def raw(self, method, arg=None, active=False):
+        self.seq += 1
+        ident = self.seq
+        frame = {"id": ident, "method": method, "params": arg or {}}
+        if active:
+            frame["sessionId"] = self.session
+        data = json.dumps(frame,separators=(",",":")).encode() + b"\0"
+        if len(data) > 4096 or os.write(self.to_browser,data) != len(data):
+            raise RuntimeError("oversize")
+        deadline = time.monotonic() + 2.3
+        with selectors.DefaultSelector() as select:
+            select.register(self.from_browser,selectors.EVENT_READ)
+            while time.monotonic() < deadline:
+                while 0 in self.buffer:
+                    idx = self.buffer.index(0)
+                    value = json.loads(self.buffer[:idx])
+                    del self.buffer[:idx+1]
+                    if value.get("id") == ident:
+                        if "error" in value:
+                            raise RuntimeError("browser")
+                        return value["result"]
+                if not select.select(max(0,deadline-time.monotonic())):
+                    break
+                chunk = os.read(self.from_browser,65536)
+                if not chunk:
+                    break
+                self.buffer.extend(chunk)
+                if len(self.buffer) > 3_000_000:
+                    break
+            raise RuntimeError("interrupted")
+    def tab(self, method, arg=None):
+        return self.raw(method,arg,True)
+    def eval_fixture(self, expr):
+        value = self.tab("Runtime.evaluate",{"expression":expr,"returnByValue":True})
+        if "exceptionDetails" in value:
+            return None
+        return value["result"].get("value")
+    def wait_fixture(self, expr, test):
+        end = time.monotonic()+3
+        while time.monotonic() < end:
+            if test(self.eval_fixture(expr)):
+                return
+            time.sleep(.12)
+        raise RuntimeError("fixture")
+    def start(self):
+        self.raw("Browser.getVersion")
+        t=self.raw("Target.createTarget",{"url":"about:blank"})["targetId"]
+        self.session=self.raw("Target.attachToTarget",{"targetId":t,"flatten":True})["sessionId"]
+        self.tab("Page.enable")
+        self.tab("Page.navigate",{"url":"chrome://sandbox/"})
+        def healthy(diag):
+            return isinstance(diag,str) and all(item in " ".join(diag.lower().split()) for item in
+                ("pid namespaces yes","network namespaces yes","seccomp-bpf sandbox yes","you are adequately sandboxed"))
+        self.wait_fixture("document.body?.innerText || ''", healthy)
+        self.tab("Page.navigate",{"url":"data:text/html,"+quote(HTML)})
+        self.wait_fixture("document.title", lambda title: title=="HIVE private browser fixture")
+    def input(self, data):
+        if type(data) is not dict:
+            raise ValueError("input")
+        k=data.get("kind")
+        def position(names):
+            return set(data)==set(names) and type(data["x"]) is int and type(data["y"]) is int and 0<=data["x"]<DUMMY_XY[0] and 0<=data["y"]<DUMMY_XY[1]
+        if k=="click" and position(("kind","x","y")):
+            for action in ("mousePressed","mouseReleased"):
+                self.tab("Input.dispatchMouseEvent",{"type":action,"x":data["x"],"y":data["y"],"button":"left","clickCount":1})
+        elif k=="scroll" and position(("kind","x","y","dy")) and type(data["dy"]) is int and -1200<=data["dy"]<=1200:
+            self.tab("Input.dispatchMouseEvent",{"type":"mouseWheel","x":data["x"],"y":data["y"],"deltaX":0,"deltaY":data["dy"]})
+        elif k=="text" and set(data)=={"kind","text"} and type(data["text"]) is str and 0<len(data["text"].encode())<=256 and not re.search(r"[\x00-\x1f\x7f]",data["text"]):
+            self.tab("Input.insertText",{"text":data["text"]})
+        elif k=="key" and set(data)=={"kind","key"} and type(data["key"]) is str and data["key"] in KEYS:
+            key=data["key"]
+            for action in ("keyDown","keyUp"):
+                self.tab("Input.dispatchKeyEvent",{"type":action,"key":key,"code":key,"windowsVirtualKeyCode":KEYS[key]})
+        else:
+            raise ValueError("input")
+    def frame(self):
+        self.tab("Emulation.setDeviceMetricsOverride",{"width":1024,"height":768,"deviceScaleFactor":1,"mobile":False})
+        png=base64.b64decode(self.tab("Page.captureScreenshot",{"format":"png","captureBeyondViewport":False})["data"],validate=True)
+        if not 1024<len(png)<=MAX_FRAME or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError("frame")
+        return png
+    def stop(self):
+        os.close(self.to_browser)
+        os.close(self.from_browser)
+        if self.process.poll() is None:
+            os.killpg(self.process.pid,signal.SIGTERM)
+            try:
+                self.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.process.pid,signal.SIGKILL)
+                self.process.wait(timeout=2)
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*unused):
+        return
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(2.0)
+    def reply(self,status, body=b""):
+        self.send_response(status)
+        self.send_header("Cache-Control","no-store")
+        if body:
+            self.send_header("Content-Type","image/png")
+        self.send_header("Content-Length",str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+    def do_GET(self):
+        if self.path == "/ready":
+            self.reply(204)
+        elif self.path == "/frame":
+            try:
+                self.reply(200,self.server.browser.frame())
+            except (RuntimeError,OSError,ValueError,KeyError):
+                self.reply(502)
+        else:
+            self.reply(404)
+    def do_POST(self):
+        if self.path != "/input":
+            self.reply(404)
+            return
+        try:
+            raw=self.headers.get("Content-Length","")
+            if self.headers.get("Content-Type")!="application/json" or not re.fullmatch(r"[1-9]\d{0,3}",raw) or int(raw)>1024:
+                raise ValueError("length")
+            self.server.browser.input(json.loads(self.rfile.read(int(raw))))
+            self.reply(204)
+        except (ValueError,TypeError):
+            self.reply(400)
+        except (RuntimeError,OSError,KeyError):
+            self.reply(502)
+
+if __name__=="__main__":
+    if os.getuid()!=1000 or len(sys.argv)!=1:
+        sys.exit(2)
+    with tempfile.TemporaryDirectory(prefix="hive-browser-session-") as home:
+        browser=Browser(home)
+        try:
+            browser.start()
+            with HTTPServer(("0.0.0.0",3001),Handler) as http:
+                http.browser=browser
+                http.serve_forever()
+        finally:
+            browser.stop()
