@@ -44,6 +44,7 @@ label { display: block; font-size: .875rem; font-weight: 600; }
 .viewport-tools { justify-content: space-between; margin-bottom: .45rem; }
 .viewport { overflow: auto; overscroll-behavior: contain; background: #050b14; border-radius: .5rem; }
 #screen { display: block; width: min(100%, 1024px); height: auto; aspect-ratio: 4 / 3; margin-inline: auto; cursor: crosshair; }
+#viewport.responsive #screen { aspect-ratio: auto; }
 #screen:not([src]) { visibility: hidden; }
 .viewport.actual-size { max-height: clamp(220px, 56dvh, 768px); }
 .viewport.actual-size #screen { width: 1024px; margin-inline: 0; }

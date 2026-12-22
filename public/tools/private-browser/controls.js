@@ -20,7 +20,8 @@
   const bookKey = 'hive:private-browser:urls:v1'
   const bookLimit = 20
   let navigating = false, opening = false, closing = false
-  let available = false, publicHttps = false
+  let available = false, publicHttps = false, dynamicViewport = false
+  let frameWidth = 1024, frameHeight = 768, sizing = false, resizeTimer
 
   function validAddress(text) {
     const raw = text.trim()
@@ -84,7 +85,7 @@
   }
   function refreshAddress() {
     const u = validAddress(address.value)
-    navigate.disabled = !available || opening || closing || navigating || !approved(u)
+    navigate.disabled = !available || opening || closing || navigating || sizing || !approved(u)
     save.disabled = !u
     deviceLink.hidden = !u || approved(u)
     if (u && !approved(u)) deviceLink.href = u.href
@@ -107,7 +108,7 @@
   form.addEventListener('submit', async event => {
     event.preventDefault()
     const u = validAddress(address.value)
-    if (!available || opening || closing || !approved(u) || navigating) return
+    if (!available || opening || closing || !approved(u) || navigating || sizing) return
     if (!active && !await start()) return
     if (pending) { feedback.textContent = 'Wait for the current browser action to finish.'; return }
     navigating = true
@@ -144,6 +145,7 @@
   })
   function hide() {
     active = false
+    clearTimeout(resizeTimer)
     ++version
     navigating = false
     refreshAddress()
@@ -194,7 +196,7 @@
     }
   }
   function input(value) {
-    if (!active || navigating) return
+    if (!active || navigating || sizing) return
     if (pending >= 16) { end('The connection could not keep up. The controls stopped.'); return }
     const epoch = version
     ++pending
@@ -209,9 +211,10 @@
   function locationInFrame(event) {
     const rect = screen.getBoundingClientRect()
     if (!screen.naturalWidth || rect.width <= 0 || rect.height <= 0) return null
-    const x = Math.floor((event.clientX - rect.left) * 1024 / rect.width)
-    const y = Math.floor((event.clientY - rect.top) * 768 / rect.height)
-    return x >= 0 && x < 1024 && y >= 0 && y < 768 ? { x, y } : null
+    if (dynamicViewport && (screen.naturalWidth !== frameWidth || screen.naturalHeight !== frameHeight)) return null
+    const x = Math.floor((event.clientX - rect.left) * frameWidth / rect.width)
+    const y = Math.floor((event.clientY - rect.top) * frameHeight / rect.height)
+    return x >= 0 && x < frameWidth && y >= 0 && y < frameHeight ? { x, y } : null
   }
   screen.addEventListener('click', event => {
     const where = locationInFrame(event)
@@ -260,8 +263,13 @@
       }
       active = true
       panel.hidden = false
-      note('Tap a field on the remote page before typing.')
-      return true
+      frameWidth = 1024
+      frameHeight = 768
+      screen.width = frameWidth
+      screen.height = frameHeight
+      await resizeViewport(false)
+      if (active) note('Tap a field on the remote page before typing.')
+      return active
     } catch {
       note('The private browser did not confirm startup. No website was opened.')
       return false
@@ -270,12 +278,64 @@
       refreshAddress()
     }
   }
+  function viewportSize() {
+    if (viewport.classList.contains('actual-size')) return { width: 1024, height: 768 }
+    const width = Math.max(280, Math.min(1024, Math.floor(viewport.clientWidth)))
+    const height = Math.max(220, Math.min(768, Math.floor(document.documentElement.clientHeight * .68)))
+    // The on-screen keyboard must not continually resize the remote page while typing.
+    return { width, height: document.activeElement === keys && width === frameWidth ? frameHeight : height }
+  }
+
+  async function resizeViewport(resumeFrames = true) {
+    if (!active || !dynamicViewport) return
+    const target = viewportSize()
+    if (target.width === frameWidth && target.height === frameHeight) return
+    sizing = true
+    const epoch = ++version
+    frames?.abort()
+    screen.removeAttribute('src')
+    if (image) URL.revokeObjectURL(image)
+    image = ''
+    refreshAddress()
+    note('Resizing private browser…')
+    try {
+      const r = await request('resize', target, AbortSignal.timeout(13400))
+      if (!active || epoch !== version) return
+      if (!r.ok) throw new Error('viewport unavailable')
+      frameWidth = target.width
+      frameHeight = target.height
+      screen.width = frameWidth
+      screen.height = frameHeight
+      note('')
+    } catch {
+      if (active && epoch === version) end('The browser could not confirm the new size. The session was closed for safety.')
+    } finally {
+      sizing = false
+      refreshAddress()
+      if (active && epoch === version && resumeFrames) void showFrames(version)
+    }
+  }
+
+  function queueResize() {
+    clearTimeout(resizeTimer)
+    if (!active || !dynamicViewport) return
+    resizeTimer = setTimeout(() => {
+      if (!active) return
+      if (opening || navigating || sizing || pending) { queueResize(); return }
+      void resizeViewport()
+    }, 240)
+  }
+  new ResizeObserver(queueResize).observe(viewport)
+  window.addEventListener('resize', queueResize)
+  keys.addEventListener('blur', queueResize)
+
   actualSize.addEventListener('click', () => {
     const zoomed = viewport.classList.toggle('actual-size')
     actualSize.setAttribute('aria-pressed', String(zoomed))
-    actualSize.textContent = zoomed ? 'Fit to screen' : 'Actual size'
+    actualSize.textContent = zoomed ? 'Fit to screen' : dynamicViewport ? 'Desktop size' : 'Actual size'
     zoomHint.hidden = !zoomed
     if (!zoomed) viewport.scrollTo(0, 0)
+    queueResize()
   })
   close.addEventListener('click', () => end('Private browser closed on this device.'))
   window.addEventListener('pagehide', () => {
@@ -291,6 +351,9 @@
     const capability = await r.json()
     if (capability.available !== true) { note('Private browsing is off.'); return }
     publicHttps = capability.public_https === true
+    dynamicViewport = publicHttps && capability.dynamic_viewport === true
+    viewport.classList.toggle('responsive', dynamicViewport)
+    if (dynamicViewport) actualSize.textContent = 'Desktop size'
     document.querySelector('#browser-scope').textContent = publicHttps
       ? 'Open public HTTPS websites inside HIVE. Local and private network addresses are blocked.'
       : 'The private browser opens GitHub. Other public sites can be saved here and opened on this device.'

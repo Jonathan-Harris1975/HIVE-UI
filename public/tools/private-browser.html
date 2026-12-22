@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kOcHgI70H0kDoEpYYoCFDxwPBhe1Qb95GjsEX2FMELA='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-w8qOtjAI9FDfLhbDukp2i0loujuM4AzcZpuj5wUzq9s='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
   <title>Private browser · HIVE</title>
   <link rel="stylesheet" href="/tools/private-browser/viewer.css">
-  <script src="/tools/private-browser/controls.js" integrity="sha256-kOcHgI70H0kDoEpYYoCFDxwPBhe1Qb95GjsEX2FMELA=" defer></script>
+  <script src="/tools/private-browser/controls.js" integrity="sha256-w8qOtjAI9FDfLhbDukp2i0loujuM4AzcZpuj5wUzq9s=" defer></script>
 </head>
 <body>
 <header class="hive-header">
@@ -41,7 +41,7 @@
       <button id="actual-size" type="button" aria-pressed="false" aria-controls="viewport">Actual size</button>
       <button id="close" type="button">Close private browser</button>
     </div>
-    <p id="zoom-hint" class="zoom-hint" hidden>Swipe within the frame to pan across the page at actual size.</p>
+    <p id="zoom-hint" class="zoom-hint" hidden>Swipe or scroll within the frame to pan across the wider page.</p>
     <div id="viewport" class="viewport" role="region" aria-label="Browser viewport" tabindex="0">
       <img id="screen" alt="Remote browser screen. Tap a field on the remote page before typing." width="1024" height="768" draggable="false">
     </div>
