@@ -42,6 +42,7 @@ class Browser:
         self.buffer = bytearray()
         self.seq = 0
         self.session = None
+        self.fill_ticket = None
         self.viewport = DEFAULT_VIEWPORT
         self.phase = "browser-native-start"
         exe = "/usr/lib/chromium/chromium"
@@ -177,6 +178,58 @@ class Browser:
                     return
             time.sleep(.16)
         raise ValueError("unconfirmed navigation")
+
+    def text_field(self):
+        self.fill_ticket=None
+        top=self.tab("Page.getFrameTree")["frameTree"]["frame"]["id"]
+        context=self.tab("Page.createIsolatedWorld",{"frameId":top,"worldName":"HIVE approved text"})["executionContextId"]
+        js=r"""(()=>{
+          const field = document.activeElement;
+          const safe = (el) => {
+            if (!el || !el.isConnected || el.disabled || el.readOnly || el.getClientRects().length===0) return false;
+            if (!(el instanceof HTMLTextAreaElement) && !(el instanceof HTMLInputElement && ["search","text"].includes(el.type))) return false;
+            if (!["","off"].includes(el.autocomplete.toLowerCase())) return false;
+            const label=Array.from(el.labels||[]).map(node=>node.innerText).join(" ");
+            const hint=[document.title,location.pathname,el.name,el.id,el.placeholder,el.getAttribute("aria-label"),label].join(" ");
+            return !/password|passcode|\bpin\b|one.time|otp|login|log.in|sign.in|verification|2fa|mfa|credential|secret|token|card|payment|bank|security code|account number|user.?name|email|cvv|ssn|api.?key/i.test(hint);
+          };
+          if(location.protocol!=="https:" || !safe(field))return null;
+          const href=location.href;
+          const label=(Array.from(field.labels||[]).map(node=>node.innerText).join(" ")||field.getAttribute("aria-label")||field.placeholder||field.name||"Text field").trim().slice(0,80);
+          globalThis.hiveApprovedText=(text)=>{
+            if(location.href!==href || document.activeElement!==field || !safe(field))return false;
+            const from=field.selectionStart,to=field.selectionEnd;
+            if(typeof from!=="number" || typeof to!=="number")return false;
+            if(field.maxLength>=0 && field.value.length-to+from+text.length>field.maxLength)return false;
+            field.setRangeText(text,from,to,"end");
+            field.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:text}));
+            return true;
+          };
+          return {origin:location.origin,label};
+        })()"""
+        result=self.tab("Runtime.evaluate",{"expression":js,"contextId":context,"returnByValue":True})
+        value=result.get("result",{}).get("value") if not result.get("exceptionDetails") else None
+        if type(value) is not dict or set(value)!={"origin","label"}:
+            raise ValueError("No approved text field")
+        ticket=secrets.token_hex(24)
+        self.fill_ticket=(ticket,context,time.monotonic()+35)
+        return {"ticket":ticket,**value}
+
+    def fill_text(self,data):
+        prior=self.fill_ticket
+        self.fill_ticket=None
+        if not PUBLIC or not prior or type(data) is not dict or set(data)!={"ticket","text"}:
+            raise ValueError("No approval")
+        ticket,context,deadline=prior
+        text=data["text"]
+        if type(data["ticket"]) is not str or not secrets.compare_digest(ticket,data["ticket"]) or time.monotonic()>=deadline:
+            raise ValueError("Approval expired")
+        if type(text) is not str or not text.strip() or len(text.encode())>600 or re.search(r"[\x00-\x09\x0b-\x1f\x7f]",text):
+            raise ValueError("Text rejected")
+        js="typeof globalThis.hiveApprovedText==='function' && globalThis.hiveApprovedText("+json.dumps(text)+")"
+        result=self.tab("Runtime.evaluate",{"expression":js,"contextId":context,"returnByValue":True})
+        if result.get("exceptionDetails") or result.get("result",{}).get("value") is not True:
+            raise ValueError("Field changed")
 
     def excerpt(self,data):
         if not PUBLIC or type(data) is not dict or set(data)!={"x","y"}:
@@ -408,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404)
     def do_POST(self):
         if not self.server.ready:self.reply(503);return
-        if self.path not in ("/input","/navigate","/resize","/excerpt"):
+        if self.path not in ("/input","/navigate","/resize","/excerpt","/draft-field","/draft-fill"):
             self.reply(404)
             return
         try:
@@ -416,6 +469,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Content-Type")!="application/json" or not re.fullmatch(r"[1-9]\d{0,3}",raw) or int(raw)>1024:
                 raise ValueError("length")
             data=json.loads(self.rfile.read(int(raw)))
+            if self.path=="/draft-field":
+                if not PUBLIC or type(data) is not dict or data:raise ValueError("payload")
+                target=self.server.browser.text_field()
+                self.reply(200,json.dumps(target,ensure_ascii=False).encode(),"application/json")
+                return
+            if self.path=="/draft-fill":
+                self.server.browser.fill_text(data)
+                self.reply(204)
+                return
             if self.path=="/excerpt":
                 text=self.server.browser.excerpt(data)
                 self.reply(200,json.dumps({"text":text},ensure_ascii=False).encode(),"application/json")

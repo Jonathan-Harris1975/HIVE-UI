@@ -159,6 +159,25 @@ describe('private browser HIVE owner gateway', () => {
     expect(unsafe.status).toBe(400)
   })
 
+  it('requires a scoped owner and bounded, non-sensitive text for approved field actions', async () => {
+    const ticket='c'.repeat(48)
+    const {env,fetch}=setup(req=>new URL(req.url).pathname.endsWith('draft-field')
+      ? Response.json({origin:'https://example.org',label:'Feedback',ticket}) : new Response(null,{status:204}))
+    const scoped={...env,HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS:'true'}
+    expect((await privateBrowserGateway(request('draft-field',{}),scoped,null,secret)).status).toBe(401)
+    expect((await privateBrowserGateway(request('draft-field',{}),env,owner,secret)).status).toBe(400)
+    expect((await privateBrowserGateway(request('draft-fill',{ticket,text:'password: test-secret'}),scoped,owner,secret)).status).toBe(400)
+    expect((await privateBrowserGateway(request('draft-fill',{ticket:'bogus',text:'A public draft'}),scoped,owner,secret)).status).toBe(400)
+    expect((await privateBrowserGateway(request('draft-fill',{ticket,text:'x'.repeat(601)}),scoped,owner,secret)).status).toBe(400)
+    expect((await privateBrowserGateway(request('draft-fill',{ticket,text:'A public draft',submit:true}),scoped,owner,secret)).status).toBe(400)
+    expect(fetch).toHaveBeenCalledTimes(0)
+    const field=await privateBrowserGateway(request('draft-field',{}),scoped,owner,secret)
+    expect(await field.json()).toEqual({origin:'https://example.org',label:'Feedback',ticket})
+    const fill=await privateBrowserGateway(request('draft-fill',{ticket,text:'A public draft'}),scoped,owner,secret)
+    expect(fill.status).toBe(200)
+    expect(await fetch.mock.calls.at(-1)?.[0].json()).toEqual({ticket,text:'A public draft'})
+  })
+
   it('never redirects or forwards broker headers; frames are PNG and cannot be cached', async () => {
     const frame = Uint8Array.of(137,80,78,71,13,10,26,10,0)
     const { env } = setup(() => new Response(frame, { headers: { 'content-type':'image/png', 'set-cookie':'hidden' } }))
