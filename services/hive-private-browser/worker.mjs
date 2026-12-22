@@ -287,7 +287,8 @@ export class BrowserLease extends DurableObject{
     await this.stop();return reply(502);
    }
    if(op==='frame'){
-    const r=await port.fetch('http://container/frame',{redirect:'manual',signal:AbortSignal.timeout(2900)});
+    const r=await port.fetch('http://container/frame',{redirect:'manual',signal:AbortSignal.timeout(7600)});
+    if(r.status===502||r.status===503){await r.body?.cancel();return reply(503);}
     if(r.status!==200||r.headers.get('content-type')!=='image/png'){await r.body?.cancel();await this.stop();return reply(502);}
     const frame=await bytes(r.body,MAX_FRAME);
     if(!frame||![137,80,78,71,13,10,26,10].every((v,i)=>frame[i]===v)){await this.stop();return reply(502);}
