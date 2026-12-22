@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XEb2L6FRQZKkYGRpXLF48R3ZGIy+QyIBoKwNBkrGXJg='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <title>Private browser · HIVE</title>
+  <link rel="stylesheet" href="/tools/private-browser/viewer.css">
+  <script src="/tools/private-browser/controls.js" integrity="sha256-XEb2L6FRQZKkYGRpXLF48R3ZGIy+QyIBoKwNBkrGXJg=" defer></script>
+</head>
+<body>
+<main>
+  <a href="/">Back to HIVE</a>
+  <h1>Private browser</h1>
+  <p>Only approved websites are available. Your screen and input go to the remote browser, not to HIVE Chat.</p>
+  <p id="status" role="status" aria-live="polite">Checking availability…</p>
+  <button id="open" type="button" disabled>Open private browser</button>
+  <section id="panel" aria-label="Remote browser controls" hidden>
+    <div class="row"><button id="close" type="button">Close private browser</button></div>
+    <img id="screen" alt="Remote browser screen. Tap a field on the remote page before typing." width="1024" height="768" draggable="false">
+    <div class="row">
+      <label for="keys">Type into the remote page</label>
+      <input id="keys" type="password" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    </div>
+    <div class="row">
+      <button type="button" data-key="Backspace">Backspace</button>
+      <button type="button" data-key="Tab">Send Tab</button>
+      <button type="button" data-key="Enter">Send Enter</button>
+    </div>
+  </section>
+  <noscript>JavaScript is required to control the private browser.</noscript>
+</main>
+</body>
+</html>

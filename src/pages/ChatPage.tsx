@@ -41,6 +41,7 @@ import { ModelPicker } from '../components/ModelPicker'
 import { StatusBadge } from '../components/StatusBadge'
 import { PublicWebSearch } from '../components/PublicWebSearch'
 import { PrivateBrowserTest } from '../components/PrivateBrowserTest'
+import { PrivateBrowserLink } from '../components/PrivateBrowserLink'
 
 const modeOptions: Array<{ value: ChatMode; label: string }> = [
   { value: 'auto', label: 'Auto route' },
@@ -584,7 +585,7 @@ export function ChatPage() {
           "sm:pb-[max(12px,env(safe-area-inset-bottom))] sm:pt-3"
         }
       >
-        {!hasAttachedFiles && mode !== 'file_analysis' && !streaming && <><PublicWebSearch /><PrivateBrowserTest /></>}
+        {!hasAttachedFiles && mode !== 'file_analysis' && !streaming && <><PublicWebSearch /><PrivateBrowserLink /><PrivateBrowserTest /></>}
         <form onSubmit={handleSubmit} aria-busy={streaming} className="mx-auto max-w-4xl">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-400">
             <p>Draft and analyse without applying changes. Redact sensitive details and leave out credentials.</p>
