@@ -167,10 +167,16 @@
   }
   async function showFrames(epoch) {
     frames = new AbortController()
+    let missed = 0
     while (active && epoch === version) {
       try {
-        const r = await request('frame', undefined, AbortSignal.any([frames.signal, AbortSignal.timeout(4000)]))
+        const r = await request('frame', undefined, AbortSignal.any([frames.signal, AbortSignal.timeout(10500)]))
+        if (r.status === 503 && missed++ === 0) {
+          await new Promise(resolve => setTimeout(resolve, 700))
+          continue
+        }
         if (!r.ok || r.headers.get('content-type') !== 'image/png') throw new Error('frame unavailable')
+        missed = 0
         const png = await r.blob()
         if (png.size < 8 || png.size > 1572864) throw new Error('frame rejected')
         if (!active || epoch !== version) return
