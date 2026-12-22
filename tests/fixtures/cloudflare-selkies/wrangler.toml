@@ -25,3 +25,8 @@ class_name = "OfflineSelkies"
 [exports.OfflineSelkies]
 type = "durable-object"
 storage = "sqlite"
+
+# Defines an authenticated control-plane action, with no scheduled trigger.
+[exports.OfflineSelkiesCompatibilityWorkflow]
+type = "workflow"
+name = "hive-selkies-offline-compatibility"

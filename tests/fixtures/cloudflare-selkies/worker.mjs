@@ -1,18 +1,20 @@
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import { runPrivateProbe, stop } from "./probe.mjs";
+import { invokeCompatibilityWorkflow } from "./invoke.mjs";
 
 const SINGLETON = "single-offline-synthetic-probe-v1";
 
-export default class SelkiesProbeBinding extends WorkerEntrypoint {
+export default {
   fetch() {
     return new Response(null, { status: 404 });
-  }
+  },
+};
 
-  // Available only to a separately authorised, private Worker service binding.
-  // No URL, browser input, asset fetch, stream, user credentials or admin access.
-  runSyntheticProbe() {
-    if (this.env.SELKIES_SYNTHETIC_PROBE !== "on") return { outcome: "disabled" };
-    return this.env.OFFLINE_SELKIES.getByName(SINGLETON).runSyntheticProbe();
+export class OfflineSelkiesCompatibilityWorkflow extends WorkflowEntrypoint {
+  run(event, step) {
+    return invokeCompatibilityWorkflow(this.env, event, step, () =>
+      this.env.OFFLINE_SELKIES.getByName(SINGLETON).runSyntheticProbe(),
+    );
   }
 }
 

@@ -4,10 +4,10 @@ This is a separate, unrouted Cloudflare Worker and Durable Object Container for
 **one synthetic compatibility run only**. It is not HIVE sign-in or a hosted
 viewer. No external website, managed credential, model, public Worker/preview
 URL, cookie, dashboard streaming, screenshot, or persistent browser profile is
-available through this Worker. The only invocation is a private service binding
-that deliberately exposes the no-argument `runSyntheticProbe()` RPC after
-authorisation. There is no recurring trigger and no production HIVE or vault
-binding. The Docker source is the same immutable OCI index used in the
+available through this Worker. The only invocation is a prespecified Cloudflare
+Workflow instance started from the authenticated control plane when explicitly
+authorised. The Workflow has no schedule, HTTP request path, input or automatic
+retry. No production HIVE or vault binding. The Docker source is the same immutable OCI index used in the
 [offline Selkies acceptance](../selkies/README.md) with the same synthetic page.
 
 - Untrusted input cannot choose a URL, image, instance, shell command or lease.
@@ -42,11 +42,20 @@ docker build --platform=linux/amd64 --network=none   --file tests/fixtures/cloud
 
 Do not deploy or flip the checked-in default. For the separately approved
 compatibility run, first review the image and plan, then stage the isolated
-Worker using the repo's existing Wrangler flow and a new private invoker. Stage
+Worker using the repo's existing isolated Wrangler flow. Stage
 with workers.dev and previews disabled and confirm zero routes and idle against
-the dashboard. Turn on only the exact one-shot effective config, invoke once,
-verify cleanup and usage through Cloudflare, disable the probe and remove its
-temporary caller binding. Never use the production HIVE/vault as that caller.
+the dashboard. Verify the exact deployed Workflow export and active two-minute lease guard,
+enable only this probe for the approved window, and invoke it once. From an
+existing authenticated Cloudflare control plane with appropriate authority, use
+`POST /accounts/{account_id}/workflows/hive-selkies-offline-compatibility/instances`
+with body `{"instance_id":"selkies-compatibility-v1"}`. Do not include params,
+secret material or real site information. The Workflow ignores scheduled,
+unexpected IDs or supplied input before touching the Durable Object. API
+creation requires Workers Scripts Write; the registry-only credential cannot
+invoke it. Do not add a broad CI token, send credentials in chat or route this
+through HIVE/vault. Query the same instance for the content-free receipt; confirm
+the Cloudflare Container is stopped, then disable the probe. Do not retry a
+consumed lease.
 
 One two-minute `standard-1` slot at maximum published overage rates is roughly
 US$0.0025 for container resources, before Worker/DO or incidental metering and

@@ -95,3 +95,33 @@ test("failed destroy preserves alarm and does not approve a second attempt", asy
   assert.equal((await runPrivateProbe(ctx, "on")).outcome, "unavailable");
   await assert.rejects(() => stop(ctx.container));
 });
+
+test("Workflow invokes exactly one bounded no-retry step with fixed instance and no payload", async () => {
+  const { invokeCompatibilityWorkflow, WORKFLOW_NAME, INSTANCE_ID } = await import("./invoke.mjs");
+  const enabled = { SELKIES_SYNTHETIC_PROBE: "on" };
+  const event = { workflowName: WORKFLOW_NAME, instanceId: INSTANCE_ID, payload: {} };
+  const stepCalls = [];
+  const step = { do: async (name, options, run) => { stepCalls.push([name, options]); return await run(); } };
+  let probes = 0;
+  const probe = () => { probes++; return { outcome: "synthetic-startup-verified", stopped: true }; };
+  assert.deepEqual(await invokeCompatibilityWorkflow({}, event, step, probe), { outcome: "disabled" });
+  for (const altered of [
+    { instanceId: "another" },
+    { workflowName: "another" },
+    { schedule: { cron: "* * * * *" } },
+    { payload: { destination: "ignored" } },
+    { payload: [] },
+  ]) {
+    const denied = await invokeCompatibilityWorkflow(enabled, { ...event, ...altered }, step, probe);
+    assert.notEqual(denied.outcome, "synthetic-startup-verified");
+  }
+  assert.equal(stepCalls.length, 0);
+  assert.equal(probes, 0);
+  assert.deepEqual(await invokeCompatibilityWorkflow(enabled, event, step, probe), {
+    outcome: "synthetic-startup-verified", stopped: true,
+  });
+  assert.equal(probes, 1);
+  assert.equal(stepCalls.length, 1);
+  assert.equal(stepCalls[0][1].retries.limit, 0);
+  assert.equal(stepCalls[0][1].timeout, "3 minutes");
+});
