@@ -31,7 +31,7 @@ p:empty { margin: 0; }
 button, input { min-height: 44px; min-width: 0; max-width: 100%; background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: .625rem; padding: .45rem .7rem; font: inherit; }
 button { font-size: .875rem; cursor: pointer; }
 button:disabled { opacity: .58; cursor: default; }
-button:enabled:hover, summary:hover { border-color: var(--accent); }
+button:enabled:hover { border-color: var(--accent); }
 a { color: #a5f3fc; }
 :focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
 .address-bar { display: grid; grid-template-columns: minmax(0,1fr); gap: .4rem; }

@@ -334,7 +334,7 @@
     actualSize.setAttribute('aria-pressed', String(zoomed))
     actualSize.textContent = zoomed ? 'Fit to screen' : dynamicViewport ? 'Desktop size' : 'Actual size'
     zoomHint.hidden = !zoomed
-    if (!zoomed) viewport.scrollTo(0, 0)
+    viewport.scrollTo(0, 0)
     queueResize()
   })
   close.addEventListener('click', () => end('Private browser closed on this device.'))
