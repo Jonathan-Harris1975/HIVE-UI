@@ -891,3 +891,40 @@ test('public search sends only one canonical query to the existing primary and n
   expect(await (await getStatus()).json()).toEqual({ available: false })
   expect(upstream).toHaveBeenCalledTimes(5)
 })
+
+test('private browser enters the real HIVE gateway and logout revokes its private lease handle', async () => {
+  const appOrigin = 'https://hive.jonathan-harris.online'
+  const secret = 'private-browser-test-session-signing-material'
+  const revoked = new Set<string>()
+  const broker = vi.fn(async (req: Request) => {
+    const handle = req.headers.get('x-hive-workspace-owner')!
+    if (new URL(req.url).pathname === '/revoke') {
+      revoked.add(handle)
+      return new Response(null,{ status: 204 })
+    }
+    return new Response(null,{ status: revoked.has(handle) ? 404 : 204 })
+  })
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret,
+    HIVE_PRIVATE_BROWSER_ENABLED: 'true',
+    HIVE_PRIVATE_BROWSER_BROKER: { fetch: broker },
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  const auth = await createSessionToken(secret, 900, 300, true, false, Math.floor(Date.now() / 1000), true)
+  const cookie = sessionCookie(auth.token, 900).split(';')[0]
+  function open(c?: string) {
+    return gateway.fetch(new Request(appOrigin + '/api/v1/browser-workspace/open',{
+      method: 'POST', body: '{}', headers: { origin:appOrigin, 'content-type':'application/json', ...(c ? { cookie:c } : {}) },
+    }),env)
+  }
+  expect((await open()).status).toBe(401)
+  expect((await open(cookie)).status).toBe(200)
+  expect((await gateway.fetch(new Request(appOrigin + '/api/v1/%62rowser-workspace/open',{
+    method:'POST', body:'{}', headers:{ origin:appOrigin, cookie, 'content-type':'application/json' },
+  }),env)).status).toBe(404)
+  expect((await gateway.fetch(new Request(appOrigin + '/api/auth/logout',{
+    method:'POST', headers:{ origin:appOrigin, cookie },
+  }),env)).status).toBe(200)
+  expect((await open(cookie)).status).toBe(404)
+  expect(broker.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/open','/revoke','/open'])
+  expect(broker.mock.calls.every(([req]) => !req.headers.has('cookie'))).toBe(true)
+})

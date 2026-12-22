@@ -45,11 +45,12 @@ import { handleRedactedAnalysis } from './redacted-analysis'
 import { handlePublicWebSearch } from './public-web-search'
 import { webSearchPath } from '../../shared/public-web-search'
 import { decodeFixtureBody, fixtureRoot } from './browser-control-custody'
+import { privateBrowserGateway, privateBrowserRoot, releasePrivateBrowser, type PrivateBrowserGatewayEnv } from './private-browser-gateway'
 import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fixture'
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv {
+interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv {
   HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?: string
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
@@ -797,13 +798,15 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
         browserTestRelease = stopped.status === 204 ? 'closed' : 'unconfirmed'
       } catch { browserTestRelease = 'unconfirmed' }
     }
-    const releases = await releaseSessionServices(env, session, requestId)
+    const [releases, privateBrowserRelease] = await Promise.all([
+      releaseSessionServices(env, session, requestId), releasePrivateBrowser(env, session, sessionSecret),
+    ])
     const logoutHeaders = new Headers({ 'x-hive-auth-state': 'signed-out' })
     logoutHeaders.append('set-cookie', clearSessionCookie())
     logoutHeaders.append('set-cookie', clearGitHubOwnerTokenCookie())
     logoutHeaders.append('set-cookie', clearGitHubOAuthStateCookie())
     return jsonResponse(
-      { ok: true, authenticated: false, hive_release: releases.hive, aims_release: releases.aims, browser_test_release: browserTestRelease },
+      { ok: true, authenticated: false, hive_release: releases.hive, aims_release: releases.aims, browser_test_release: browserTestRelease, private_browser_release: privateBrowserRelease },
       200,
       requestId,
       logoutHeaders,
@@ -975,6 +978,11 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   // This reserved namespace must never proxy unknown or encoded versions.
   let testPath = ''
   try { testPath = decodeURIComponent(new URL(request.url).pathname).toLowerCase() } catch { /* handled below */ }
+  if (testPath === privateBrowserRoot || testPath.startsWith(privateBrowserRoot + '/')) {
+    const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
+    const session = secret.length >= 24 ? await readSession(request, secret) : null
+    return privateBrowserGateway(request, env, session, secret)
+  }
   if (testPath === fixtureRoot || testPath.startsWith(fixtureRoot + '/')) return routeBrowserTest(request, env, requestId)
 
   if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
