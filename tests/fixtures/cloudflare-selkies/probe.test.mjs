@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runPrivateProbe, stop } from "./probe.mjs";
+import "./native-sandbox-check.test.mjs";
 
 function fake({ sharedKiB = 1048576, statuses = [401, 200], failingDestroy = false } = {}) {
   const history = [];

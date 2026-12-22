@@ -56,3 +56,40 @@ cleanup; do not retry the launch.
 [Cloudflare limits](https://developers.cloudflare.com/containers/platform/limits/) ·
 [Pricing](https://developers.cloudflare.com/containers/platform/pricing/) ·
 [Native API](https://developers.cloudflare.com/containers/api/durable-object-container/).
+
+
+## Native Chromium preflight
+
+The bundled Selkies Chromium wrapper disables Chromium's sandbox. Keep that
+wrapper limited to the disconnected fixture. Use the separately defined
+`nativeSandboxCommand` only inside a private disposable Cloudflare Container
+with internet access off. Its only destination is Chromium's own sandbox
+diagnostics page. The check reports fixed outcomes, never dumps the page or
+browser diagnostics to telemetry, and does not grant viewer access.
+
+The Chromium DevTools team documents that headless Chromium 123 and later
+needs `--allow-chrome-scheme-url` to read its own `chrome://` pages. A timeout
+without that flag isn't evidence the sandbox failed. Cloudflare confirmed PID
+and network namespaces and seccomp for a headless test against the pinned
+Chromium image. This doesn't approve a display session, real sites, or
+production HIVE access.
+
+
+## Chromium-native interactive alternative
+
+`headless-display-check.py` is a private Cloudflare Containers acceptance
+fixture for replacing the Linux graphical desktop. The pinned Chromium image
+must run as UID 1000 with internet disabled, no public port and a short
+container watchdog. The script starts native Chromium with its sandbox
+enabled. It creates a fresh profile, sends click and keyboard input to a
+fixed data URL, verifies the resulting field on the page and captures a PNG.
+It then confirms renderer namespaces and seccomp on Chromium's internal
+diagnostics page. DevTools uses two inherited pipes; no network socket is
+opened for browser control. The script returns only a fixed result string;
+frames, page contents and diagnostics are never shared or stored.
+
+The private Cloudflare workflow completed with
+`headless-sandboxed-screen-input-verified` and confirmed teardown. This is a
+working renderer and input path, not a production browser endpoint. Do not
+connect it to live accounts until owner-only access, revocation, destination
+network enforcement and a disposable session have passed end-to-end testing.
