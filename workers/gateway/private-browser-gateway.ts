@@ -140,7 +140,7 @@ function brokerRequest(op: Operation | 'revoke', handle: string, exp: number, pa
   if (payload) headers.set('content-type','application/json')
   return new Request(brokerOrigin + '/' + op, {
     method: op === 'revoke' ? 'POST' : methods[op], headers, body: payload ? JSON.stringify(payload) : undefined,
-    redirect: 'manual', signal: AbortSignal.timeout(op === 'open' ? 43000 : op === 'navigate' ? 14000 : 3500),
+    redirect: 'manual', signal: AbortSignal.timeout(op === 'open' ? 43000 : op === 'navigate' ? 14000 : op === 'frame' ? 9000 : 3500),
   })
 }
 
