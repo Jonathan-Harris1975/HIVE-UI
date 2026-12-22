@@ -1,7 +1,6 @@
 (() => {
   'use strict'
   const base = '/api/v1/browser-workspace/'
-  const open = document.querySelector('#open')
   const close = document.querySelector('#close')
   const panel = document.querySelector('#panel')
   const screen = document.querySelector('#screen')
@@ -17,7 +16,8 @@
   const savedSites = document.querySelector('#saved-sites')
   const bookKey = 'hive:private-browser:urls:v1'
   const bookLimit = 20
-  let navigating = false, publicHttps = false
+  let navigating = false, opening = false, closing = false
+  let available = false, publicHttps = false
 
   function validAddress(text) {
     const raw = text.trim()
@@ -81,7 +81,7 @@
   }
   function refreshAddress() {
     const u = validAddress(address.value)
-    navigate.disabled = !active || navigating || !approved(u)
+    navigate.disabled = !available || opening || closing || navigating || !approved(u)
     save.disabled = !u
     deviceLink.hidden = !u || approved(u)
     if (u && !approved(u)) deviceLink.href = u.href
@@ -104,7 +104,8 @@
   form.addEventListener('submit', async event => {
     event.preventDefault()
     const u = validAddress(address.value)
-    if (!active || !approved(u) || navigating) return
+    if (!available || opening || closing || !approved(u) || navigating) return
+    if (!active && !await start()) return
     if (pending) { feedback.textContent = 'Wait for the current browser action to finish.'; return }
     navigating = true
     // Stop polling until the remote navigation completes. The old screen
@@ -153,13 +154,16 @@
   function end(message) {
     if (!active) return
     hide()
-    open.disabled = true
+    closing = true
+    refreshAddress()
     note(message)
     // Do not retry keyboard input or a click when delivery is uncertain.
     void request('close', {}, AbortSignal.timeout(4000), true).then(r => {
-      if (r.ok) open.disabled = false
-      else note('Controls stopped. Remote closure could not be confirmed.')
-    }).catch(() => note('Controls stopped. Remote closure could not be confirmed.'))
+      if (!r.ok && r.status !== 404) note('Controls stopped. Remote closure could not be confirmed.')
+    }).catch(() => note('Controls stopped. Remote closure could not be confirmed.')).finally(() => {
+      closing = false
+      refreshAddress()
+    })
   }
   async function showFrames(epoch) {
     frames = new AbortController()
@@ -228,21 +232,35 @@
     input({ kind: 'key', key: event.key })
   })
   for (const button of document.querySelectorAll('[data-key]')) button.addEventListener('click', () => input({ kind: 'key', key: button.dataset.key }))
-  open.addEventListener('click', async () => {
-    open.disabled = true
-    note('Opening the private browser…')
+  async function start() {
+    opening = true
+    refreshAddress()
+    note('Starting the private browser…')
     try {
       const r = await request('open', {}, AbortSignal.timeout(45000))
-      if (!r.ok) { note(r.status === 409 ? 'A private browser session is already open.' : 'The private browser could not be opened.'); return }
+      if (!r.ok) {
+        if (r.status === 401) {
+          available = false
+          note('Your HIVE session expired. Sign in again to use the private browser.')
+        } else if (r.status === 409) {
+          note('A private browser session is already open or today’s start limit was reached.')
+        } else {
+          note('The private browser could not start. No website was opened.')
+        }
+        return false
+      }
       active = true
       panel.hidden = false
+      note('Tap a field on the remote page before typing.')
+      return true
+    } catch {
+      note('The private browser did not confirm startup. No website was opened.')
+      return false
+    } finally {
+      opening = false
       refreshAddress()
-      note('Private browser open. Tap the remote page to focus a field.')
-      close.focus()
-      void showFrames(++version)
-    } catch { note('The private browser could not be opened.') }
-    finally { if (!active) open.disabled = false }
-  })
+    }
+  }
   close.addEventListener('click', () => end('Private browser closed on this device.'))
   window.addEventListener('pagehide', () => {
     if (!active) return
@@ -260,8 +278,8 @@
     document.querySelector('#browser-scope').textContent = publicHttps
       ? 'Open public HTTPS websites inside HIVE. Local and private network addresses are blocked.'
       : 'The private browser opens GitHub. Other public sites can be saved here and opened on this device.'
+    available = true
     refreshAddress()
-    note('Private browser available.')
-    open.disabled = false
+    note('')
   }).catch(() => note('Private browsing is unavailable.'))
 })()
