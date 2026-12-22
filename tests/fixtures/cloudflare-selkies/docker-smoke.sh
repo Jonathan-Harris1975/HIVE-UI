@@ -9,12 +9,15 @@ cleanup() {
   docker rm -fv "$fixture" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-docker run -d --pull=never --name "$fixture" --network none --shm-size=1g \
+docker run -d --pull=never --name "$fixture" --network none --shm-size=64m \
   --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m --cap-drop ALL \
   --security-opt no-new-privileges --memory=2g --cpus=2 --pids-limit=512 \
   --env PASSWORD "$image" >/dev/null
 
 test "$(docker exec "$fixture" id -u)" = 1000
+shm_kib="$(docker exec "$fixture" sh -ec "df -Pk /dev/shm | awk 'NR == 2 {print \$2}'")"
+test "$shm_kib" = 65536
+echo "PASS: exact 64 MiB /dev/shm quota measured"
 test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$fixture")" = none
 case "$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$fixture")" in
   '{}'|null) ;;
