@@ -56,3 +56,20 @@ cleanup; do not retry the launch.
 [Cloudflare limits](https://developers.cloudflare.com/containers/platform/limits/) ·
 [Pricing](https://developers.cloudflare.com/containers/platform/pricing/) ·
 [Native API](https://developers.cloudflare.com/containers/api/durable-object-container/).
+
+
+## Native Chromium preflight
+
+The bundled Selkies Chromium wrapper disables Chromium's sandbox. Keep that
+wrapper limited to the disconnected fixture. Use the separately defined
+`nativeSandboxCommand` only inside a private disposable Cloudflare Container
+with internet access off. Its only destination is Chromium's own sandbox
+diagnostics page. The check reports fixed outcomes, never dumps the page or
+browser diagnostics to telemetry, and does not grant viewer access.
+
+The Chromium DevTools team documents that headless Chromium 123 and later
+needs `--allow-chrome-scheme-url` to read its own `chrome://` pages. A timeout
+without that flag isn't evidence the sandbox failed. Cloudflare confirmed PID
+and network namespaces and seccomp for a headless test against the pinned
+Chromium image. This doesn't approve a display session, real sites, or
+production HIVE access.
