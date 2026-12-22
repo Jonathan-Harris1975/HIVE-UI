@@ -73,3 +73,23 @@ without that flag isn't evidence the sandbox failed. Cloudflare confirmed PID
 and network namespaces and seccomp for a headless test against the pinned
 Chromium image. This doesn't approve a display session, real sites, or
 production HIVE access.
+
+
+## Chromium-native interactive alternative
+
+`headless-display-check.py` is a private Cloudflare Containers acceptance
+fixture for replacing the Linux graphical desktop. The pinned Chromium image
+must run as UID 1000 with internet disabled, no public port and a short
+container watchdog. The script starts native Chromium with its sandbox
+enabled. It creates a fresh profile, sends click and keyboard input to a
+fixed data URL, verifies the resulting field on the page and captures a PNG.
+It then confirms renderer namespaces and seccomp on Chromium's internal
+diagnostics page. DevTools uses two inherited pipes; no network socket is
+opened for browser control. The script returns only a fixed result string;
+frames, page contents and diagnostics are never shared or stored.
+
+The private Cloudflare workflow completed with
+`headless-sandboxed-screen-input-verified` and confirmed teardown. This is a
+working renderer and input path, not a production browser endpoint. Do not
+connect it to live accounts until owner-only access, revocation, destination
+network enforcement and a disposable session have passed end-to-end testing.
