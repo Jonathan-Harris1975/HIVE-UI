@@ -10,7 +10,7 @@ const publicPath=new Map([
  [tools+'/viewer.css',['public/tools/private-browser/viewer.css','text/css']],
 ])
 test.use({ viewport: { width:360, height:760 }, isMobile:true, hasTouch:true })
-async function fixture(page, available, public_https=false, openStatus=200) {
+async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false) {
  const calls=[]
  await page.route('**/*', async route=>{
   const url=new URL(route.request().url())
@@ -25,7 +25,9 @@ async function fixture(page, available, public_https=false, openStatus=200) {
   const body=route.request().postDataJSON()
   calls.push([op,body])
   if(op==='open' && openStatus!==200) await route.fulfill({status:openStatus,json:{ok:false}})
-  else if(op==='frame') await route.fulfill({status:200,body:Buffer.from(png,'base64'),contentType:'image/png'})
+  else if(op==='frame' && slowFrame && calls.filter(([kind])=>kind==='frame').length===1) {
+   await route.fulfill({status:503,json:{ok:false}})
+  } else if(op==='frame') await route.fulfill({status:200,body:Buffer.from(png,'base64'),contentType:'image/png'})
   else await route.fulfill({status:200,json:op==='status'?{available,public_https}:{ok:true}})
  })
  return calls
@@ -109,4 +111,16 @@ test('mail login URL is not sent if the private browser fails to start',async({p
  await expect(page.locator('#status')).toHaveText('The private browser could not start. No website was opened.')
  await expect(page.getByRole('button',{name:'Go in private browser'})).toBeEnabled()
  expect(calls).toEqual([['status',null],['open',{}]])
+})
+
+test('a slow first frame recovers without starting a second session',async({page})=>{
+ const calls=await fixture(page,true,true,200,true)
+ await page.goto(origin+tools+'.html')
+ await page.getByRole('textbox',{name:'Website address'}).fill('https://login.one.com/mail')
+ await page.getByRole('button',{name:'Go in private browser'}).tap()
+ await expect(page.locator('#screen')).toHaveAttribute('src',/^blob:/)
+ expect(calls.filter(([op])=>op==='open'||op==='navigate'||op==='close')).toEqual([
+   ['open',{}],['navigate',{url:'https://login.one.com/mail'}],
+ ])
+ expect(calls.filter(([op])=>op==='frame').length).toBeGreaterThanOrEqual(2)
 })
