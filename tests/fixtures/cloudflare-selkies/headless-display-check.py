@@ -137,4 +137,6 @@ def run(home):
 if os.getuid() != 1000 or len(sys.argv) != 1:
     sys.exit(2)
 with tempfile.TemporaryDirectory(prefix="hive-offline-cdp-") as home:
-    print(run(home))
+    result = run(home)
+    print(result)
+    sys.exit(0 if result == "headless-sandboxed-screen-input-verified" else 1)
