@@ -41,3 +41,28 @@ test('Chat shows only the live private browser and leaves public search availabl
   await expect(search).toBeVisible()
   expect(fixtureRequests).toEqual([])
 })
+
+test('private browser returns to the viewer after HIVE sign-in',async({page})=>{
+  test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL), 'This test uses synthetic API responses')
+  await page.setViewportSize({width:360,height:760})
+  let signedIn=false
+  await page.route('**/tools/private-browser', r=>r.fulfill({path:'dist/tools/private-browser.html',contentType:'text/html'}))
+  await page.route('**/api/**', r=>{
+    const path=new URL(r.request().url()).pathname
+    if(path==='/api/auth/login' && r.request().method()==='POST')signedIn=true
+    if(path==='/api/v1/browser-workspace/status')
+      return r.fulfill({status:signedIn?200:401,json:{available:signedIn,public_https:true,dynamic_viewport:true}})
+    return r.fulfill({status:signedIn?200:401,json:{ok:signedIn,authenticated:signedIn,conversations:[],models:[],presets:[]}})
+  })
+  await page.goto('/tools/private-browser')
+  const address=page.getByRole('textbox',{name:'Website address'})
+  await address.fill('https://login.one.com/mail?token=synthetic#fragment')
+  await page.getByRole('link',{name:'Sign in to HIVE',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'Enter HIVE'})).toBeVisible()
+  await page.getByLabel('UI access key',{exact:false}).fill('synthetic-test-only')
+  await page.getByRole('button',{name:'Unlock console',exact:true}).click()
+  await expect(page).toHaveURL(/\/tools\/private-browser$/)
+  await expect(address).toHaveValue('https://login.one.com/mail')
+  await expect(page.getByRole('button',{name:'Go in private browser'})).toBeEnabled()
+  expect(await page.evaluate(()=>sessionStorage.getItem('hive:private-browser:resume:v1'))).toBeNull()
+})

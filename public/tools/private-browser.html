@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1HDkjO1Giigdpve+jdeMMqvGJxWXx7oykEdq5LcCdCE='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6cGHvIjZK41jTZMEqDDMfSHtBghKIgRV6hy6/qeJCvU='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
   <title>Private browser · HIVE</title>
   <link rel="stylesheet" href="/tools/private-browser/viewer.css">
-  <script src="/tools/private-browser/controls.js" integrity="sha256-1HDkjO1Giigdpve+jdeMMqvGJxWXx7oykEdq5LcCdCE=" defer></script>
+  <script src="/tools/private-browser/controls.js" integrity="sha256-6cGHvIjZK41jTZMEqDDMfSHtBghKIgRV6hy6/qeJCvU=" defer></script>
 </head>
 <body>
 <header class="hive-header">
@@ -24,7 +24,7 @@
   </div>
 </nav>
 <main class="shell-width">
-  <p id="browser-scope">The private browser opens GitHub. Other public sites can be saved here and opened on this device.</p>
+  <p id="browser-scope">Browse websites inside HIVE.</p>
   <form class="address-bar" id="address-form" aria-label="Website address">
     <label for="address">Website address</label>
     <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" placeholder="example.org">
@@ -36,6 +36,7 @@
   </form>
   <p id="address-status" role="status" aria-live="polite"></p>
   <p id="status" role="status" aria-live="polite">Checking availability…</p>
+  <a class="sign-in" id="sign-in" href="/resume-private-browser" hidden>Sign in to HIVE</a>
   <section id="panel" aria-label="Remote browser controls" hidden>
     <div class="viewport-tools">
       <button id="actual-size" type="button" aria-pressed="false" aria-controls="viewport">Actual size</button>

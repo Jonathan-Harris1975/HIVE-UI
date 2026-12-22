@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { AppShell } from './components/AppShell'
@@ -51,6 +51,13 @@ function LoadingScreen({ compact = false }: { compact?: boolean }) {
   )
 }
 
+function ResumePrivateBrowser() {
+  useEffect(() => {
+    window.location.replace('/tools/private-browser')
+  }, [])
+  return <LoadingScreen />
+}
+
 export default function App() {
   const { status } = useAuth()
 
@@ -62,6 +69,7 @@ export default function App() {
       <ChatProvider>
         <Suspense fallback={<LoadingScreen compact />}>
           <Routes>
+            <Route path="resume-private-browser" element={<ResumePrivateBrowser />} />
             <Route element={<AppShell />}>
               <Route index element={<Navigate to="/overview" replace />} />
               <Route path="overview" element={<OverviewPage />} />
