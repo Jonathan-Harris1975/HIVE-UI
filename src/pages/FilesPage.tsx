@@ -737,9 +737,6 @@ export function FilesPage() {
         <section className="rounded-3xl border border-white/8 bg-hive-panel/75 p-5 shadow-xl shadow-black/10 sm:p-7">
           <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300/70">
-                Authenticated R2 explorer
-              </p>
               <h2 className="mt-2 text-2xl font-semibold text-white">
                 Browse evidence across the HIVE ecosystem
               </h2>

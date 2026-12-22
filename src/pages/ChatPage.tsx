@@ -527,7 +527,6 @@ export function ChatPage() {
                 <div className="absolute inset-0 rounded-full bg-cyan-300/10 blur-3xl" />
                 <img src="/hive-mark.jpg" alt="" className="relative h-20 w-20 rounded-[24px] border border-cyan-300/15 object-cover opacity-90" />
               </div>
-              <p className="mt-2 text-xs font-semibold uppercase tracking-[0.22em] text-cyan-300/80 sm:mt-5">Shared intelligence layer</p>
               <h2 className="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">What would you like to work on?</h2>
               <p className="mt-2 max-w-xl text-sm leading-6 text-slate-400">Write a message or choose a chat mode below.</p>
               <div className="mt-4 grid w-full max-w-sm grid-cols-2 gap-2 sm:flex sm:max-w-none sm:flex-wrap sm:justify-center">
@@ -568,7 +567,7 @@ export function ChatPage() {
           type="button"
           onClick={scrollToLatest}
           className={
-            "absolute bottom-[112px] left-1/2 z-20 flex sm:bottom-[126px] -translate-x-1/2 items-center " +
+            "mx-auto mb-2 flex shrink-0 items-center " +
             "gap-2 rounded-full border border-white/10 bg-hive-panel-deep/95 px-3 py-2 text-xs " +
             "text-slate-300 shadow-xl shadow-black/30 backdrop-blur hover:border-cyan-300/25 " +
             "hover:text-cyan-100"
@@ -580,7 +579,7 @@ export function ChatPage() {
 
       <div
         className={
-          "shrink-0 border-t border-white/8 bg-hive-surface/95 px-3 " +
+          "max-h-[75%] shrink-0 overflow-y-auto border-t border-white/8 bg-hive-surface/95 px-3 " +
           "pb-[max(8px,env(safe-area-inset-bottom))] pt-2 backdrop-blur-xl sm:px-6 " +
           "sm:pb-[max(12px,env(safe-area-inset-bottom))] sm:pt-3"
         }
@@ -600,9 +599,9 @@ export function ChatPage() {
               aria-label="Restricted workspace status: Off"
               className="inline-flex min-h-8 items-center gap-2 rounded-lg border border-white/10 px-2 text-slate-200 hover:border-cyan-300/40"
             >
-              <StatusBadge status="blocked" label="Off" />
+              <span aria-hidden="true" className="hive-restricted-lamp"><StatusBadge status="blocked" label="Off" /></span>
               <span>Restricted workspace</span>
-              <span className="text-rose-200">Off</span>
+              <span aria-hidden="true" className="text-rose-200">Off</span>
             </Link>
           </div>
           <p id="chat-send-details" className="mb-2 text-xs leading-5 text-slate-300">

@@ -101,7 +101,7 @@ test('repositories are a read-only overview of the automated estate', () => {
   const catalogue = source('src/hooks/useRepositoryCatalog.ts')
 
   assert.match(catalogue, /apiFetch<RepositoryListResponse>\('\/v1\/repositories'\)/)
-  assert.match(repositories, /Automated repository estate/)
+  assert.match(source('src/components/AppShell.tsx'), /Automated repository estate overview/)
   assert.match(repositories, /Repository overview/)
   assert.match(repositories, /backend automation and repository CI/)
   assert.match(repositories, /\/v1\/repositories\/refresh-config/)
@@ -330,4 +330,30 @@ test('global navigation uses one distinct icon per destination', () => {
   const icons = [...groups.matchAll(/icon: (\w+)/g)].map(match => match[1])
   assert.equal(icons.length, 7)
   assert.equal(new Set(icons).size, icons.length)
+})
+
+test('shell owns secondary page titles and keeps one main landmark', () => {
+  const shell = source('src/components/AppShell.tsx')
+  assert.match(shell, /title: 'GitHub risk reviews'/)
+  assert.match(shell, /title: 'Daily LLM spend'/)
+  assert.match(shell, /title: 'Growth intelligence'/)
+  assert.match(shell, /title: 'Redacted text analysis'/)
+  const approvals = source('src/pages/GitHubApprovalsPage.tsx')
+  assert.doesNotMatch(approvals, /<main\b|<h1\b/)
+  for (const page of ['GrowthIntelligencePage', 'LlmSpendPage', 'RedactedAnalysisPage']) {
+    assert.doesNotMatch(source('src/pages/' + page + '.tsx'), /PageHeader/)
+  }
+})
+
+test('chat keeps one visible restricted state and avoids fixed composer offsets', () => {
+  const chat = source('src/pages/ChatPage.tsx')
+  const css = source('src/index.css')
+  assert.match(chat, /Restricted workspace status: Off/)
+  assert.match(chat, /hive-restricted-lamp/)
+  assert.match(css, /\.hive-restricted-lamp \.hive-signal-description \{ display: none; \}/)
+  assert.match(chat, /max-h-\[75%\] shrink-0 overflow-y-auto/)
+  assert.doesNotMatch(chat, /absolute bottom-\[112px\]/)
+  assert.match(chat, /<PrivateBrowserActions/)
+  assert.match(chat, /<PrivateBrowserExcerpt/)
+  assert.match(chat, /<PublicWebSearch/)
 })

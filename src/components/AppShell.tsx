@@ -32,6 +32,7 @@ import { CommandPalette } from './CommandPalette'
 import { EmptyState } from './EmptyState'
 import { HiveLogo } from './HiveLogo'
 import { PrivateBrowserLink } from './PrivateBrowserLink'
+import { SignalLamp } from './StatusBadge'
 
 // Keep the shell deliberately small. Secondary tools remain available as contextual
 // tabs inside their parent workspace rather than permanent sidebar destinations.
@@ -62,7 +63,6 @@ const mobileDestinations = navigationGroups.flatMap((group) => group.items)
 
 const sectionTabs = [
   {
-    routes: ['/execution', '/execution-reviews', '/github-approvals', '/execution-simulation'],
     items: [
       { to: '/execution', label: 'Plan' },
       { to: '/execution-reviews', label: 'Reviews' },
@@ -70,7 +70,6 @@ const sectionTabs = [
     ],
   },
   {
-    routes: ['/ops', '/llm-spend', '/integrations', '/growth-intelligence'],
     items: [
       { to: '/ops', label: 'System' },
       { to: '/llm-spend', label: 'LLM spend' },
@@ -84,19 +83,16 @@ const pageMeta: Record<string, { title: string; subtitle: string }> = {
   '/overview': { title: 'Overview', subtitle: 'Ecosystem command centre' },
   '/chat': { title: 'Chat', subtitle: 'Private model routing and persistent conversations' },
   '/files': { title: 'Files', subtitle: 'Authenticated files and storage' },
-  '/redacted-analysis': { title: 'Redacted analysis', subtitle: 'Single-pass analysis of approved text' },
+  '/redacted-analysis': { title: 'Redacted text analysis', subtitle: 'Single-pass analysis of approved text' },
   '/restricted-workspace': { title: 'Restricted workspace', subtitle: 'Read-only availability information' },
   '/repositories': { title: 'Repositories', subtitle: 'Automated repository estate overview' },
-  '/memory': { title: 'Repositories', subtitle: 'Automated repository estate overview' },
-  '/intelligence': { title: 'Repositories', subtitle: 'Automated repository estate overview' },
   '/execution': { title: 'Execution', subtitle: 'Plan, preview and review controlled production work' },
-  '/execution-reviews': { title: 'Execution', subtitle: 'Plan, preview and review controlled production work' },
-  '/github-approvals': { title: 'Execution', subtitle: 'Owner-authenticated GitHub high-risk PR reviews' },
-  '/execution-simulation': { title: 'Execution', subtitle: 'Plan, preview and review controlled production work' },
-  '/growth-intelligence': { title: 'Operations', subtitle: 'Dated brand and commercial evidence' },
-  '/llm-spend': { title: 'Operations', subtitle: 'Daily LLM spend and evidence coverage' },
+  '/execution-reviews': { title: 'Execution reviews', subtitle: 'Review controlled execution plans and decisions' },
+  '/github-approvals': { title: 'GitHub risk reviews', subtitle: 'Owner-authenticated review of high-risk pull requests' },
+  '/growth-intelligence': { title: 'Growth intelligence', subtitle: 'Dated brand and commercial evidence' },
+  '/llm-spend': { title: 'Daily LLM spend', subtitle: 'Provider charges and evidence coverage' },
   '/ops': { title: 'Operations', subtitle: 'Live runtime health, infrastructure and integrations' },
-  '/integrations': { title: 'Operations', subtitle: 'Live runtime health, infrastructure and integrations' },
+  '/integrations': { title: 'Integrations', subtitle: 'Connector and governed storage status' },
   '/communications': { title: 'Communications', subtitle: 'Inbox, mail and outreach' },
 }
 
@@ -176,7 +172,7 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
   const noResultsTitle = query.trim() ? 'No conversations match that search.' : 'No persisted conversations yet.'
   const noResultsAction = query.trim()
     ? { label: 'Clear search', onClick: () => setQuery('') }
-    : { label: 'New conversation', onClick: createConversation }
+    : undefined
 
   return (
     <div className="mt-5 flex min-h-0 flex-1 flex-col border-t border-white/8 pt-5">
@@ -453,7 +449,7 @@ function InspectorPanel() {
 
 function ContextTabs({ pathname }: { pathname: string }) {
   const navigate = useNavigate()
-  const section = sectionTabs.find((entry) => entry.routes.includes(pathname))
+  const section = sectionTabs.find((entry) => entry.items.some(item => item.to === pathname))
   if (!section) return null
 
   return (
@@ -500,11 +496,10 @@ function HeaderActions({ health, open, available, toggle }: { health: ReturnType
       <Link to="/ops" title={health?.build ? `${apiStatus} · HIVE build: ${health.build}` : apiStatus}
         aria-label={`${apiStatus}. Open Operations`}
         className="flex min-h-11 items-center gap-2 rounded-hive px-2 py-1.5 text-xs text-hive-muted hover:text-hive-text">
-        <span className={`signal-lamp ${health == null ? '' : health.ok ? 'text-cyan-300' : 'text-rose-200'}`}
-          data-tone={health?.ok === false ? 'bg-rose-300' : health?.ok ? 'bg-cyan-300' : 'bg-slate-500'}
-          aria-hidden="true">
-          {(['red', 'amber', 'green'] as const).map(lens => <span key={lens} data-lens={lens} data-active={lens === (health?.ok === false ? 'red' : 'amber')} />)}
-        </span>
+        <SignalLamp
+          tone={health?.ok === false ? 'bg-rose-300' : health?.ok ? 'bg-cyan-300' : 'bg-slate-500'}
+          activeLens={health?.ok === false ? 'red' : 'amber'}
+        />
       </Link>
       {available && <button
         type="button"
@@ -719,8 +714,8 @@ export function AppShell() {
 
       <InspectorPanel />
       {paletteOpen && <CommandPalette items={Array.from(new Map(
-        [...navigationGroups.flatMap(group => group.items), ...sectionTabs.flatMap(group => group.items)]
-          .map(({ to, label }) => [to, { to, label }]),
+        [...sectionTabs.flatMap(group => group.items), ...navigationGroups.flatMap(group => group.items)]
+          .map(({ to, label }) => [to, { to, label: pageMeta[to]?.title ?? label }]),
       ).values())}
         onClose={() => setPaletteOpen(false)} onSelect={to => { setPaletteOpen(false); navigate(to) }} />}
     </div>

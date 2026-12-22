@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Card, PageHeader } from '../components/ui'
+import { Card } from '../components/ui'
 import { apiFetch } from '../lib/api'
 import { formatDate } from '../lib/format'
 import { validGrowthMonth, type BrandReport, type CommercialReport, type MetricValue } from '../../shared/growth-intelligence'
@@ -193,10 +193,9 @@ export function GrowthIntelligencePage() {
 
   return (
     <div className="space-y-5 p-4 sm:p-6">
-      <PageHeader
-        title="Growth intelligence"
-        description="Read-only brand, commercial and audience evidence. Opening a report does not collect new data or send anything."
-      />
+      <p className="text-sm leading-6 text-hive-muted">
+        Read-only brand, commercial and audience evidence. Opening a report does not collect new data or send anything.
+      </p>
       <form onSubmit={viewReport} className="flex flex-wrap items-end gap-3">
         <label className="space-y-1 text-sm text-slate-300">
           <span className="block">Reporting month</span>
