@@ -10,7 +10,7 @@ const publicPath=new Map([
  [tools+'/viewer.css',['public/tools/private-browser/viewer.css','text/css']],
 ])
 test.use({ viewport: { width:360, height:760 }, isMobile:true, hasTouch:true })
-async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false, statusCode=200, excerpt=false) {
+async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false, statusCode=200, excerpt=false, actions=false) {
  const calls=[]
  await page.route('**/*', async route=>{
   const url=new URL(route.request().url())
@@ -25,12 +25,13 @@ async function fixture(page, available, public_https=false, openStatus=200, slow
   const body=route.request().postDataJSON()
   calls.push([op,body])
   if(op==='status' && statusCode!==200) await route.fulfill({status:statusCode,json:{ok:false}})
+  else if(op==='draft-field') await route.fulfill({json:{ticket:'a'.repeat(48),origin:'https://example.org',label:'Feedback'}})
   else if(op==='excerpt') await route.fulfill({json:{text:'A harmless webpage paragraph.'}})
   else if(op==='open' && openStatus!==200) await route.fulfill({status:openStatus,json:{ok:false}})
   else if(op==='frame' && slowFrame && calls.filter(([kind])=>kind==='frame').length===1) {
    await route.fulfill({status:503,json:{ok:false}})
   } else if(op==='frame') await route.fulfill({status:200,body:Buffer.from(png,'base64'),contentType:'image/png'})
-  else await route.fulfill({status:200,json:op==='status'?{available,public_https,dynamic_viewport:dynamic,excerpt_review:excerpt}:{ok:true}})
+  else await route.fulfill({status:200,json:op==='status'?{available,public_https,dynamic_viewport:dynamic,excerpt_review:excerpt,approved_actions:actions}:{ok:true}})
  })
  return calls
 }
@@ -220,4 +221,33 @@ test('text picking is explicit, previews a paragraph and never clicks the site',
  await page.getByRole('button',{name:'Discard',exact:true}).tap()
  await expect(page.getByRole('textbox',{name:'Text to share'})).toBeHidden()
  expect(calls.every(([op])=>['status','open','navigate','frame','excerpt'].includes(op))).toBe(true)
+})
+
+
+test('linked Chat proposes navigation and filling, but only user approval runs either',async({page})=>{
+ const calls=await fixture(page,true,true,200,false,false,200,true,true)
+ await page.addInitScript(()=>{window.open=url=>{window.testLinkedUrl=url;return null}})
+ await page.goto(origin+tools+'.html')
+ await page.getByRole('textbox',{name:'Website address'}).fill('https://example.org/')
+ await page.getByRole('button',{name:'Go in private browser'}).tap()
+ await expect(page.locator('#screen')).toHaveAttribute('src',/^blob:/)
+ await page.getByRole('button',{name:'Link Chat'}).tap()
+ await page.evaluate(()=>{
+  const id=window.testLinkedUrl.split('=')[1]
+  window.testAction=new BroadcastChannel('hive-browser-actions:'+id)
+  window.testAction.postMessage({type:'proposal',kind:'navigate',value:'https://example.org/next'})
+ })
+ await expect(page.getByText('https://example.org/next',{exact:false})).toBeVisible()
+ expect(calls.filter(([op])=>op==='navigate')).toHaveLength(1)
+ await page.getByRole('button',{name:'Open this address'}).tap()
+ await expect.poll(()=>calls.filter(([op])=>op==='navigate').length).toBe(2)
+ await expect(page.locator('#screen')).toHaveAttribute('src',/^blob:/)
+ await page.evaluate(()=>window.testAction.postMessage({type:'proposal',kind:'fill',value:'Approved sample'}))
+ await expect(page.getByRole('button',{name:'Insert reviewed text'})).toBeDisabled()
+ await page.getByRole('button',{name:'Review focused field'}).tap()
+ await expect(page.getByText('Insert into Feedback on https://example.org?',{exact:false})).toBeVisible()
+ expect(calls.filter(([op])=>op==='draft-fill')).toHaveLength(0)
+ await page.getByRole('button',{name:'Insert reviewed text'}).tap()
+ await expect.poll(()=>calls.filter(([op])=>op==='draft-fill')).toEqual([['draft-fill',{ticket:'a'.repeat(48),text:'Approved sample'}]])
+ expect(calls.filter(([op])=>op==='input')).toHaveLength(0)
 })

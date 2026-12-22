@@ -14,6 +14,13 @@
   const shareExcerpt = document.querySelector('#share-excerpt')
   let selectingExcerpt = false, readingExcerpt = false
   let excerptChannel, excerptTimer
+  const linkActionChat = document.querySelector('#link-action-chat')
+  const actionReview = document.querySelector('#action-review')
+  const actionDetail = document.querySelector('#action-detail')
+  const actionTarget = document.querySelector('#action-target')
+  const prepareAction = document.querySelector('#prepare-action')
+  const approveAction = document.querySelector('#approve-action')
+  let actionsSupported = false, actionChannel, proposed, targetField, actionBusy = false
   const status = document.querySelector('#status')
   const scope = document.querySelector('#browser-scope')
   const signIn = document.querySelector('#sign-in')
@@ -94,7 +101,7 @@
   }
   function refreshAddress() {
     const u = validAddress(address.value)
-    navigate.disabled = !available || opening || closing || navigating || sizing || readingExcerpt || !approved(u)
+    navigate.disabled = !available || opening || closing || navigating || sizing || readingExcerpt || actionBusy || !approved(u)
     save.disabled = !u
     const onDevice = available && u && !approved(u)
     deviceLink.hidden = !onDevice
@@ -131,10 +138,11 @@
   form.addEventListener('submit', async event => {
     event.preventDefault()
     const u = validAddress(address.value)
-    if (!available || opening || closing || !approved(u) || navigating || sizing || readingExcerpt) return
+    if (!available || opening || closing || !approved(u) || navigating || sizing || readingExcerpt || actionBusy) return
     if (!active && !await start()) return
     if (pending) { feedback.textContent = 'Wait for the current browser action to finish.'; return }
     navigating = true
+    clearBrowserProposal()
     clearExcerpt()
     // Stop polling until the remote navigation completes. The old screen
     // should not remain interactive while a different page is loading.
@@ -170,6 +178,7 @@
   })
   function hide() {
     active = false
+    endChatLink()
     clearExcerpt()
     clearTimeout(resizeTimer)
     ++version
@@ -232,7 +241,7 @@
     }
   }
   function input(value) {
-    if (!active || navigating || sizing || readingExcerpt) return
+    if (!active || navigating || sizing || readingExcerpt || actionBusy) return
     if (pending >= 16) { end('The connection could not keep up. The controls stopped.'); return }
     const epoch = version
     ++pending
@@ -297,6 +306,123 @@
     }
   }
   document.querySelector('#discard-excerpt').addEventListener('click', () => { clearExcerpt(); note('Excerpt discarded.') })
+  function clearBrowserProposal() {
+    proposed = null
+    targetField = null
+    actionReview.hidden = true
+    actionDetail.textContent = ''
+    actionTarget.textContent = ''
+  }
+  function endChatLink() {
+    clearBrowserProposal()
+    actionChannel?.postMessage({type:'closed'})
+    actionChannel?.close()
+    actionChannel = null
+  }
+  function openChatLink() {
+    if (!actionsSupported || !active) return ''
+    endChatLink()
+    const id = crypto.randomUUID()
+    const channel = new BroadcastChannel('hive-browser-actions:' + id)
+    actionChannel = channel
+    channel.onmessage = event => {
+      if (!active || actionChannel !== channel) return
+      const data = event.data
+      if (data?.type === 'request') { channel.postMessage({type:'connected'}); return }
+      if (data?.type !== 'proposal' || typeof data.value !== 'string' || proposed || actionBusy || navigating || sizing) return
+      const value = data.value.trim()
+      if (data.kind === 'navigate') {
+        const u = validAddress(value)
+        if (!approved(u) || u.search || u.hash) {
+          channel.postMessage({type:'message',text:'Enter a public HTTPS page address without a query or fragment.'})
+          return
+        }
+        proposed = {kind:'navigate', value:u.href}
+        actionDetail.textContent = 'Open this address in the current private browser:\n' + u.href
+        approveAction.textContent = 'Open this address'
+        approveAction.disabled = false
+        prepareAction.hidden = true
+      } else if (data.kind === 'fill') {
+        if (!value || encoder.encode(value).length > 600) {
+          channel.postMessage({type:'message',text:'Enter up to 600 UTF-8 bytes of public or redacted draft text.'})
+          return
+        }
+        proposed = {kind:'fill',value}
+        actionDetail.textContent = value
+        actionTarget.textContent = 'Tap a non-sensitive field on the webpage, then review the focused field. Some sites save text as you type.'
+        approveAction.textContent = 'Insert reviewed text'
+        approveAction.disabled = true
+        prepareAction.hidden = false
+      } else return
+      actionReview.hidden = false
+      channel.postMessage({type:'message',text:'Proposal is ready to review in the private browser. Nothing has run.'})
+    }
+    return id
+  }
+  linkActionChat.addEventListener('click', () => {
+    const id = openChatLink()
+    if (id) window.open('/chat#browser-actions=' + id, '_blank', 'noopener,noreferrer')
+  })
+  document.querySelector('#discard-action').addEventListener('click', () => {
+    clearBrowserProposal()
+    actionChannel?.postMessage({type:'message',text:'Proposal was discarded.'})
+  })
+  async function runFieldAction(operation, payload) {
+    actionBusy = true
+    const epoch = ++version
+    frames?.abort()
+    approveAction.disabled = true
+    prepareAction.disabled = true
+    refreshAddress()
+    try {
+      const r = await request(operation, payload, AbortSignal.timeout(14800))
+      if (!active || epoch !== version) return
+      if (r.status === 401) { signInRequired(); return }
+      if (operation === 'draft-field') {
+        const value = r.ok ? await r.json() : null
+        if (!active || epoch !== version || !proposed) return
+        if (!value || typeof value.origin !== 'string' || typeof value.label !== 'string' || !/^[a-f0-9]{48}$/.test(value.ticket)) {
+          actionTarget.textContent = 'An eligible field could not be confirmed. Tap a normal text field and try again.'
+          return
+        }
+        targetField = value
+        actionTarget.textContent = 'Insert into ' + (value.label || 'the selected text field') + ' on ' + value.origin +
+          '? This will not press Submit. The website may save edits automatically.'
+        approveAction.disabled = false
+      } else {
+        clearBrowserProposal()
+        actionChannel?.postMessage({type:'message',text:r.ok ? 'Approved text was inserted. No submit click was sent.' : 'Insertion was not confirmed. Nothing will be retried automatically.'})
+        note(r.ok ? 'Text inserted. Review the website before submitting.' : 'Insertion was not confirmed. Check the field before trying again.')
+      }
+    } catch {
+      clearBrowserProposal()
+      note('The action result could not be confirmed. Check the page before trying again.')
+    } finally {
+      actionBusy = false
+      prepareAction.disabled = false
+      refreshAddress()
+      if (active && epoch === version) void showFrames(version)
+    }
+  }
+  prepareAction.addEventListener('click', () => {
+    if (!active || proposed?.kind !== 'fill' || actionBusy || pending || navigating || sizing || readingExcerpt) return
+    targetField = null
+    void runFieldAction('draft-field', {})
+  })
+  approveAction.addEventListener('click', () => {
+    if (!active || !proposed || actionBusy || pending || navigating || sizing || readingExcerpt) return
+    if (proposed.kind === 'navigate') {
+      address.value = proposed.value
+      clearBrowserProposal()
+      refreshAddress()
+      form.requestSubmit()
+    } else if (targetField) {
+      const ticket = targetField.ticket
+      targetField = null
+      void runFieldAction('draft-fill', {ticket,text:proposed.value})
+    }
+  })
+
   shareExcerpt.addEventListener('click', () => {
     if (!active || excerptReview.hidden || excerptChannel) return
     const text = excerptText.value.trim()
@@ -313,7 +439,9 @@
       excerptChannel = null
       note('The Chat tab did not confirm receipt. Tap Open Chat draft to try again.')
     }, 15000)
-    window.open('/chat#browser-excerpt=' + ticket, '_blank', 'noopener,noreferrer')
+    const linked = openChatLink()
+    const fragment = 'browser-excerpt=' + ticket + (linked ? '&browser-actions=' + linked : '')
+    window.open('/chat#' + fragment, '_blank', 'noopener,noreferrer')
   })
 
   screen.addEventListener('click', event => {
@@ -422,7 +550,7 @@
     if (!active || !dynamicViewport) return
     resizeTimer = setTimeout(() => {
       if (!active) return
-      if (opening || navigating || sizing || pending || readingExcerpt) { queueResize(); return }
+      if (opening || navigating || sizing || pending || readingExcerpt || actionBusy) { queueResize(); return }
       void resizeViewport()
     }, 240)
   }
@@ -453,6 +581,8 @@
     if (capability.available !== true) { note('Private browsing is off.'); return }
     publicHttps = capability.public_https === true
     pickExcerpt.hidden = !(publicHttps && capability.excerpt_review === true && 'BroadcastChannel' in window)
+    actionsSupported = publicHttps && capability.approved_actions === true && 'BroadcastChannel' in window
+    linkActionChat.hidden = !actionsSupported
     dynamicViewport = publicHttps && capability.dynamic_viewport === true
     viewport.classList.toggle('responsive', dynamicViewport)
     if (dynamicViewport) actualSize.textContent = 'Desktop size'

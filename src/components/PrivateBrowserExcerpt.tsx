@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react'
 import { redactedTextIssue } from '../../shared/redacted-analysis'
 
 export function PrivateBrowserExcerpt({ insert }: { insert: (text: string) => void }) {
-  const [ticket] = useState(() => /^#browser-excerpt=([a-f0-9-]{36})$/.exec(window.location.hash)?.[1] || '')
+  const [ticket] = useState(() => {
+    const value = new URLSearchParams(window.location.hash.slice(1)).get('browser-excerpt') || ''
+    return /^[a-f0-9-]{36}$/.test(value) ? value : ''
+  })
   const [excerpt, setExcerpt] = useState('')
   const [notice, setNotice] = useState(ticket ? 'Waiting for the reviewed excerpt from the private browser…' : '')
 

@@ -84,3 +84,22 @@ test('a private browser excerpt stays a draft until the operator sends it',async
   await expect(page.locator('textarea').last()).toHaveValue(/Synthetic paragraph for review/)
   expect(writes.filter(p=>/(chat|stream|conversation)/i.test(p))).toEqual([])
 })
+
+test('HIVE Chat proposes an action to the viewer instead of calling a website',async({page})=>{
+  test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL),'Uses a local same-origin viewer simulation')
+  await page.route('**/api/**',r=>r.fulfill({json:{ok:true,authenticated:true,conversations:[],models:[],presets:[]}}))
+  const id='3807c67d-f31c-43e7-b27f-b866588d01ca'
+  await page.addInitScript(ticket=>{
+    const channel=new BroadcastChannel('hive-browser-actions:'+ticket)
+    channel.onmessage=e=>{
+      if(e.data?.type==='request')channel.postMessage({type:'connected'})
+      if(e.data?.type==='proposal'&&e.data?.kind==='navigate'&&e.data.value==='https://example.org/docs')
+        channel.postMessage({type:'message',text:'Proposal received. No website request was made.'})
+    }
+  },id)
+  await page.goto('/chat#browser-actions='+id)
+  await page.getByRole('textbox',{name:'Public HTTPS address'}).fill('https://example.org/docs')
+  await page.getByRole('button',{name:'Propose in browser',exact:true}).click()
+  await expect(page.getByText('Proposal received. No website request was made.')).toBeVisible()
+  await expect(page).toHaveURL(/\/chat$/)
+})

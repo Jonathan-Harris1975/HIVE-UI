@@ -66,3 +66,5 @@ summary { min-height: 44px; padding-block: .6rem; font-size: .875rem; font-weigh
 .excerpt-review { padding: .65rem; margin-block: .6rem; background: var(--raised); border: 1px solid var(--border); border-radius: .75rem; }
 .excerpt-review h2 { margin: 0; font-size: 1rem; }
 .excerpt-review textarea { width: 100%; padding: .6rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--canvas); color: var(--text); font: inherit; }
+
+#action-detail, #action-target { white-space: pre-wrap; overflow-wrap: anywhere; }

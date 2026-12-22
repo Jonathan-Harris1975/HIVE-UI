@@ -16,8 +16,8 @@ export interface PrivateBrowserGatewayEnv {
   HIVE_PRIVATE_BROWSER_BROKER?: Broker
 }
 
-type Operation = 'status' | 'open' | 'frame' | 'input' | 'navigate' | 'resize' | 'excerpt' | 'close'
-const methods = { status: 'GET', open: 'POST', frame: 'GET', input: 'POST', navigate: 'POST', resize: 'POST', excerpt: 'POST', close: 'POST' } as const
+type Operation = 'status' | 'open' | 'frame' | 'input' | 'navigate' | 'resize' | 'excerpt' | 'draft-field' | 'draft-fill' | 'close'
+const methods = { status: 'GET', open: 'POST', frame: 'GET', input: 'POST', navigate: 'POST', resize: 'POST', excerpt: 'POST', 'draft-field': 'POST', 'draft-fill': 'POST', close: 'POST' } as const
 
 function securityHeaders(type: string): HeadersInit {
   return {
@@ -121,6 +121,13 @@ async function postPayload(request: Request, op: Operation, publicHttps: boolean
   const bytes = await bounded(request.body, 1024)
   if (!bytes?.length) return null
   const value: unknown = JSON.parse(new TextDecoder('utf-8',{ fatal: true }).decode(bytes))
+  if (op === 'draft-field') return publicHttps && plain(value) && exact(value,[]) ? value : null
+  if (op === 'draft-fill') {
+    if (!publicHttps || !plain(value) || !exact(value,['text','ticket']) || typeof value.ticket !== 'string'
+      || !/^[a-f0-9]{48}$/.test(value.ticket) || typeof value.text !== 'string'
+      || encoder.encode(value.text).length > 600 || redactedTextIssue(value.text)) return null
+    return value
+  }
   if (op === 'excerpt') {
     if (!publicHttps || !plain(value) || !exact(value,['x','y'])) return null
     return integer(value.x,0,1023) && integer(value.y,0,767) ? value : null
@@ -148,7 +155,7 @@ function brokerRequest(op: Operation | 'revoke', handle: string, exp: number, pa
   const headers = new Headers({ 'x-hive-workspace-owner': handle, 'x-hive-workspace-expires': String(exp) })
   if (payload) headers.set('content-type','application/json')
   const timeout = op === 'open' ? 43000 : op === 'navigate' ? 14000 : op === 'resize' ? 12000
-    : op === 'frame' ? 9000 : op === 'excerpt' ? 13500 : 3500
+    : op === 'frame' ? 9000 : ['excerpt','draft-field','draft-fill'].includes(op) ? 13500 : 3500
   return new Request(brokerOrigin + '/' + op, {
     method: op === 'revoke' ? 'POST' : methods[op], headers, body: payload ? JSON.stringify(payload) : undefined,
     redirect: 'manual', signal: AbortSignal.timeout(timeout),
@@ -182,6 +189,15 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
       if (!bytes || !pngSignature.every((byte, i) => bytes[i] === byte)) return failure('browser_workspace_frame_invalid',502)
       return new Response(bytes, { headers: securityHeaders('image/png') })
     }
+    if (op === 'draft-field' && reply.status === 200 && reply.headers.get('content-type') === 'application/json') {
+      const data = await bounded(reply.body, 512)
+      if (!data) return failure('browser_field_unavailable', 502)
+      const v: unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data))
+      if (!plain(v) || !exact(v,['origin','label','ticket']) || typeof v.ticket !== 'string' || !/^[a-f0-9]{48}$/.test(v.ticket)
+        || typeof v.origin !== 'string' || !/^https:\/\/[A-Za-z0-9.-]{1,253}$/.test(v.origin)
+        || typeof v.label !== 'string' || encoder.encode(v.label).length > 320) return failure('browser_field_rejected',400)
+      return json({origin:v.origin,label:v.label,ticket:v.ticket},200)
+    }
     if (op === 'excerpt' && reply.status === 200 && reply.headers.get('content-type') === 'application/json') {
       const data = await bounded(reply.body, 4096)
       if (!data) return failure('browser_excerpt_unavailable', 502)
@@ -200,7 +216,9 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
         && reply.headers.get('x-hive-browser-scope') === 'public-https'
       const viewport = publicHttps && reply.headers.get('x-hive-browser-viewport') === 'dynamic-v1'
       const excerpt = publicHttps && reply.headers.get('x-hive-browser-excerpt') === 'review-v1'
+      const actions = publicHttps && reply.headers.get('x-hive-browser-actions') === 'approve-v1'
       return json({ available: true, public_https: publicHttps, ...(viewport ? { dynamic_viewport: true } : {}),
+        ...(actions ? { approved_actions:true } : {}),
         ...(excerpt ? { excerpt_review:true } : {}) },200)
     }
     return failure('browser_workspace_unavailable',503)
