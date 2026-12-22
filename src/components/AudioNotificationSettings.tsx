@@ -230,28 +230,23 @@ export function notifyNewHIVEEvents(items: HIVEOperationalEvent[], options: { pl
   const prefs = loadPreferences()
   const seenStorageName = 'hive-notification-seen-v1'
   const acknowledgedStorageName = 'hive-notification-acknowledged-v1'
-  let seen: string[] = []
-  let acknowledged: string[] = []
-  try {
-    seen = JSON.parse(localStorage.getItem(seenStorageName) || '[]')
-  } catch {
-    seen = []
+  function readIds(key: string): string[] {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(key) || '[]')
+      return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : []
+    } catch {
+      return []
+    }
   }
-  try {
-    acknowledged = JSON.parse(localStorage.getItem(acknowledgedStorageName) || '[]')
-  } catch {
-    acknowledged = []
-  }
-
+  const seen = readIds(seenStorageName)
+  const excluded = new Set([...seen, ...readIds(acknowledgedStorageName)])
   const unseen = items
     .map((item) => toSharedNotification(item))
     .filter((event) => {
       const soundEvent = event.category === 'weekly_report_ready' || event.severity === 'resolved'
-      return (
-        (event.requires_action || soundEvent) &&
-        !seen.includes(event.notification_id) &&
-        !acknowledged.includes(event.notification_id)
-      )
+      if (!(event.requires_action || soundEvent) || excluded.has(event.notification_id)) return false
+      excluded.add(event.notification_id)
+      return true
     })
   if (!unseen.length) return
 

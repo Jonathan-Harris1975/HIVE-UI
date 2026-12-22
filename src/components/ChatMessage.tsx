@@ -1,5 +1,5 @@
 import { Bot, Check, Copy, ExternalLink, FileText, Info, LoaderCircle, UserRound } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { formatCost } from '../lib/format'
 import type { UiMessage } from '../types/api'
 import { MarkdownMessage } from './MarkdownMessage'
@@ -9,7 +9,7 @@ interface ChatMessageProps {
   onInspect: (message: UiMessage) => void
 }
 
-export function ChatMessage({ message, onInspect }: ChatMessageProps) {
+export const ChatMessage = memo(function ChatMessage({ message, onInspect }: ChatMessageProps) {
   const [copied, setCopied] = useState('Copy')
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -32,7 +32,7 @@ export function ChatMessage({ message, onInspect }: ChatMessageProps) {
         </div>
       )}
 
-      <div className={`min-w-0 max-w-[88%] ${assistant ? 'flex-1' : ''}`}>
+      <div className={`min-w-0 max-w-[88%] [overflow-wrap:anywhere] ${assistant ? 'flex-1' : ''}`}>
         <div className={assistant
           ? 'rounded-2xl border border-white/8 bg-hive-panel/70 px-4 py-4 text-sm leading-7 text-slate-300 sm:px-5'
           : 'rounded-hive border border-white/10 bg-hive-raised px-4 py-3 text-sm text-slate-100'}
@@ -127,7 +127,7 @@ export function ChatMessage({ message, onInspect }: ChatMessageProps) {
             type="button"
             onClick={() => void copyMessage()}
             disabled={!message.content}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs text-slate-400 hover:bg-white/5 hover:text-slate-300 disabled:opacity-30"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs text-slate-400 hover:bg-white/5 hover:text-slate-300 disabled:opacity-30"
             aria-label="Copy message"
           >
             {copied === 'Copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} <span role={copied === 'Copy' ? undefined : 'status'}>{copied}</span>
@@ -135,7 +135,7 @@ export function ChatMessage({ message, onInspect }: ChatMessageProps) {
           <button
             type="button"
             onClick={() => onInspect(message)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs text-slate-400 hover:bg-white/5 hover:text-cyan-200"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs text-slate-400 hover:bg-white/5 hover:text-cyan-200"
             aria-label="Inspect message details"
           >
             <Info className="h-3.5 w-3.5" /> Inspect
@@ -150,4 +150,4 @@ export function ChatMessage({ message, onInspect }: ChatMessageProps) {
       )}
     </article>
   )
-}
+})

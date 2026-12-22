@@ -13,6 +13,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Plus,
+  Pin,
   Search,
   Trash2,
   Workflow,
@@ -33,6 +34,8 @@ import { EmptyState } from './EmptyState'
 import { HiveLogo } from './HiveLogo'
 import { PrivateBrowserLink } from './PrivateBrowserLink'
 import { SignalLamp } from './StatusBadge'
+import { GOVERNED_REPOSITORIES } from '../lib/repositories'
+import { groupConversations, type WorkspaceSearchItem } from '../lib/workspace-search'
 
 // Keep the shell deliberately small. Secondary tools remain available as contextual
 // tabs inside their parent workspace rather than permanent sidebar destinations.
@@ -102,13 +105,17 @@ interface PendingConversationDialog {
   title: string
 }
 
-function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
+type ConversationPins = { pinned: string[]; togglePin: (id: string) => void }
+
+function ConversationSection({ closeMobile, pinned, togglePin }: ConversationPins & { closeMobile?: () => void }) {
   const navigate = useNavigate()
   const {
     conversations,
     conversationsLoading,
     conversationsError,
     currentConversationId,
+    conversationLoading,
+    messages,
     openConversation,
     renameConversation,
     deleteConversation,
@@ -119,14 +126,18 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
   const [renameValue, setRenameValue] = useState('')
   const [dialogBusy, setDialogBusy] = useState(false)
   const [dialogError, setDialogError] = useState<string | null>(null)
+  const [selectionError, setSelectionError] = useState('')
+  const opening = conversationLoading || messages.some(message => message.pending)
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle) return conversations
-    return conversations.filter((conversation) =>
-      (conversation.title || conversation.id).toLowerCase().includes(needle),
+    return conversations.filter(conversation =>
+      [conversation.title, conversation.id, conversation.model, conversation.mode].some(value => value?.toLowerCase().includes(needle)),
     )
   }, [conversations, query])
+
+  const groups = useMemo(() => groupConversations(filtered, pinned), [filtered, pinned])
 
   function createConversation() {
     navigate('/chat?new=1')
@@ -134,9 +145,15 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
   }
 
   async function selectConversation(id: string) {
-    await openConversation(id)
-    navigate('/chat')
-    closeMobile?.()
+    if (opening) return
+    setSelectionError('')
+    try {
+      await openConversation(id)
+      navigate('/chat')
+      closeMobile?.()
+    } catch {
+      setSelectionError('Could not load that conversation. Your current conversation is unchanged.')
+    }
   }
 
   function openRename(id: string, existingTitle: string) {
@@ -160,6 +177,7 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
         if (cleanTitle) await renameConversation(pendingDialog.id, cleanTitle)
       } else {
         await deleteConversation(pendingDialog.id)
+        if (pinned.includes(pendingDialog.id)) togglePin(pendingDialog.id)
       }
       setPendingDialog(null)
     } catch (caught) {
@@ -179,6 +197,7 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
       <button
         type="button"
         onClick={createConversation}
+        disabled={opening}
         className="flex h-10 items-center justify-center gap-2 rounded-xl border border-cyan-300/20 bg-cyan-300/8 text-sm font-medium text-cyan-100 transition hover:bg-cyan-300/12"
       >
         <Plus className="h-4 w-4" /> New conversation
@@ -190,7 +209,7 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search conversations"
           aria-label="Search conversations"
-          className="h-9 w-full rounded-lg border border-white/8 bg-hive-surface pl-9 pr-3 text-xs text-slate-200 outline-none placeholder:text-slate-400 focus:border-cyan-300/30"
+          className="min-h-11 w-full rounded-lg border border-white/8 bg-hive-surface pl-9 pr-3 text-xs text-slate-200 outline-none placeholder:text-slate-400 focus:border-cyan-300/30"
         />
       </label>
 
@@ -214,7 +233,10 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
             action={noResultsAction}
           />
         )}
-        {filtered.map((conversation) => {
+        {selectionError && <p role="alert" className="px-2 text-xs text-rose-200">{selectionError}</p>}
+        {groups.map(([group, entries]) => <section key={group} aria-label={group} className="space-y-1">
+          <h3 className="px-2 pt-3 text-xs font-semibold text-hive-muted">{group}</h3>
+          {entries.map((conversation) => {
           const title = conversation.title || 'Untitled conversation'
           const active = conversation.id === currentConversationId
           return (
@@ -225,7 +247,9 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
               <button
                 type="button"
                 onClick={() => void selectConversation(conversation.id)}
-                className="w-full px-3 py-2.5 pr-24 text-left"
+                disabled={opening}
+                aria-current={active ? 'true' : undefined}
+                className="w-full px-3 py-2.5 text-left disabled:opacity-60"
               >
                 <div className={`truncate text-sm font-semibold ${active ? 'text-cyan-50' : 'text-slate-200'}`}>{title}</div>
                 <div className="mt-1 flex gap-2 text-xs text-slate-300">
@@ -241,8 +265,12 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
                     : '—'}
                 </div>
               </button>
-              {/* Visible by default on touch/small screens (no hover state exists there); fades in on hover/focus for pointer devices at lg+. */}
-              <div className="absolute right-2 top-2 flex opacity-100 transition lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
+              <div className="flex justify-end border-t border-white/5 px-1">
+                <button type="button" aria-label={pinned.includes(conversation.id) ? 'Unpin conversation' : 'Pin conversation'}
+                  aria-pressed={pinned.includes(conversation.id)} onClick={() => togglePin(conversation.id)}
+                  className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-hive-muted hover:bg-white/8 hover:text-cyan-200">
+                  <Pin className="h-4 w-4" aria-hidden="true" />
+                </button>
                 <button
                   type="button"
                   aria-label="Rename conversation"
@@ -254,6 +282,7 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
                 <button
                   type="button"
                   aria-label="Delete conversation"
+                  disabled={opening}
                   onClick={() => openDelete(conversation.id, title)}
                   className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-slate-400 hover:bg-rose-400/10 hover:text-rose-300"
                 >
@@ -262,7 +291,8 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
               </div>
             </div>
           )
-        })}
+          })}
+        </section>)}
       </div>
 
       <ConfirmDialog
@@ -290,7 +320,8 @@ function ConversationSection({ closeMobile }: { closeMobile?: () => void }) {
 }
 
 type DisplayOptions = { comfortable: boolean; describeLamps: boolean; onDisplayChange: (key: 'comfortable' | 'describeLamps') => void }
-function SidebarContent({ closeMobile, compact = false, comfortable, describeLamps, onDisplayChange }: DisplayOptions & { closeMobile?: () => void; compact?: boolean }) {
+function SidebarContent({ closeMobile, compact = false, comfortable, describeLamps, onDisplayChange, pinned, togglePin }:
+  DisplayOptions & ConversationPins & { closeMobile?: () => void; compact?: boolean }) {
   const { logout } = useAuth()
   const { pathname } = useLocation()
 
@@ -325,7 +356,7 @@ function SidebarContent({ closeMobile, compact = false, comfortable, describeLam
         </div>)}
       </nav>
 
-      {pathname === '/chat' && !compact ? <ConversationSection closeMobile={closeMobile} /> : <div className="flex-1" />}
+      {pathname === '/chat' && !compact ? <ConversationSection closeMobile={closeMobile} pinned={pinned} togglePin={togglePin} /> : <div className="flex-1" />}
 
       <div className="mt-4 border-t border-white/[0.06] pt-3">
         {!compact && <details className="hive-display-settings px-3 pb-2">
@@ -568,9 +599,40 @@ function useMobileDrawer(open: boolean, close: () => void) {
   return drawerRef
 }
 
+function WorkspacePalette({ onClose }: { onClose: () => void }) {
+  const { conversations, openConversation, conversationLoading, messages } = useChat()
+  const navigate = useNavigate()
+  return <CommandPalette items={[
+        ...Array.from(new Map(
+          [...sectionTabs.flatMap(group => group.items), ...navigationGroups.flatMap(group => group.items)]
+            .map(({ to, label }) => [to, { to, label: pageMeta[to]?.title ?? label }]),
+        ).values()),
+        ...GOVERNED_REPOSITORIES.map(repo => ({ to: '/repositories?repo=' + encodeURIComponent(repo), label: repo, kind: 'Repository' as const })),
+        ...conversations.map(conversation => ({
+          to: '/chat', label: conversation.title || 'Untitled conversation', conversationId: conversation.id, kind: 'Conversation' as const,
+          keywords: [conversation.mode, conversation.model].filter(Boolean).join(' '),
+        })),
+        { to: '/ops#weekly-lifecycle-report-title', label: 'Weekly repository overview', kind: 'Report', keywords: 'CI maintenance report' },
+        { to: '/ops#lifecycle-review-title', label: 'Needs my review', kind: 'Report', keywords: 'maintenance approvals' },
+        { to: '/ops#operational-alerts', label: 'Operational alerts', kind: 'Tool', keywords: 'events activity timeline' },
+        { to: '/redacted-analysis', label: 'Redacted text analysis', kind: 'Tool' },
+        { to: '/restricted-workspace', label: 'Restricted workspace status', kind: 'Tool' },
+      ]} onClose={onClose} onSelect={async (item: WorkspaceSearchItem) => {
+        if (item.conversationId) {
+          if (conversationLoading || messages.some(message => message.pending)) throw new Error('Chat is busy')
+          await openConversation(item.conversationId)
+        }
+        onClose()
+        navigate(item.to)
+      }} />
+}
+
 export function AppShell() {
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
   const { health } = useAuth()
+  // Conversation identifiers remain in memory and disappear with the signed-in shell.
+  const [pinned, setPinned] = useState<string[]>([])
+  const togglePin = (id: string) => setPinned(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id])
   const online = useOnlineStatus()
   const { open, available, toggle } = useInspector()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -586,7 +648,6 @@ export function AppShell() {
     return () => media.removeEventListener('change', update)
   }, [])
   const mobileInspectorOpen = mobile && open && available
-  const navigate = useNavigate()
   useEffect(() => {
     try { localStorage.setItem('hive-rail-collapsed', String(railCollapsed)) } catch { /* optional preference */ }
   }, [railCollapsed])
@@ -629,6 +690,24 @@ export function AppShell() {
     document.getElementById('hive-main-content')?.focus({ preventScroll: true })
   }, [pathname, meta.title])
 
+  useEffect(() => {
+    if (!hash) return
+    const id = hash.slice(1)
+    const target = () => {
+      const element = document.getElementById(id)
+      if (!element) return false
+      element.closest('details')?.setAttribute('open', '')
+      element.scrollIntoView({ block: 'start' })
+      return true
+    }
+    if (target()) return
+    const observer = new MutationObserver(() => { if (target()) observer.disconnect() })
+    const root = document.getElementById('hive-main-content')
+    if (root) observer.observe(root, { childList: true, subtree: true })
+    const timeout = window.setTimeout(() => observer.disconnect(), 5000)
+    return () => { observer.disconnect(); window.clearTimeout(timeout) }
+  }, [pathname, hash])
+
   return (
     <div className="flex h-dvh min-h-[320px] overflow-hidden bg-hive-canvas text-slate-100" data-density={display.comfortable ? "comfortable" : "compact"} data-describe-lamps={display.describeLamps}>
       <a
@@ -636,7 +715,7 @@ export function AppShell() {
         className="sr-only z-[100] rounded-lg bg-cyan-300 px-3 py-2 font-semibold text-hive-accent-deep focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
       >Skip to main content</a>
       <aside className={`relative hidden shrink-0 border-r border-white/[0.06] bg-hive-panel transition-[width] lg:block ${railCollapsed ? 'w-[76px]' : 'w-[280px]'}`}>
-        <SidebarContent compact={railCollapsed} {...display} onDisplayChange={changeDisplay} />
+        <SidebarContent compact={railCollapsed} pinned={pinned} togglePin={togglePin} {...display} onDisplayChange={changeDisplay} />
         <button type="button" onClick={() => setRailCollapsed((value) => !value)} aria-expanded={!railCollapsed}
           aria-label={railCollapsed ? 'Expand navigation' : 'Collapse navigation'}
           className="absolute -right-5 top-5 z-10 grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-hive-raised text-hive-muted shadow-hive hover:text-white">
@@ -655,7 +734,7 @@ export function AppShell() {
             aria-label="Navigation"
             className="absolute inset-y-0 left-0 w-[min(320px,90vw)] border-r border-white/10 bg-hive-panel shadow-2xl"
           >
-            <SidebarContent closeMobile={closeMobileMenu} {...display} onDisplayChange={changeDisplay} />
+            <SidebarContent closeMobile={closeMobileMenu} pinned={pinned} togglePin={togglePin} {...display} onDisplayChange={changeDisplay} />
           </aside>
         </div>
       )}
@@ -685,7 +764,7 @@ export function AppShell() {
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <GitHubApprovalIndicator online={online} current={pathname === '/github-approvals'} />
-            <button type="button" aria-label="Open command palette" title="Find a page (Ctrl+K)"
+            <button type="button" aria-label="Open command palette" title="Search workspace (Ctrl+K)"
               className="grid min-h-11 min-w-11 place-items-center rounded-hive text-hive-muted hover:text-white"
               disabled={open} onClick={() => setPaletteOpen(true)}><Search className="h-5 w-5" aria-hidden="true" /></button>
             <HeaderActions health={health} open={open} available={available && pathname !== '/communications'} toggle={toggle} />
@@ -713,11 +792,7 @@ export function AppShell() {
       </div>
 
       <InspectorPanel />
-      {paletteOpen && <CommandPalette items={Array.from(new Map(
-        [...sectionTabs.flatMap(group => group.items), ...navigationGroups.flatMap(group => group.items)]
-          .map(({ to, label }) => [to, { to, label: pageMeta[to]?.title ?? label }]),
-      ).values())}
-        onClose={() => setPaletteOpen(false)} onSelect={to => { setPaletteOpen(false); navigate(to) }} />}
+      {paletteOpen && <WorkspacePalette onClose={() => setPaletteOpen(false)} />}
     </div>
   )
 }

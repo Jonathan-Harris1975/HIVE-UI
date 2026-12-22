@@ -61,11 +61,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const openConversation = useCallback(async (id: string) => {
-    setCurrentConversationId(id)
     setConversationLoading(true)
     try {
       const response = await apiFetch<ConversationResponse>(`/v1/db/conversations/${encodeURIComponent(id)}?limit=200`)
       if (!response.ok) throw new Error(response.error || 'Conversation could not be loaded.')
+      setCurrentConversationId(id)
       setMessages((response.messages ?? []).map((message) => {
         const metadata = message.metadata
         const interrupted = message.role === 'assistant' && (metadata?.stream_ended_early === true || metadata?.partial_response === true)

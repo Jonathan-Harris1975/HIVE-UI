@@ -116,20 +116,30 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     let failAlerts = false
     await page.route('**/api/v1/system/ops-events?*', (route) => failAlerts
       ? route.fulfill({ status: 503, json: { error: 'fixture unavailable' } })
-      : route.fulfill({ json: { ok: true, items: [{ event_id: 'fixture-1', severity: 'critical', title: 'Example event', occurred_at: '2026-11-28T09:00:00Z' }] } }))
+      : route.fulfill({ json: { ok: true, items: [
+        { event_id: 'fixture-1', severity: 'critical', title: 'Example event', occurred_at: '2026-11-28T09:00:00Z' },
+        { event_id: 'fixture-2', severity: 'info', title: 'Example information', occurred_at: '2026-11-28T08:00:00Z' },
+      ] } }))
     await page.goto('/')
     const overview = page.getByTestId('command-centre')
     await expect(overview).toBeVisible()
     await page.keyboard.press('Control+k')
     const palette = page.getByRole('dialog', { name: 'Command palette' })
     await expect(palette).toBeVisible()
-    await palette.getByRole('combobox', { name: 'Find a page' }).fill('repositories')
+    await palette.getByRole('combobox', { name: 'Search workspace' }).fill('repositories')
     await expect(palette.getByRole('option', { name: 'Repositories' })).toBeVisible()
     await expect(palette.getByRole('option', { name: 'Overview' })).toHaveCount(0)
     await expect(palette.getByRole('option', { name: 'Repositories' })).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press('Escape')
     await expect(palette).toHaveCount(0)
+    await expect(overview.getByText('Example API')).toBeHidden()
+    await expect(overview.getByText('Example service', { exact: true })).toHaveCount(1)
+    await overview.locator('summary').filter({ hasText: 'Other service status' }).click()
     await expect(overview.getByText('Example API')).toBeVisible()
+    await expect(overview.getByText('Example information')).toBeVisible()
+    await overview.getByRole('checkbox', { name: 'Hide informational events' }).check()
+    await expect(overview.getByText('Example information')).toHaveCount(0)
+    await overview.getByRole('checkbox', { name: 'Hide informational events' }).uncheck()
     await expect(overview.getByText('Example event')).toBeVisible()
     await expect(overview.getByText('1/3', { exact: true })).toBeVisible()
     for (const [width, height] of acceptanceViewports) {

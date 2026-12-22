@@ -253,7 +253,7 @@ export function ChatPage() {
     }
   }
 
-  function inspectMessage(message: UiMessage) {
+  const inspectMessage = useCallback((message: UiMessage) => {
     setPayload({
       eyebrow: message.role === 'assistant' ? 'Assistant message' : 'User message',
       title: message.model || (message.role === 'assistant' ? 'HIVE response' : 'Your request'),
@@ -270,7 +270,7 @@ export function ChatPage() {
       json: message.metadata ?? undefined,
     })
     setOpen(true)
-  }
+  }, [setPayload, setOpen])
 
   function streamStatusLabel(event: StreamEvent): string | null {
     if (event.type === 'model_attempt') {
