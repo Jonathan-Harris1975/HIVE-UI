@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GJzaSRUwalot9QAnySK34dOMMAC3j/omBydOc9z5DbU='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GkN3H6EEImvxJvZgsRuCcxhPnnFDEtKV49gHRhxmEbg='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
   <title>Private browser · HIVE</title>
   <link rel="stylesheet" href="/tools/private-browser/viewer.css">
-  <script src="/tools/private-browser/controls.js" integrity="sha256-GJzaSRUwalot9QAnySK34dOMMAC3j/omBydOc9z5DbU=" defer></script>
+  <script src="/tools/private-browser/controls.js" integrity="sha256-GkN3H6EEImvxJvZgsRuCcxhPnnFDEtKV49gHRhxmEbg=" defer></script>
 </head>
 <body>
 <main>
   <a href="/">Back to HIVE</a>
   <h1>Private browser</h1>
-  <p>The private browser opens GitHub. Other public sites can be saved here and opened on this device.</p>
+  <p id="browser-scope">The private browser opens GitHub. Other public sites can be saved here and opened on this device.</p>
   <form id="address-form" aria-label="Website address">
     <label for="address">Website address</label>
     <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" placeholder="github.com">

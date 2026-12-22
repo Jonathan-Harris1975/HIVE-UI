@@ -12,6 +12,7 @@ import tempfile
 import time
 import threading
 import queue
+import secrets
 import socketserver
 import urllib.request
 import urllib.error
@@ -118,6 +119,10 @@ class Browser:
         self.raw("Browser.setDownloadBehavior",{"behavior":"deny","browserContextId":context})
         self.phase = "deny-file-chooser"
         self.tab("Page.setInterceptFileChooserDialog",{"enabled":True})
+        if PUBLIC:
+            self.tab("Page.navigate",{"url":"data:text/html,%3Ctitle%3EPrivate%20browser%20ready%3C/title%3E%3Ch1%3EEnter%20a%20public%20HTTPS%20address%20above%3C/h1%3E"})
+            self.wait_fixture("document.title",lambda title:title=="Private browser ready")
+            return
         self.phase = "github-navigation"
         nav=self.tab("Page.navigate",{"url":"https://github.com/login"})
         if nav.get("errorText"):
@@ -133,7 +138,11 @@ class Browser:
         if not raw or len(raw.encode())>512 or "\\" in raw or any(ord(char)<=32 or ord(char)==127 for char in raw):
             raise ValueError("destination")
         u=urlsplit(raw)
-        if u.scheme!="https" or u.netloc.lower() not in ("github.com","github.com:443") or u.username or u.password:
+        if u.scheme!="https" or not u.hostname or u.username or u.password or u.port not in (None,443):
+            raise ValueError("destination")
+        if PUBLIC and not valid(u.hostname.lower()):
+            raise ValueError("destination")
+        if not PUBLIC and u.netloc.lower() not in ("github.com","github.com:443"):
             raise ValueError("destination")
         previous=self.tab("Page.getFrameTree")["frameTree"]["frame"].get("url","")
         nav=self.tab("Page.navigate",{"url":raw})
@@ -144,8 +153,9 @@ class Browser:
             frame=self.tab("Page.getFrameTree")["frameTree"]["frame"]
             current=frame.get("url","")
             destination=urlsplit(current)
-            if not frame.get("unreachableUrl") and destination.scheme=="https" and destination.hostname=="github.com":
-                if current == raw or (current != previous and (destination.path or "/") == (u.path or "/")):
+            host=destination.hostname or ""
+            if not frame.get("unreachableUrl") and destination.scheme=="https" and (valid(host) if PUBLIC else host=="github.com"):
+                if current == raw or (current != previous and (PUBLIC or (destination.path or "/") == (u.path or "/"))):
                     return
             time.sleep(.16)
         raise ValueError("unconfirmed navigation")
@@ -186,6 +196,8 @@ class Browser:
                 os.killpg(self.process.pid,signal.SIGKILL)
                 self.process.wait(timeout=2)
 
+PUBLIC=os.environ.pop("HIVE_BROWSER_PUBLIC_HTTPS","off")=="on"
+PUBLIC_URL="http://hive-public-relay.test"
 URL="http://hive-browser-link.test/exchange"
 TOKEN=os.environ.pop("HIVE_BROWSER_RELAY_TOKEN")
 LEASE=os.environ.pop("HIVE_BROWSER_RELAY_LEASE")
@@ -260,6 +272,68 @@ class OnlyGitHub(socketserver.BaseRequestHandler):
         except (OSError,ValueError):RELAY_STATE="relay-io-error"
 
 
+PROXY_BYTES=8388608
+NAME=re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})\Z")
+REJECT_SUFFIXES=frozenset(("arpa","test","localhost","local","internal","localdomain","invalid","example","onion","lan","corp","home"))
+
+def valid(host):
+    return NAME.fullmatch(host) and host.rsplit(".",1)[-1] not in REJECT_SUFFIXES
+class PublicHTTPS(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.settimeout(25)
+        buffer=queue.Queue(32)
+        closed=threading.Event()
+        id=secrets.token_hex(16)
+        endpoint=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+        forwarded=False
+        host=""
+        seq=0
+        try:
+            parts=read_header(self.request).split(b" ")
+            target=parts[1].split(b":") if len(parts)==3 else []
+            if len(target)==2:
+                host=target[0].decode("ascii").lower()
+            if len(parts)!=3 or parts[0]!=b"CONNECT" or len(target)!=2 or target[1]!=b"443" or not valid(host):
+                self.request.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                return
+            self.request.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            def upstream():
+                sent=0
+                try:
+                    while sent<PROXY_BYTES:
+                        data=self.request.recv(8192)
+                        if not data:break
+                        buffer.put(data,timeout=2)
+                        sent+=len(data)
+                except (OSError,queue.Full):pass
+                finally:closed.set()
+            threading.Thread(target=upstream,daemon=True).start()
+            expiry=time.monotonic()+288
+            received=0
+            while time.monotonic()<expiry and not closed.is_set():
+                try:part=buffer.get(timeout=.09)
+                except queue.Empty:
+                    if seq==0:continue
+                    part=b""
+                req=urllib.request.Request(PUBLIC_URL+"/exchange",data=b"\x01"+part if part else b"\x00",
+                    headers={"X-Hive-Relay-Token":TOKEN,"X-Relay-Connection":id,"X-Relay-Sequence":str(seq),"X-Relay-Host":host,"Content-Type":"application/octet-stream"},method="POST")
+                forwarded=True
+                with endpoint.open(req,timeout=3) as reply:
+                    if reply.status==204:break
+                    payload=reply.read(8193)
+                    received+=len(payload)
+                    if len(payload)>8192 or received>PROXY_BYTES:return
+                    if payload:self.request.sendall(payload)
+                seq+=1
+        except (OSError,ValueError,UnicodeError,urllib.error.HTTPError):pass
+        finally:
+            if forwarded:
+                req=urllib.request.Request(PUBLIC_URL+"/close",data=b"\x00",
+                    headers={"X-Hive-Relay-Token":TOKEN,"X-Relay-Connection":id,"X-Relay-Sequence":str(seq),"X-Relay-Host":host,"Content-Type":"application/octet-stream"},method="POST")
+                try:
+                    with endpoint.open(req,timeout=1):pass
+                except (OSError,urllib.error.URLError):pass
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*unused):
         return
@@ -310,7 +384,8 @@ class Handler(BaseHTTPRequestHandler):
 if __name__=="__main__":
     if os.getuid()!=1000 or len(sys.argv)!=1:
         sys.exit(2)
-    with socketserver.ThreadingTCPServer(("127.0.0.1",3128),OnlyGitHub) as proxy_server, tempfile.TemporaryDirectory(prefix="hive-browser-session-") as home:
+    handler=PublicHTTPS if PUBLIC else OnlyGitHub
+    with socketserver.ThreadingTCPServer(("127.0.0.1",3128),handler) as proxy_server, tempfile.TemporaryDirectory(prefix="hive-browser-session-") as home:
         threading.Thread(target=proxy_server.serve_forever,daemon=True).start()
         browser=Browser(home)
         try:

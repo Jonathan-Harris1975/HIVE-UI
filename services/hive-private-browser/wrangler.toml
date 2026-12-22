@@ -1,4 +1,4 @@
-name = "hive-private-browser-runtime"
+name = "hive-public-browser-runtime"
 main = "./worker.mjs"
 compatibility_date = "2026-12-21"
 workers_dev = false
@@ -7,6 +7,7 @@ preview_urls = false
 [vars]
 BROWSER_ENABLED = "off"
 BROWSER_RELEASE_TEST = "off"
+BROWSER_PUBLIC_HTTPS = "off"
 
 [observability]
 enabled = false
@@ -44,5 +45,21 @@ type = "durable-object"
 storage = "sqlite"
 
 [exports.RelayPipe]
+type = "durable-object"
+storage = "sqlite"
+
+
+[[containers]]
+class_name = "PublicDialerBox"
+scheduling_policy = "durable_object"
+
+[containers.images]
+base = "registry.cloudflare.com/3fb60a7136e950a7ec74959b45e4635e/hive-selkies-offline-probe@sha256:907adbbb6c8c070a6c5ab05a4a573b7b0188e1b4269ceca2f576ea9bc5168fd1"
+
+[[durable_objects.bindings]]
+name = "PUBLIC_DIALER"
+class_name = "PublicDialerBox"
+
+[exports.PublicDialerBox]
 type = "durable-object"
 storage = "sqlite"

@@ -10,6 +10,7 @@ custom_domain = true
 
 [vars]
 HIVE_PRIVATE_BROWSER_ENABLED = "true"
+HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS = "true"
 HIVE_PRIVATE_BROWSER_SINGLE_OWNER_ACCESS_KEY = "true"
 HIVE_API_BASE_URL = "https://liable-loreen-jonathanharris-57884580.koyeb.app"
 HIVE_API_TIMEOUT_MS = "10000"
@@ -82,5 +83,5 @@ new_sqlite_classes = ["PrivateBrowserTest"]
 
 [[services]]
 binding = "HIVE_PRIVATE_BROWSER_BROKER"
-service = "hive-private-browser-runtime"
+service = "hive-public-browser-runtime"
 entrypoint = "PrivateBrowserBinding"

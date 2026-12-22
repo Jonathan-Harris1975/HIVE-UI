@@ -10,6 +10,8 @@ const MAX_CHANNEL_BYTES=5242880;
 const GITHUB=['github.com','github.githubassets.com','avatars.githubusercontent.com'];
 const OP={status:'GET',open:'POST',frame:'GET',input:'POST',navigate:'POST',close:'POST',revoke:'POST'};
 import PAYLOAD from './github-runner.py';
+import PUBLIC_DIALER_PROGRAM from './public-egress-proxy.py';
+const PUBLIC_CARRIER='http://hive-public-relay.test';
 const HEADERS={'cache-control':'no-store, max-age=0, no-transform','x-content-type-options':'nosniff'};
 const reply=(status)=>new Response(null,{status,headers:HEADERS});
 const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -126,6 +128,67 @@ export class RelayPipe extends DurableObject{
   }catch{await this.stop();return reply(502);}finally{this.busy=false;}
  }
 }
+export class PublicDialerIngress extends WorkerEntrypoint {
+ fetch(request){
+   const url=new URL(request.url);
+   if(this.env.BROWSER_PUBLIC_HTTPS!=='on'||request.method!=='POST'||url.origin!==PUBLIC_CARRIER||url.search||
+      !['/exchange','/close'].includes(url.pathname))return reply(404);
+   return this.env.PUBLIC_DIALER.getByName('owner-browser').exchange(request);
+ }
+}
+export class PublicDialerBox extends DurableObject{
+ token='';deadline=0;closed=true;preparing=false;
+ async prepare(token,deadline){
+   if(this.env.BROWSER_PUBLIC_HTTPS!=='on'||!hex(token,48)||this.token||this.preparing||deadline<=Date.now())return false;
+   const c=this.ctx.container;
+   if(!c?.images.base||c.running)return false;
+   this.preparing=true;
+   try {
+   if(await c.inspect()!==null)return false;
+   this.token=token;this.closed=false;this.deadline=deadline;
+   await this.ctx.storage.setAlarm(this.deadline);
+   c.start({image:c.images.base,instance:'basic',enableInternet:true,
+      entrypoint:['/usr/bin/timeout','-k','2','294','/usr/bin/python3','-c',PUBLIC_DIALER_PROGRAM],env:{HIVE_DIALER_TOKEN:token}});
+   await c.setInactivityTimeout(41000);
+   const port=c.getTcpPort(3129);
+   for(let i=0;i<25;i++){
+     try{const r=await port.fetch('http://container/ready',{signal:AbortSignal.timeout(600),redirect:'manual'});await r.body?.cancel();if(r.status===204)return true;}catch{}
+     await wait(400);
+   }
+   return false;
+   } finally { this.preparing=false; }
+ }
+ async exchange(request){
+   const token=request.headers.get('x-hive-relay-token');
+   if(this.env.BROWSER_PUBLIC_HTTPS!=='on'||this.closed||!this.token||token!==this.token||this.deadline<=Date.now())return reply(404);
+   const conn=request.headers.get('x-relay-connection'),host=request.headers.get('x-relay-host'),seq=request.headers.get('x-relay-sequence');
+   if(!conn||!/^[a-f0-9]{32}$/.test(conn)||!host||!/^[a-z0-9.-]{1,253}$/.test(host)||!seq||!/^\d{1,5}$/.test(seq))return reply(400);
+   const c=this.ctx.container;
+   if(!c?.running)return reply(503);
+   const frame=await bytes(request.body,8193);
+   if(!frame?.length)return reply(400);
+   const path=new URL(request.url).pathname;
+   const headers={'content-type':'application/octet-stream','x-dialer-key':this.token,
+     'x-relay-connection':conn,'x-relay-host':host,'x-relay-sequence':seq};
+   try{
+     const r=await c.getTcpPort(3129).fetch('http://container'+path,{method:'POST',headers,body:frame,redirect:'manual',signal:AbortSignal.timeout(2400)});
+     if(r.status!==200){await r.body?.cancel();return reply(r.status===204?204:[400,403,404,409,413].includes(r.status)?r.status:502);}
+     const got=await bytes(r.body,8192);
+     if(!got)return reply(502);
+     return new Response(got,{headers:{'content-type':'application/octet-stream','cache-control':'no-store'}});
+   }catch{return reply(502);}
+ }
+ async stop(){
+   this.token='';this.closed=true;
+   const c=this.ctx.container;
+   if(c?.running)await c.destroy();
+   const result=!c||await c.inspect()===null;
+   if(result)await this.ctx.storage.deleteAlarm();
+   return result;
+ }
+ alarm(){return this.stop();}
+}
+
 export class BrowserLease extends DurableObject{
  tail=Promise.resolve();
  constructor(ctx,env){
@@ -147,12 +210,15 @@ export class BrowserLease extends DurableObject{
  active(){return this.ctx.storage.sql.exec('SELECT owner,lease,deadline FROM browser_active WHERE slot=1').toArray()[0];}
  async stop(){
   const session=this.active(),c=this.ctx.container;
+  let dialerStopped=true;
   if(session){
     const used=await this.env.RELAY_DIRECTORY.getByName('owner-browser').remove(session.lease);
-    await Promise.allSettled(used.map(slot=>this.env.RELAY_PIPE.getByName(session.lease+'-'+slot).stop()));
+    const dialer=this.env.PUBLIC_DIALER?.getByName('owner-browser');
+    const cleanup=await Promise.allSettled([...used.map(slot=>this.env.RELAY_PIPE.getByName(session.lease+'-'+slot).stop()),...(dialer?[dialer.stop()]:[])]);
+    if(dialer) {const d=cleanup.at(-1);dialerStopped=d?.status==='fulfilled'&&d.value===true;}
   }
   if(c?.running)await c.destroy();
-  if(c&&await c.inspect()!==null)throw new Error('teardown unconfirmed');
+  if(!dialerStopped||(c&&await c.inspect()!==null))throw new Error('teardown unconfirmed');
   this.ctx.storage.sql.exec('DELETE FROM browser_active WHERE slot=1');
   await this.ctx.storage.deleteAlarm();
  }
@@ -172,7 +238,8 @@ export class BrowserLease extends DurableObject{
    }
    if(this.ctx.storage.sql.exec('SELECT 1 FROM browser_revoked WHERE owner=?',owner).toArray().length)return reply(404);
    if(active&&active.deadline<=now){await this.stop();active=undefined;}
-   if(op==='status')return reply(c?.images.base?204:503);
+   const publicHttps=this.env.BROWSER_PUBLIC_HTTPS==='on'&&!!this.env.PUBLIC_DIALER;
+   if(op==='status')return c?.images.base ? new Response(null,{status:204,headers:{...HEADERS,'x-hive-browser-scope':publicHttps?'public-https':'github-only'}}) : reply(503);
    if(op==='close'){if(!active||active.owner!==owner)return reply(404);await this.stop();return reply(204);}
    if(op==='open'){
     if(!c?.images.base)return reply(503);
@@ -187,15 +254,21 @@ export class BrowserLease extends DurableObject{
     await this.ctx.storage.setAlarm(deadline);
     this.stage='relay-install';
     try{
-     if(!await this.env.RELAY_DIRECTORY.getByName('owner-browser').install(lease,token,deadline))throw new Error('relay unavailable');
-     this.stage='intercept-registration';
-     await c.interceptOutboundHttp('hive-browser-link.test',this.ctx.exports.GitHubTransport);
+     if(publicHttps){
+      if(!await this.env.PUBLIC_DIALER.getByName('owner-browser').prepare(token,deadline))throw new Error('relay unavailable');
+      this.stage='intercept-registration';
+      await c.interceptOutboundHttp('hive-public-relay.test',this.ctx.exports.PublicDialerIngress);
+     }else{
+      if(!await this.env.RELAY_DIRECTORY.getByName('owner-browser').install(lease,token,deadline))throw new Error('relay unavailable');
+      this.stage='intercept-registration';
+      await c.interceptOutboundHttp('hive-browser-link.test',this.ctx.exports.GitHubTransport);
+     }
      this.stage='runtime-startup';
      c.start({image:c.images.base,instance:'standard-1',enableInternet:false,
           entrypoint:['/usr/bin/timeout','-k','3','286','/usr/bin/python3','-c',PAYLOAD],
-          env:{HIVE_BROWSER_RELAY_TOKEN:token,HIVE_BROWSER_RELAY_LEASE:lease}});
+          env:{HIVE_BROWSER_RELAY_TOKEN:token,HIVE_BROWSER_RELAY_LEASE:lease,HIVE_BROWSER_PUBLIC_HTTPS:publicHttps?'on':'off'}});
      await c.setInactivityTimeout(45000);
-     const readyUntil=Math.min(Date.now()+30000,deadline);
+     const readyUntil=Math.min(Date.now()+(publicHttps?27000:30000),deadline);
      const port=c.getTcpPort(3001);
      while(c.running&&Date.now()<readyUntil){
       try{const a=await port.fetch('http://container/ready',{redirect:'manual',signal:AbortSignal.timeout(650)});await a.body?.cancel();if(a.status===204){this.stage='ready';return reply(204);}const stage=a.headers.get('x-browser-stage');if(['browser-native-start','devtools-pipe','renderer-sandbox','deny-downloads','deny-file-chooser','github-navigation','github-form','github-cert-error','github-reset','github-closed','github-tunnel-error','github-timeout','github-browser-error'].includes(stage)||/^net::ERR_[A-Z0-9_]{1,48}$/.test(stage??''))this.stage=stage;const relay=a.headers.get('x-relay-stage');if(['not-contacted','connect-accepted','upstream-bytes','relay-io-error'].includes(relay)||/^relay-http-\d{3}$/.test(relay??''))this.relayStage=relay;if(a.status===409)break;}catch{}

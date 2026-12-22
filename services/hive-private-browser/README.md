@@ -51,3 +51,31 @@ can be opened in the device's normal browser instead, with no remote-session
 cookies or credentials transferred. The device link uses no referrer or
 opener access. Saved addresses stay on that device, without query strings
 or fragments. The viewer doesn't save passwords or cookies.
+
+
+## Public HTTPS mode
+
+Public HTTPS uses a second, private, short-lived Container for network access.
+The Chromium container still starts with `enableInternet:false`; its
+only outbound application path is the authenticated relay. The egress
+container does not run Chromium or receive decrypted site traffic. It
+accepts only a validated public domain on port 443, rejects IP literals
+and internal names, rejects mixed DNS results with any non-public IPv4
+address, and connects to a validated address without resolving it again.
+Chromium checks the site's certificate end to end. Local and private IPs,
+plain HTTP, non-default ports and IPv6-only sites are intentionally
+unsupported.
+
+Both instances are subject to the owner lease, use time and byte limits,
+have logging disabled and no public Worker routes, and must be destroyed
+before the session can be marked closed. Only the existing HIVE owner
+binding can open or control the browser. The website-facing relay is a
+registered internal carrier and requires a lease secret, kept out of the
+Chromium child process and viewer. Bookmarks are still device-local.
+
+Both the runtime's `BROWSER_PUBLIC_HTTPS` flag and HIVE's
+`HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS` flag are required. The UI also
+requires a successful live runtime capability response. The previous
+GitHub-only path remains available when broad access is off.
+
+The public HTTPS runtime uses the separate `hive-public-browser-runtime` Worker. The preceding GitHub-only Worker remains available for rollback. The new Worker is pre-staged without routes; the protected HIVE binding change is the only cutover. A private Cloudflare run exercised the actual runtime from an authenticated owner lease: two independent public origins loaded, local navigation and a second owner were denied, the frame was returned, and revocation prevented reunlock. Both Containers shut down. No credentials were entered.

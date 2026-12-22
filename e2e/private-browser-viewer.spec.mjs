@@ -10,7 +10,7 @@ const publicPath=new Map([
  [tools+'/viewer.css',['public/tools/private-browser/viewer.css','text/css']],
 ])
 test.use({ viewport: { width:360, height:760 }, isMobile:true, hasTouch:true })
-async function fixture(page, available) {
+async function fixture(page, available, public_https=false) {
  const calls=[]
  await page.route('**/*', async route=>{
   const url=new URL(route.request().url())
@@ -25,7 +25,7 @@ async function fixture(page, available) {
   const body=route.request().postDataJSON()
   calls.push([op,body])
   if(op==='frame') await route.fulfill({status:200,body:Buffer.from(png,'base64'),contentType:'image/png'})
-  else await route.fulfill({status:200,json:op==='status'?{available}:{ok:true}})
+  else await route.fulfill({status:200,json:op==='status'?{available,public_https}:{ok:true}})
  })
  return calls
 }
@@ -82,4 +82,20 @@ test('an active session accepts a manually entered GitHub URL',async({page})=>{
  await expect(page.locator('#address-status')).toHaveText('Address opened in the private browser.')
  expect(calls.filter(([op])=>op==='navigate')).toEqual([['navigate',{url:'https://github.com/topics'}]])
  await expect(page.locator('#screen')).toHaveAttribute('src',/^blob:/)
+})
+
+test('broader public mode opens another site in HIVE without offering a device handoff',async({page})=>{
+ const calls=await fixture(page,true,true)
+ await page.goto(origin+tools+'.html')
+ await expect(page.locator('#browser-scope')).toContainText('inside HIVE')
+ await page.getByRole('button',{name:'Open private browser'}).tap()
+ await expect(page.locator('#screen')).toHaveAttribute('src',/^blob:/)
+ const address=page.getByRole('textbox',{name:'Website address',exact:true})
+ await address.fill('www.cloudflare.com/robots.txt')
+ await expect(page.getByRole('link',{name:'Open on this device'})).toBeHidden()
+ await page.getByRole('button',{name:'Go in private browser'}).tap()
+ await expect(page.locator('#address-status')).toHaveText('Address opened in the private browser.')
+ expect(calls.filter(([op])=>op==='navigate')).toEqual([['navigate',{url:'https://www.cloudflare.com/robots.txt'}]])
+ await address.fill('https://127.0.0.1')
+ await expect(page.getByRole('button',{name:'Go in private browser'})).toBeDisabled()
 })
