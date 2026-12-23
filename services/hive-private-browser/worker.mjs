@@ -143,10 +143,12 @@ export class PublicDialerBox extends DurableObject{
  // never persist the credential itself or extend its lifetime on recovery.
  constructor(ctx,env){
    super(ctx,env);
-   if(ctx.container?.running)void ctx.blockConcurrencyWhile(async()=>{
+   void ctx.blockConcurrencyWhile(async()=>{
      const state=await ctx.storage.get('public-relay-lease');
-     if(!state||state.deadline<=Date.now()){await this.stop();return;}
-     await ctx.container.setInactivityTimeout(MAX_SESSION_MS);
+     const c=ctx.container;
+     if(!state){if(c?.running)await this.stop();return;}
+     if(state.revoked||state.deadline<=Date.now()||!c?.running){await this.stop();return;}
+     await c.setInactivityTimeout(MAX_SESSION_MS);
    });
  }
  async prepare(token,deadline){
@@ -176,7 +178,7 @@ export class PublicDialerBox extends DurableObject{
    const token=request.headers.get('x-hive-relay-token');
    if(this.env.BROWSER_PUBLIC_HTTPS!=='on'||!hex(token,48))return reply(404);
    const state=await this.ctx.storage.get('public-relay-lease');
-   if(!state||state.deadline<=Date.now()||state.digest!==await digest(token))return reply(404);
+   if(!state||state.revoked||state.deadline<=Date.now()||state.digest!==await digest(token))return reply(404);
    const conn=request.headers.get('x-relay-connection'),host=request.headers.get('x-relay-host'),seq=request.headers.get('x-relay-sequence');
    if(!conn||!/^[a-f0-9]{32}$/.test(conn)||!host||!/^[a-z0-9.-]{1,253}$/.test(host)||!seq||!/^\d{1,5}$/.test(seq))return reply(400);
    const c=this.ctx.container;
@@ -184,7 +186,7 @@ export class PublicDialerBox extends DurableObject{
    const frame=await bytes(request.body,8193);
    if(!frame?.length)return reply(400);
    const latest=await this.ctx.storage.get('public-relay-lease');
-   if(latest?.digest!==state.digest||latest.deadline!==state.deadline||latest.deadline<=Date.now())return reply(404);
+   if(latest?.digest!==state.digest||latest.revoked||latest.deadline!==state.deadline||latest.deadline<=Date.now())return reply(404);
    const path=new URL(request.url).pathname;
    const headers={'content-type':'application/octet-stream','x-dialer-key':token,
      'x-relay-connection':conn,'x-relay-host':host,'x-relay-sequence':seq};
@@ -197,11 +199,18 @@ export class PublicDialerBox extends DurableObject{
    }catch{return reply(502);}
  }
  async stop(){
-   await this.ctx.storage.delete('public-relay-lease');
+   // Revoke before destruction, but retain the cleanup obligation until
+   // the container is confirmed gone. A failed teardown must not allow
+   // another lease or remove its alarm.
+   const state=await this.ctx.storage.get('public-relay-lease');
+   if(state&&!state.revoked)await this.ctx.storage.put('public-relay-lease',{...state,revoked:true});
    const c=this.ctx.container;
    if(c?.running)await c.destroy();
    const result=!c||await c.inspect()===null;
-   if(result)await this.ctx.storage.deleteAlarm();
+   if(result){
+     await this.ctx.storage.delete('public-relay-lease');
+     await this.ctx.storage.deleteAlarm();
+   }
    return result;
  }
  alarm(){return this.stop();}
