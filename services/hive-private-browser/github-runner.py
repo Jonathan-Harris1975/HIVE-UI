@@ -376,6 +376,7 @@ def valid(host):
     return NAME.fullmatch(host) and host.rsplit(".",1)[-1] not in REJECT_SUFFIXES
 class PublicHTTPS(socketserver.BaseRequestHandler):
     def handle(self):
+        global RELAY_STATE
         self.request.settimeout(25)
         buffer=queue.Queue(32)
         closed=threading.Event()
@@ -392,6 +393,7 @@ class PublicHTTPS(socketserver.BaseRequestHandler):
             if len(parts)!=3 or parts[0]!=b"CONNECT" or len(target)!=2 or target[1]!=b"443" or not valid(host):
                 self.request.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
                 return
+            RELAY_STATE="connect-accepted"
             self.request.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             def upstream():
                 sent=0
@@ -414,14 +416,19 @@ class PublicHTTPS(socketserver.BaseRequestHandler):
                 req=urllib.request.Request(PUBLIC_URL+"/exchange",data=b"\x01"+part if part else b"\x00",
                     headers={"X-Hive-Relay-Token":TOKEN,"X-Relay-Connection":id,"X-Relay-Sequence":str(seq),"X-Relay-Host":host,"Content-Type":"application/octet-stream"},method="POST")
                 forwarded=True
-                with endpoint.open(req,timeout=3) as reply:
+                with endpoint.open(req,timeout=5.5) as reply:
                     if reply.status==204:break
                     payload=reply.read(8193)
                     received+=len(payload)
                     if len(payload)>8192 or received>PROXY_BYTES:return
-                    if payload:self.request.sendall(payload)
+                    if payload:
+                        self.request.sendall(payload)
+                        RELAY_STATE="upstream-bytes"
                 seq+=1
-        except (OSError,ValueError,UnicodeError,urllib.error.HTTPError):pass
+        except urllib.error.HTTPError as error:
+            RELAY_STATE="relay-http-"+str(error.code)
+        except (OSError,ValueError,UnicodeError):
+            RELAY_STATE="relay-io-error"
         finally:
             if forwarded:
                 req=urllib.request.Request(PUBLIC_URL+"/close",data=b"\x00",
@@ -439,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self,status, body=b"", media="image/png"):
         self.send_response(status)
         self.send_header("Cache-Control","no-store")
-        if self.path=="/ready":
+        if self.path in ("/ready","/navigate"):
             self.send_header("X-Browser-Stage",self.server.browser.phase)
             self.send_header("X-Relay-Stage",RELAY_STATE)
         if body:

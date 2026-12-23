@@ -79,3 +79,21 @@ requires a successful live runtime capability response. The previous
 GitHub-only path remains available when broad access is off.
 
 The public HTTPS runtime uses the separate `hive-public-browser-runtime` Worker. The preceding GitHub-only Worker remains available for rollback. The new Worker is pre-staged without routes; the protected HIVE binding change is the only cutover. A private Cloudflare run exercised the actual runtime from an authenticated owner lease: two independent public origins loaded, local navigation and a second owner were denied, the frame was returned, and revocation prevented reunlock. Both Containers shut down. No credentials were entered.
+
+### Lifecycle recovery
+
+Public HTTPS leases retain only a cryptographic digest of the temporary
+relay token plus the original deadline. A restarted Durable Object restores
+its inactivity timeout for a valid current lease, rejects an old or
+mismatched token, and tears down an expired runtime. The process timeout is
+calculated from the remaining original lease; neither relaunch nor
+inactivity recovery extends the five-minute absolute limit or the daily
+start allowance. A content-free failure class is returned only through the
+owner gateway (no destination, body, cookies or credentials in diagnostics).
+The ordinary close and logout path still destroys both containers.
+
+Run `npm run test:browser-runtime` for the offline lifecycle and public-DNS
+regressions. Production acceptance additionally requires a real owner
+session to navigate more than one public HTTPS origin after cold start,
+remain usable while reading, and revoke the session with both containers
+gone. Do not claim success based solely on offline tests.

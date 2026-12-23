@@ -156,7 +156,16 @@
     try {
       const r = await request('navigate', { url: u.href }, AbortSignal.timeout(15500))
       if (active && epoch === version && r.status === 401) { signInRequired(); return }
-      if (active && epoch === version) feedback.textContent = r.ok ? 'Address opened in the private browser.' : 'The private browser could not open that address.'
+      if (active && epoch === version) {
+        const failure = r.ok ? null : await r.json().catch(() => null)
+        if (active && epoch === version) {
+          if (failure?.code === 'browser_workspace_relay_expired') {
+            feedback.textContent = 'The private connection expired. Close and reopen the private browser.'
+          } else if (failure?.code === 'browser_workspace_relay_unavailable') {
+            feedback.textContent = 'The private network connection is unavailable. No information was sent to Chat.'
+          } else feedback.textContent = r.ok ? 'Address opened in the private browser.' : 'The private browser could not open that address.'
+        }
+      }
     } catch {
       if (active && epoch === version) feedback.textContent = 'The navigation result could not be confirmed.'
     } finally {

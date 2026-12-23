@@ -111,6 +111,24 @@ describe('private browser HIVE owner gateway', () => {
     expect(fetch.mock.calls).toHaveLength(3)
   })
 
+  it('reports only allowlisted relay failure classes to the authenticated owner', async () => {
+    const input = request('navigate',{url:'https://example.org/'})
+    const {env,fetch} = setup(() => new Response(null,{status:502,headers:{
+      'x-hive-browser-relay-failure':'relay-http-404','x-secret':'not-for-user',
+    }}))
+    const scoped = {...env,HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS:'true'}
+    expect((await privateBrowserGateway(input,scoped,null,secret)).status).toBe(401)
+    expect(fetch).not.toHaveBeenCalled()
+    const reply=await privateBrowserGateway(request('navigate',{url:'https://example.org/'}),scoped,owner,secret)
+    expect(reply.status).toBe(503)
+    expect(await reply.json()).toEqual({ok:false,code:'browser_workspace_relay_expired'})
+    expect(reply.headers.get('x-secret')).toBeNull()
+    const untrusted=setup(()=>new Response(null,{status:502,headers:{'x-hive-browser-relay-failure':'untrusted data'}}))
+    const fallback=await privateBrowserGateway(request('navigate',{url:'https://example.org/'}),
+      {...untrusted.env,HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS:'true'},owner,secret)
+    expect(await fallback.json()).toEqual({ok:false,code:'browser_workspace_unavailable'})
+  })
+
   it('denies invalid controls, arbitrary destinations and oversized bodies', async () => {
     const { env, fetch } = setup()
     for (const [op, payload] of [

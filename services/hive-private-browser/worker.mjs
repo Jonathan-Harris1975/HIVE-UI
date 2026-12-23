@@ -137,19 +137,33 @@ export class PublicDialerIngress extends WorkerEntrypoint {
  }
 }
 export class PublicDialerBox extends DurableObject{
- token='';deadline=0;closed=true;preparing=false;
+ preparing=false;
+ // The browser startup can outlast an idle Durable Object instance. Keep
+ // only a digest of the per-session token and its original deadline durably;
+ // never persist the credential itself or extend its lifetime on recovery.
+ constructor(ctx,env){
+   super(ctx,env);
+   if(ctx.container?.running)void ctx.blockConcurrencyWhile(async()=>{
+     const state=await ctx.storage.get('public-relay-lease');
+     if(!state||state.deadline<=Date.now()){await this.stop();return;}
+     await ctx.container.setInactivityTimeout(MAX_SESSION_MS);
+   });
+ }
  async prepare(token,deadline){
-   if(this.env.BROWSER_PUBLIC_HTTPS!=='on'||!hex(token,48)||this.token||this.preparing||deadline<=Date.now())return false;
+   if(this.env.BROWSER_PUBLIC_HTTPS!=='on'||!hex(token,48)||this.preparing||deadline<=Date.now()||deadline>Date.now()+MAX_SESSION_MS)return false;
    const c=this.ctx.container;
    if(!c?.images.base||c.running)return false;
    this.preparing=true;
    try {
-   if(await c.inspect()!==null)return false;
-   this.token=token;this.closed=false;this.deadline=deadline;
-   await this.ctx.storage.setAlarm(this.deadline);
+   if(await c.inspect()!==null||await this.ctx.storage.get('public-relay-lease'))return false;
+   await this.ctx.storage.put('public-relay-lease',{digest:await digest(token),deadline});
+   await this.ctx.storage.setAlarm(deadline);
+   if(deadline<=Date.now()+3000)return false;
    c.start({image:c.images.base,instance:'basic',enableInternet:true,
-      entrypoint:['/usr/bin/timeout','-k','2','294','/usr/bin/python3','-c',PUBLIC_DIALER_PROGRAM],env:{HIVE_DIALER_TOKEN:token}});
-   await c.setInactivityTimeout(41000);
+      entrypoint:['/usr/bin/timeout','-k','2',String(Math.max(1,Math.floor((deadline-Date.now())/1000)-3)),'/usr/bin/python3','-c',PUBLIC_DIALER_PROGRAM],env:{HIVE_DIALER_TOKEN:token}});
+   // Do not stop the dialer while Chromium is still starting or the
+   // user is reading a page. The absolute alarm and process timeout cap it.
+   await c.setInactivityTimeout(MAX_SESSION_MS);
    const port=c.getTcpPort(3129);
    for(let i=0;i<25;i++){
      try{const r=await port.fetch('http://container/ready',{signal:AbortSignal.timeout(600),redirect:'manual'});await r.body?.cancel();if(r.status===204)return true;}catch{}
@@ -160,18 +174,22 @@ export class PublicDialerBox extends DurableObject{
  }
  async exchange(request){
    const token=request.headers.get('x-hive-relay-token');
-   if(this.env.BROWSER_PUBLIC_HTTPS!=='on'||this.closed||!this.token||token!==this.token||this.deadline<=Date.now())return reply(404);
+   if(this.env.BROWSER_PUBLIC_HTTPS!=='on'||!hex(token,48))return reply(404);
+   const state=await this.ctx.storage.get('public-relay-lease');
+   if(!state||state.deadline<=Date.now()||state.digest!==await digest(token))return reply(404);
    const conn=request.headers.get('x-relay-connection'),host=request.headers.get('x-relay-host'),seq=request.headers.get('x-relay-sequence');
    if(!conn||!/^[a-f0-9]{32}$/.test(conn)||!host||!/^[a-z0-9.-]{1,253}$/.test(host)||!seq||!/^\d{1,5}$/.test(seq))return reply(400);
    const c=this.ctx.container;
    if(!c?.running)return reply(503);
    const frame=await bytes(request.body,8193);
    if(!frame?.length)return reply(400);
+   const latest=await this.ctx.storage.get('public-relay-lease');
+   if(latest?.digest!==state.digest||latest.deadline!==state.deadline||latest.deadline<=Date.now())return reply(404);
    const path=new URL(request.url).pathname;
-   const headers={'content-type':'application/octet-stream','x-dialer-key':this.token,
+   const headers={'content-type':'application/octet-stream','x-dialer-key':token,
      'x-relay-connection':conn,'x-relay-host':host,'x-relay-sequence':seq};
    try{
-     const r=await c.getTcpPort(3129).fetch('http://container'+path,{method:'POST',headers,body:frame,redirect:'manual',signal:AbortSignal.timeout(2400)});
+     const r=await c.getTcpPort(3129).fetch('http://container'+path,{method:'POST',headers,body:frame,redirect:'manual',signal:AbortSignal.timeout(4800)});
      if(r.status!==200){await r.body?.cancel();return reply(r.status===204?204:[400,403,404,409,413].includes(r.status)?r.status:502);}
      const got=await bytes(r.body,8192);
      if(!got)return reply(502);
@@ -179,7 +197,7 @@ export class PublicDialerBox extends DurableObject{
    }catch{return reply(502);}
  }
  async stop(){
-   this.token='';this.closed=true;
+   await this.ctx.storage.delete('public-relay-lease');
    const c=this.ctx.container;
    if(c?.running)await c.destroy();
    const result=!c||await c.inspect()===null;
@@ -197,6 +215,11 @@ export class BrowserLease extends DurableObject{
     (slot INTEGER PRIMARY KEY CHECK(slot=1), owner TEXT, lease TEXT, deadline INTEGER);
     CREATE TABLE IF NOT EXISTS browser_revoked (owner TEXT PRIMARY KEY, until_ms INTEGER);
     CREATE TABLE IF NOT EXISTS browser_budget (day TEXT PRIMARY KEY, used INTEGER NOT NULL);`);
+  if(ctx.container?.running)void ctx.blockConcurrencyWhile(async()=>{
+   const active=this.active();
+   if(!active||active.deadline<=Date.now()){await this.stop();return;}
+   await ctx.container.setInactivityTimeout(MAX_SESSION_MS);
+  });
  }
  serial(fn){const r=this.tail.then(fn);this.tail=r.catch(()=>{});return r;}
  fetch(req){return this.serial(()=>this.manage(req));}
@@ -267,10 +290,11 @@ export class BrowserLease extends DurableObject{
       await c.interceptOutboundHttp('hive-browser-link.test',this.ctx.exports.GitHubTransport);
      }
      this.stage='runtime-startup';
+     if(deadline<=Date.now()+4000)throw new Error('lease expired');
      c.start({image:c.images.base,instance:'standard-1',enableInternet:false,
-          entrypoint:['/usr/bin/timeout','-k','3','286','/usr/bin/python3','-c',PAYLOAD],
+          entrypoint:['/usr/bin/timeout','-k','3',String(Math.max(1,Math.floor((deadline-Date.now())/1000)-4)),'/usr/bin/python3','-c',PAYLOAD],
           env:{HIVE_BROWSER_RELAY_TOKEN:token,HIVE_BROWSER_RELAY_LEASE:lease,HIVE_BROWSER_PUBLIC_HTTPS:publicHttps?'on':'off'}});
-     await c.setInactivityTimeout(45000);
+     await c.setInactivityTimeout(MAX_SESSION_MS);
      const readyUntil=Math.min(Date.now()+(publicHttps?27000:30000),deadline);
      const port=c.getTcpPort(3001);
      while(c.running&&Date.now()<readyUntil){
@@ -297,7 +321,14 @@ export class BrowserLease extends DurableObject{
     if(req.headers.get('content-type')!=='application/json')return reply(400);
     const b=await bytes(req.body,1024);if(!b?.length)return reply(400);
     const r=await port.fetch('http://container/'+op,{method:'POST',headers:{'content-type':'application/json'},body:b,redirect:'manual',signal:AbortSignal.timeout(op==='navigate'?12500:op==='resize'?7600:2900)});
-    await r.body?.cancel();if(r.status===204||r.status===400)return reply(r.status);
+    const stage=r.headers.get('x-relay-stage');
+    await r.body?.cancel();
+    if(op==='navigate'&&r.status===400&&['relay-http-404','relay-http-502','relay-http-503','relay-io-error'].includes(stage)){
+      // Fixed, content-free failure classes only; no URL, TLS bytes or page data.
+      this.relayStage=stage;
+      return new Response(null,{status:502,headers:{...HEADERS,'x-hive-browser-relay-failure':stage}});
+    }
+    if(r.status===204||r.status===400)return reply(r.status);
     await this.stop();return reply(502);
    }
    if(op==='frame'){
