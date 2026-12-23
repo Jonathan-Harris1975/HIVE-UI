@@ -107,3 +107,4 @@ test('valid lease with stopped container is cleared on revival', async () => {
   const box = new PublicDialerBox(f.ctx, env);
   assert.equal(await box.prepare(sampleToken, Date.now() + 120000), true);
 });
+
