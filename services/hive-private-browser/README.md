@@ -97,3 +97,41 @@ regressions. Production acceptance additionally requires a real owner
 session to navigate more than one public HTTPS origin after cold start,
 remain usable while reading, and revoke the session with both containers
 gone. Do not claim success based solely on offline tests.
+
+### Autonomous public website tasks
+
+A fresh owner-only browser can now be linked to HIVE Chat for a bounded
+multi-step public research task. Start with **Start an autonomous browser
+task**, select **Link Chat**, then enter a public HTTPS start URL and task.
+The owner explicitly consents to the normal HIVE Chat model receiving
+public page text. The model provider can retain that public text; this is
+not the restricted ZDR analysis route.
+
+The task can observe bounded visible text and labelled links, follow
+validated same-origin public document links, use eligible same-origin GET
+search forms, and expand native disclosure sections automatically. Other
+eligible buttons require a separate, exact owner approval in the browser;
+the model does not receive the approval ticket. The runtime binds every
+action to the observed document and a single-use, short-lived handle.
+Uncertain operations stop instead of replaying; owner cancellation stops
+the loop and relinquishes control. No model-selected script, coordinates,
+credential entry, arbitrary URLs, non-GET form submission, file transfer
+or sensitive account operation is admitted.
+
+Manual interaction, login screens, CAPTCHA/verification, protected
+destinations, a private scope, invalid or sensitive observations, exhausted
+budget and changed targets stop autonomous processing. Sign-in is completed
+by the owner in the private viewer. Signed-in/private context is never
+automatically forwarded to the ordinary model; the existing explicitly
+reviewed excerpt and approved text-entry workflow remains available.
+An authenticated agent operating on unredacted private data is not
+enabled by this feature.
+
+The five-minute owner lease and eight-start UTC-day budget are unchanged;
+each task has at most six observed steps and a four-minute client deadline.
+There is no new paid provider, storage, browser route or production
+publishing integration. Both `BROWSER_AGENT_ENABLED=on` in the private
+runtime and `HIVE_PRIVATE_BROWSER_AGENT=true` in the owner gateway are
+required; the runtime's checked-in default is off. Disable the runtime
+flag to roll back the autonomous task feature while preserving manual
+browsing. The ordinary browser remains usable independent of agent status.

@@ -10,7 +10,7 @@ const publicPath=new Map([
  [tools+'/viewer.css',['public/tools/private-browser/viewer.css','text/css']],
 ])
 test.use({ viewport: { width:360, height:760 }, isMobile:true, hasTouch:true })
-async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false, statusCode=200, excerpt=false, actions=false, slowInput=false) {
+async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false, statusCode=200, excerpt=false, actions=false, slowInput=false, agent=false) {
  const calls=[]
  await page.route('**/*', async route=>{
   const url=new URL(route.request().url())
@@ -26,13 +26,15 @@ async function fixture(page, available, public_https=false, openStatus=200, slow
   calls.push([op,body])
   if(op==='input' && slowInput) { await new Promise(resolve=>setTimeout(resolve,300)); await route.fulfill({status:200,json:{ok:true}}) }
   else if(op==='status' && statusCode!==200) await route.fulfill({status:statusCode,json:{ok:false}})
+  else if(op==='agent-observe') await route.fulfill({json:{ticket:'a'.repeat(48),source:'https://example.org/docs',text:'Public document',links:[{id:'1',label:'Guide'}],controls:[{id:'c1',kind:'click',label:'Show more'}],search:false,remaining:5}})
+  else if(op==='agent-review-click') await route.fulfill({json:{ticket:'b'.repeat(48),source:'https://example.org/docs',label:'Show more'}})
   else if(op==='draft-field') await route.fulfill({json:{ticket:'a'.repeat(48),origin:'https://example.org',label:'Feedback'}})
   else if(op==='excerpt') await route.fulfill({json:{text:'A harmless webpage paragraph.'}})
   else if(op==='open' && openStatus!==200) await route.fulfill({status:openStatus,json:{ok:false}})
   else if(op==='frame' && slowFrame && calls.filter(([kind])=>kind==='frame').length===1) {
    await route.fulfill({status:503,json:{ok:false}})
   } else if(op==='frame') await route.fulfill({status:200,body:Buffer.from(png,'base64'),contentType:'image/png'})
-  else await route.fulfill({status:200,json:op==='status'?{available,public_https,dynamic_viewport:dynamic,excerpt_review:excerpt,approved_actions:actions}:{ok:true}})
+  else await route.fulfill({status:200,json:op==='status'?{available,public_https,dynamic_viewport:dynamic,excerpt_review:excerpt,approved_actions:actions,public_task_agent:agent}:{ok:true}})
  })
  return calls
 }
@@ -281,4 +283,63 @@ test('linked Chat proposes navigation and filling, but only user approval runs e
  await page.getByRole('button',{name:'Insert reviewed text'}).tap()
  await expect.poll(()=>calls.filter(([op])=>op==='draft-fill')).toEqual([['draft-fill',{ticket:'a'.repeat(48),text:'Approved sample'}]])
  expect(calls.filter(([op])=>op==='input')).toHaveLength(0)
+})
+
+test('autonomous browser runs ordinary steps and pauses a button until exact owner approval',async({page})=>{
+ const calls=await fixture(page,true,true,200,false,false,200,true,true,false,true)
+ await page.addInitScript(()=>{window.open=url=>{window.testLinkedUrl=url;return null}})
+ await page.goto(origin+tools+'.html')
+ await page.getByRole('button',{name:'Start an autonomous browser task'}).tap()
+ await expect(page.getByRole('button',{name:'Link Chat'})).toBeVisible()
+ expect(calls.filter(([op])=>op==='navigate')).toHaveLength(0)
+ await page.getByRole('button',{name:'Link Chat'}).tap()
+ await page.evaluate(()=>{
+  window.testAction=new BroadcastChannel('hive-browser-actions:'+window.testLinkedUrl.split('=')[1]);
+  window.testResponses=[];
+  window.testAction.onmessage=event=>window.testResponses.push(event.data);
+  window.testAction.postMessage({type:'request'});
+ })
+ await expect.poll(()=>page.evaluate(()=>window.testResponses.some(x=>x.type==='connected'&&x.publicTask===true))).toBe(true)
+ const command=async(operation,body,id)=>{
+  await page.evaluate(({operation,body,id})=>window.testAction.postMessage({type:'agent-command',requestId:id,operation,body}),{operation,body,id})
+ }
+ const rid1='11111111-1111-1111-1111-111111111111'
+ const rid2='22222222-2222-2222-2222-222222222222'
+ const rid3='33333333-3333-3333-3333-333333333333'
+ const rid4='44444444-4444-4444-4444-444444444444'
+ await command('agent-start',{url:'https://example.org/docs'},rid1)
+ await expect.poll(()=>page.evaluate(()=>window.testResponses.some(x=>x.requestId==='11111111-1111-1111-1111-111111111111'&&x.ok))).toBe(true)
+ await expect(page.getByRole('button',{name:'Stop task and take control'})).toBeVisible()
+ await command('agent-observe',{},rid2)
+ await expect.poll(()=>page.evaluate(()=>window.testResponses.some(x=>x.requestId==='22222222-2222-2222-2222-222222222222'&&x.value?.text==='Public document'))).toBe(true)
+ await command('agent-follow',{ticket:'a'.repeat(48),id:'1'},rid3)
+ await expect.poll(()=>calls.filter(([op])=>op==='agent-follow').length).toBe(1)
+ await expect.poll(()=>page.evaluate(()=>window.testResponses.some(x=>x.requestId==='33333333-3333-3333-3333-333333333333'&&x.ok))).toBe(true)
+ await command('agent-click',{ticket:'a'.repeat(48),id:'c1'},rid4)
+ await expect(page.getByText('Click “Show more” on https://example.org/docs?')).toBeVisible()
+ expect(calls.filter(([op])=>op==='agent-approve-click')).toHaveLength(0)
+ await page.getByRole('button',{name:'Approve this exact click'}).tap()
+ await expect.poll(()=>calls.filter(([op])=>op==='agent-approve-click')).toEqual([['agent-approve-click',{ticket:'b'.repeat(48)}]])
+ await expect.poll(()=>page.evaluate(()=>window.testResponses.some(x=>x.requestId==='44444444-4444-4444-4444-444444444444'&&x.ok))).toBe(true)
+ await page.getByRole('button',{name:'Stop task and take control'}).tap()
+ await expect.poll(()=>calls.filter(([op])=>op==='agent-stop').length).toBe(1)
+ await expect(page.getByRole('button',{name:'Stop task and take control'})).toBeHidden()
+ await page.getByRole('button',{name:'Close private browser'}).tap()
+})
+
+test('ordinary manual browsing cannot be changed into an autonomous public task',async({page})=>{
+ await fixture(page,true,true,200,false,false,200,true,true,false,true)
+ await page.addInitScript(()=>{window.open=url=>{window.testLinkedUrl=url;return null}})
+ await page.goto(origin+tools+'.html')
+ await page.getByRole('textbox',{name:'Website address'}).fill('https://example.org/')
+ await page.getByRole('button',{name:'Go in private browser'}).tap()
+ await expect(page.locator('#screen')).toHaveAttribute('src',/^blob:/)
+ await page.getByRole('button',{name:'Link Chat'}).tap()
+ await page.evaluate(()=>{
+  window.testAction=new BroadcastChannel('hive-browser-actions:'+window.testLinkedUrl.split('=')[1]);
+  window.testResponses=[];
+  window.testAction.onmessage=e=>window.testResponses.push(e.data);
+  window.testAction.postMessage({type:'request'});
+ })
+ await expect.poll(()=>page.evaluate(()=>window.testResponses.some(x=>x.type==='connected'&&x.publicTask===false))).toBe(true)
 })

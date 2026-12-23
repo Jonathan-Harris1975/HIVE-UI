@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { runPublicBrowserTask, type BrowserCommand, type TaskResult } from '../lib/publicBrowserTask'
 import { redactedTextIssue } from '../../shared/redacted-analysis'
 
 type BrowserAction = 'navigate' | 'fill'
 
-export function PrivateBrowserActions({ suggestion }: { suggestion: string }) {
+export function PrivateBrowserActions({ suggestion, model }: { suggestion: string; model?: string }) {
   const [id] = useState(() => {
     const value = new URLSearchParams(window.location.hash.slice(1)).get('browser-actions') || ''
     return /^[a-f0-9-]{36}$/.test(value) ? value : ''
@@ -13,6 +14,14 @@ export function PrivateBrowserActions({ suggestion }: { suggestion: string }) {
   const [notice, setNotice] = useState('Waiting for the private browser…')
   const [kind, setKind] = useState<BrowserAction>('navigate')
   const [value, setValue] = useState('')
+  const [publicTask, setPublicTask] = useState(false)
+  const [taskUrl, setTaskUrl] = useState('')
+  const [goal, setGoal] = useState('')
+  const [consent, setConsent] = useState(false)
+  const [taskRunning, setTaskRunning] = useState(false)
+  const [taskResult, setTaskResult] = useState<TaskResult | null>(null)
+  const taskRef = useRef<AbortController | null>(null)
+  const pending = useRef<{id:string; resolve:(value:unknown)=>void; reject:(err:Error)=>void} | null>(null)
 
   useEffect(() => {
     if (!id || !('BroadcastChannel' in window)) return
@@ -24,11 +33,19 @@ export function PrivateBrowserActions({ suggestion }: { suggestion: string }) {
       if (event.data?.type === 'connected') {
         window.clearTimeout(timer)
         setConnected(true)
-        setNotice('Connected. Each proposed action needs your approval in the browser tab.')
+        setPublicTask(event.data.publicTask === true)
+        setNotice(event.data.publicTask === true ? 'Fresh public browser connected. Start a task below.' : 'Connected. Each proposed action needs your approval in the browser tab.')
       } else if (event.data?.type === 'closed') {
         window.clearTimeout(timer)
         setConnected(false)
+        taskRef.current?.abort()
         setNotice('The browser tab closed or its link ended.')
+      } else if (event.data?.type === 'agent-stopped') {
+        taskRef.current?.abort()
+        setNotice('Task stopped. Return to the private browser to take control.')
+      } else if (event.data?.type === 'agent-result' && pending.current?.id === event.data.requestId) {
+        if (event.data.ok === true) pending.current?.resolve(event.data.value)
+        else pending.current?.reject(new Error('The page or action could not be safely confirmed. Review the browser.'))
       } else if (event.data?.type === 'message' && typeof event.data.text === 'string') {
         setNotice(event.data.text.slice(0, 180))
       }
@@ -36,11 +53,61 @@ export function PrivateBrowserActions({ suggestion }: { suggestion: string }) {
     channel.postMessage({ type:'request' })
     return () => {
       window.clearTimeout(timer)
+      if (taskRef.current) { taskRef.current.abort(); channel.postMessage({type:'agent-cancel'}) }
       channel.close()
       if (channelRef.current === channel) channelRef.current = null
     }
   }, [id])
 
+  const command: BrowserCommand = (operation,body,signal) => new Promise((resolve,reject)=>{
+    if (!channelRef.current || signal.aborted || pending.current) {reject(new Error('Browser task is no longer connected.'));return}
+    const requestId=crypto.randomUUID()
+    const cleanup=()=>{
+      window.clearTimeout(timer)
+      signal.removeEventListener('abort',abort)
+      if(pending.current?.id===requestId)pending.current=null
+    }
+    const abort=()=>{cleanup();reject(new Error('Task stopped.'))}
+    const timer=window.setTimeout(()=>{cleanup();reject(new Error('The browser action was not confirmed in time.'))},operation==='agent-click'?80000:18000)
+    pending.current={id:requestId,resolve:(v)=>{cleanup();resolve(v)},reject:(e)=>{cleanup();reject(e)}}
+    signal.addEventListener('abort',abort,{once:true})
+    channelRef.current.postMessage({type:'agent-command',operation,body,requestId})
+  })
+  function stopTask() {
+    if (!taskRef.current) return
+    taskRef.current.abort()
+    channelRef.current?.postMessage({type:'agent-cancel'})
+  }
+  async function startPublicTask() {
+    if (!connected || !publicTask || !consent || taskRef.current) return
+    const url=taskUrl.trim(), task=goal.trim()
+    try {
+      const u=new URL(url)
+      if (u.protocol!=='https:' || u.search || u.hash || u.username || u.password || u.port || redactedTextIssue(task) || task.length>600) {
+        throw new Error('Enter a public HTTPS address and a public task without secrets or links.')
+      }
+    } catch {
+      setNotice('Enter a public HTTPS address and public task without credentials, private details or links.')
+      return
+    }
+    const controller=new AbortController()
+    taskRef.current=controller
+    setTaskRunning(true);setTaskResult(null)
+    const timer=window.setTimeout(()=>controller.abort(),240000)
+    try {
+      const result=await runPublicBrowserTask({goal:task,url,model,command,signal:controller.signal,progress:setNotice})
+      await command('agent-stop',{},controller.signal)
+      setTaskResult(result)
+      setNotice(result.outcome === 'finished' ? 'Browser task completed. Review the answer and sources.' : 'Owner handoff required. Continue in the private browser.')
+    } catch (error) {
+      channelRef.current?.postMessage({type:'agent-cancel'})
+      setNotice(controller.signal.aborted ? 'Task stopped. Take control in the private browser.' : error instanceof Error ? error.message : 'Task stopped before completion.')
+    } finally {
+      window.clearTimeout(timer)
+      if (taskRef.current===controller)taskRef.current=null
+      setTaskRunning(false);setPublicTask(false)
+    }
+  }
   if (!id) return null
   function propose() {
     const text = value.trim()
@@ -57,7 +124,37 @@ export function PrivateBrowserActions({ suggestion }: { suggestion: string }) {
     <section aria-label="Linked private browser" className="mx-auto mb-2 max-w-4xl rounded-hive border border-hive-border bg-hive-raised p-3">
       <h2 className="text-sm font-semibold">Linked private browser</h2>
       <p role="status" className="mt-1 text-xs text-hive-muted">{notice}</p>
-      {connected && (
+      {connected && publicTask && (
+        <div className="mt-2 space-y-2">
+          <h3 className="text-sm font-semibold">Autonomous public website task</h3>
+          <p className="text-xs text-hive-muted">
+            HIVE can follow document links, use public search and expand native sections without repeated approval, up to six steps.
+            Other eligible buttons require your review. It stops for sign-in, protected pages and actions outside scope.
+            Public task and page text may be processed and logged by your normal HIVE Chat provider. Never enter confidential information.
+          </p>
+          <label className="block text-sm">Starting public HTTPS address
+            <input type="url" maxLength={512} value={taskUrl} disabled={taskRunning} onChange={event=>setTaskUrl(event.target.value)}
+              className="mt-1 block w-full rounded-lg border border-hive-border bg-hive-canvas p-2" placeholder="https://www.gov.uk/" />
+          </label>
+          <label className="block text-sm">What should HIVE do?
+            <textarea maxLength={600} rows={3} value={goal} disabled={taskRunning} onChange={event=>setGoal(event.target.value)}
+              className="mt-1 block w-full rounded-lg border border-hive-border bg-hive-canvas p-2" />
+          </label>
+          <label className="flex gap-2 text-xs">
+            <input type="checkbox" disabled={taskRunning} checked={consent} onChange={event=>setConsent(event.target.checked)} />
+            Allow this task to share public page text with HIVE Chat. No private or signed-in content.
+          </label>
+          {taskRunning ? <button type="button" className="min-h-10 rounded-lg border border-hive-border px-3 text-sm" onClick={stopTask}>Stop task</button> :
+            <button type="button" className="min-h-10 rounded-lg bg-cyan-900 px-3 text-sm" disabled={!consent || !goal.trim() || !taskUrl.trim()}
+              onClick={()=>void startPublicTask()}>Run browser task</button>}
+        </div>
+      )}
+      {taskResult && <div className="mt-3 space-y-2" aria-label="Browser task result">
+        <p className="whitespace-pre-wrap text-sm">{taskResult.answer}</p>
+        <h3 className="text-xs font-semibold">Pages observed (not necessarily cited by the model)</h3>
+        <ul className="list-disc pl-5 text-xs break-all">{taskResult.sources.map(source=><li key={source}>{source}</li>)}</ul>
+      </div>}
+      {connected && !publicTask && !taskRunning && (
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap gap-2">
             <button type="button" aria-pressed={kind === 'navigate'} className="min-h-10 rounded-lg border border-hive-border px-3 text-sm"

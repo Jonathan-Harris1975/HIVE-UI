@@ -20,7 +20,7 @@
     "verify:vendor": "node scripts/verify-vendored-advisories.mjs",
     "verify:source": "node scripts/verify-source.mjs",
     "test:security": "rm -rf .security-test && tsc -p tsconfig.security-test.json && node --test scripts/security.test.mjs scripts/picomatch-security.test.mjs workers/gateway/test-vault-approval.mjs workers/gateway/test-vault-owner-browser.mjs workers/gateway/test-vault-owner-entry.mjs services/vault-owner-download/test-relay.mjs && npm --prefix services/vault-owner-evidence ci --ignore-scripts --no-audit --no-fund && npm --prefix services/vault-owner-evidence test",
-    "test:browser-runtime": "node --test services/hive-private-browser/test-runtime-lease.mjs && python3 -B services/hive-private-browser/test-public-egress.py",
+    "test:browser-runtime": "node --test services/hive-private-browser/test-runtime-lease.mjs && python3 -B services/hive-private-browser/test-public-egress.py && python3 -B services/hive-private-browser/test-browser-agent.py",
     "test:ux-contract": "node --test scripts/ux-contract.test.mjs scripts/ui-overhaul.test.mjs",
     "deploy": "npm run build && npx wrangler deploy",
     "secret:scan": "python3 scripts/secret_scan.py",

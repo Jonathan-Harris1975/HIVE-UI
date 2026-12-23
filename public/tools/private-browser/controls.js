@@ -21,6 +21,13 @@
   const prepareAction = document.querySelector('#prepare-action')
   const approveAction = document.querySelector('#approve-action')
   let actionsSupported = false, actionChannel, proposed, targetField, actionBusy = false
+  const startTask = document.querySelector('#start-task')
+  const takeoverTask = document.querySelector('#takeover-task')
+  const agentApproval = document.querySelector('#agent-approval')
+  const agentApprovalDetail = document.querySelector('#agent-approval-detail')
+  const agentApprove = document.querySelector('#agent-approve-click')
+  let pendingApproval = null, approvalTimer
+  let agentSupported = false, agentFresh = false, agentRunning = false, agentCancelled = false
   const status = document.querySelector('#status')
   const scope = document.querySelector('#browser-scope')
   const signIn = document.querySelector('#sign-in')
@@ -101,7 +108,9 @@
   }
   function refreshAddress() {
     const u = validAddress(address.value)
-    navigate.disabled = !available || opening || closing || navigating || sizing || readingExcerpt || actionBusy || !approved(u)
+    startTask.hidden = !agentSupported || active
+    startTask.disabled = opening || closing || !available
+    navigate.disabled = agentRunning || !available || opening || closing || navigating || sizing || readingExcerpt || actionBusy || !approved(u)
     save.disabled = !u
     const onDevice = available && u && !approved(u)
     deviceLink.hidden = !onDevice
@@ -138,9 +147,10 @@
   form.addEventListener('submit', async event => {
     event.preventDefault()
     const u = validAddress(address.value)
-    if (!available || opening || closing || !approved(u) || navigating || sizing || readingExcerpt || actionBusy) return
+    if (agentRunning || !available || opening || closing || !approved(u) || navigating || sizing || readingExcerpt || actionBusy) return
     if (!active && !await start()) return
     if (pending) { feedback.textContent = 'Wait for the current browser action to finish.'; return }
+    agentFresh = false
     navigating = true
     clearBrowserProposal()
     clearExcerpt()
@@ -187,6 +197,11 @@
   })
   function hide() {
     active = false
+    agentFresh = false
+    agentRunning = false
+    agentCancelled = true
+    takeoverTask.hidden = true
+    clearAgentApproval()
     queuedText = null
     endChatLink()
     clearExcerpt()
@@ -251,7 +266,8 @@
     }
   }
   function input(value) {
-    if (!active || navigating || sizing || readingExcerpt || actionBusy) return
+    if (!active || agentRunning || navigating || sizing || readingExcerpt || actionBusy) return
+    agentFresh = false
     const epoch = version
     // Merge only consecutive text events that are still waiting locally.
     // This preserves key/click ordering and never modifies or repeats an
@@ -298,6 +314,8 @@
     excerptChannel = null
   }
   pickExcerpt.addEventListener('click', () => {
+    if (agentRunning) return
+    agentFresh = false
     selectingExcerpt = !selectingExcerpt
     pickExcerpt.setAttribute('aria-pressed', String(selectingExcerpt))
     note(selectingExcerpt ? 'Tap a paragraph, heading or list item to review it. This tap won’t click the website.' : '')
@@ -345,8 +363,138 @@
     actionChannel?.close()
     actionChannel = null
   }
+  function clearAgentApproval() {
+    clearTimeout(approvalTimer)
+    pendingApproval = null
+    agentApproval.hidden = true
+    agentApprovalDetail.textContent = ''
+    agentApprove.disabled = false
+  }
+  function cancelAgent() {
+    if (!agentRunning) return
+    agentCancelled = true
+    clearAgentApproval()
+    actionChannel?.postMessage({type:'agent-stopped'})
+    if (!actionBusy) void finishAgent()
+    else note('Stopping the task after the current action finishes…')
+  }
+  async function finishAgent() {
+    if (!active || !agentRunning) return
+    actionBusy = true
+    try {
+      const r = await request('agent-stop',{},AbortSignal.timeout(12000))
+      if (r.status === 401) { signInRequired(); return }
+      if (!r.ok) throw new Error('stop unconfirmed')
+      note('Browser task stopped. You can now take control; no further page context is sent to Chat.')
+    } catch { end('The task could not confirm safe handoff. The browser was closed.'); return }
+    finally {
+      clearAgentApproval()
+      agentRunning = false
+      agentFresh = false
+      agentCancelled = false
+      takeoverTask.hidden = true
+      actionBusy = false
+      refreshAddress()
+      queueResize()
+    }
+  }
+  takeoverTask.addEventListener('click',cancelAgent)
+  async function handleAgentCommand(channel,data) {
+    const op=data.operation, rid=data.requestId
+    if (!/^[a-f0-9-]{36}$/.test(rid || '') || !['agent-start','agent-observe','agent-follow','agent-stop','agent-search','agent-expand','agent-click'].includes(op))return
+    const send = payload => channel.postMessage({type:'agent-result',requestId:rid,...payload})
+    if (pendingApproval || !agentSupported || !active || agentCancelled || actionBusy || pending || navigating || sizing || readingExcerpt || proposed) {
+      send({ok:false});return
+    }
+    if (op === 'agent-start') {
+      if (!agentFresh || agentRunning || typeof data.body?.url !== 'string' || !validAddress(data.body.url)) {send({ok:false}); return}
+      agentFresh=false
+      agentRunning=true
+      takeoverTask.hidden=false
+      note('HIVE Chat is operating this fresh public browser. Stop task to take control.')
+    } else if (!agentRunning) {send({ok:false});return}
+    actionBusy = true
+    const epoch = ++version
+    frames?.abort()
+    refreshAddress()
+    try {
+      const r = await request(op==='agent-click'?'agent-review-click':op,data.body,AbortSignal.timeout(15500))
+      if (!active || epoch !== version || channel !== actionChannel) return
+      if (r.status === 401) { signInRequired(); return }
+      if (agentCancelled) {send({ok:false});return}
+      if (!r.ok) {
+        send({ok:false})
+        agentCancelled=true
+        return
+      }
+      const value = ['agent-observe','agent-click'].includes(op) ? await r.json() : null
+      if (agentCancelled || !active || epoch !== version) {send({ok:false});return}
+      if (op === 'agent-observe' && typeof value?.source === 'string') {
+        address.value = value.source
+        feedback.textContent = 'Opened by HIVE Chat.'
+      }
+      if(op==='agent-click'){
+        if(!value || typeof value.label!=='string' || typeof value.source!=='string' || !/^[a-f0-9]{48}$/.test(value.ticket)) {
+          send({ok:false});agentCancelled=true;return
+        }
+        pendingApproval={channel,rid,ticket:value.ticket}
+        agentApprovalDetail.textContent='Click “'+value.label+'” on '+value.source+'?'
+        agentApproval.hidden=false
+        approvalTimer=setTimeout(cancelAgent,55000)
+        note('Task paused for your approval.')
+        return
+      }
+      send({ok:true,value})
+      if(op==='agent-stop'){
+        agentRunning=false
+        takeoverTask.hidden=true
+        note('Task ended. You can take control of the private browser.')
+        queueResize()
+      }
+    } catch {send({ok:false});agentCancelled=true}
+    finally {
+      actionBusy=false
+      refreshAddress()
+      if(active && epoch===version)void showFrames(version)
+      if(agentCancelled && active && agentRunning)void finishAgent()
+    }
+  }
+  document.querySelector('#agent-decline-click').addEventListener('click',cancelAgent)
+  agentApprove.addEventListener('click',async ()=>{
+    const approved=pendingApproval
+    if(!approved||!active||!agentRunning||agentCancelled||actionBusy||approved.channel!==actionChannel)return
+    clearAgentApproval()
+    actionBusy=true
+    const epoch=++version
+    frames?.abort()
+    refreshAddress()
+    let ok=false
+    try{
+      const r=await request('agent-approve-click',{ticket:approved.ticket},AbortSignal.timeout(15500))
+      if(r.status===401){signInRequired();return}
+      ok=r.ok&&!agentCancelled&&active&&epoch===version
+    }catch{}
+    finally{
+      actionBusy=false
+      if(active&&epoch===version){
+        approved.channel.postMessage({type:'agent-result',requestId:approved.rid,ok})
+        if(!ok)agentCancelled=true
+        refreshAddress()
+        void showFrames(version)
+        if(agentCancelled)void finishAgent()
+      }
+    }
+  })
+  startTask.addEventListener('click', async () => {
+    if (!agentSupported || active || opening || closing || !available) return
+    if(await start()){
+      agentFresh=true
+      note('Fresh public browser ready. Select Link Chat to enter a task.')
+      void showFrames(version)
+    }
+  })
   function openChatLink() {
-    if (!actionsSupported || !active) return ''
+    if (!actionsSupported || !active || agentRunning) return ''
     endChatLink()
     const id = crypto.randomUUID()
     const channel = new BroadcastChannel('hive-browser-actions:' + id)
@@ -354,8 +502,17 @@
     channel.onmessage = event => {
       if (!active || actionChannel !== channel) return
       const data = event.data
-      if (data?.type === 'request') { channel.postMessage({type:'connected'}); return }
-      if (data?.type !== 'proposal' || typeof data.value !== 'string' || proposed || actionBusy || navigating || sizing) return
+      if (data?.type === 'request') { channel.postMessage({type:'connected',publicTask:agentSupported && agentFresh}); return }
+      if (data?.type === 'agent-command') {
+        void handleAgentCommand(channel,data)
+        return
+      }
+      if (data?.type === 'agent-cancel') {
+        cancelAgent()
+        return
+      }
+      if (agentRunning || data?.type !== 'proposal' || typeof data.value !== 'string' || proposed || actionBusy || navigating || sizing) return
+      agentFresh = false
       const value = data.value.trim()
       if (data.kind === 'navigate') {
         const u = validAddress(value)
@@ -431,12 +588,12 @@
     }
   }
   prepareAction.addEventListener('click', () => {
-    if (!active || proposed?.kind !== 'fill' || actionBusy || pending || navigating || sizing || readingExcerpt) return
+    if (!active || agentRunning || proposed?.kind !== 'fill' || actionBusy || pending || navigating || sizing || readingExcerpt) return
     targetField = null
     void runFieldAction('draft-field', {})
   })
   approveAction.addEventListener('click', () => {
-    if (!active || !proposed || actionBusy || pending || navigating || sizing || readingExcerpt) return
+    if (!active || agentRunning || !proposed || actionBusy || pending || navigating || sizing || readingExcerpt) return
     if (proposed.kind === 'navigate') {
       address.value = proposed.value
       clearBrowserProposal()
@@ -516,6 +673,7 @@
         return false
       }
       active = true
+      agentFresh = true
       panel.hidden = false
       frameWidth = 1024
       frameHeight = 768
@@ -541,7 +699,7 @@
   }
 
   async function resizeViewport(resumeFrames = true) {
-    if (!active || !dynamicViewport) return
+    if (!active || agentRunning || !dynamicViewport) return
     const target = viewportSize()
     if (target.width === frameWidth && target.height === frameHeight) return
     sizing = true
@@ -576,6 +734,7 @@
     if (!active || !dynamicViewport) return
     resizeTimer = setTimeout(() => {
       if (!active) return
+      if (agentRunning) return
       if (opening || navigating || sizing || pending || readingExcerpt || actionBusy) { queueResize(); return }
       void resizeViewport()
     }, 240)
@@ -607,6 +766,7 @@
     if (capability.available !== true) { note('Private browsing is off.'); return }
     publicHttps = capability.public_https === true
     pickExcerpt.hidden = !(publicHttps && capability.excerpt_review === true && 'BroadcastChannel' in window)
+    agentSupported = publicHttps && capability.public_task_agent === true && 'BroadcastChannel' in window
     actionsSupported = publicHttps && capability.approved_actions === true && 'BroadcastChannel' in window
     linkActionChat.hidden = !actionsSupported
     dynamicViewport = publicHttps && capability.dynamic_viewport === true

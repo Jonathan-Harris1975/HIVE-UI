@@ -13,11 +13,17 @@ export interface PrivateBrowserGatewayEnv {
   HIVE_PRIVATE_BROWSER_ENABLED?: string
   HIVE_PRIVATE_BROWSER_SINGLE_OWNER_ACCESS_KEY?: string
   HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS?: string
+  HIVE_PRIVATE_BROWSER_AGENT?: string
   HIVE_PRIVATE_BROWSER_BROKER?: Broker
 }
 
 type Operation = 'status' | 'open' | 'frame' | 'input' | 'navigate' | 'resize' | 'excerpt' | 'draft-field' | 'draft-fill' | 'close'
-const methods = { status: 'GET', open: 'POST', frame: 'GET', input: 'POST', navigate: 'POST', resize: 'POST', excerpt: 'POST', 'draft-field': 'POST', 'draft-fill': 'POST', close: 'POST' } as const
+  | 'agent-start' | 'agent-observe' | 'agent-follow' | 'agent-stop' | 'agent-search' | 'agent-expand' | 'agent-review-click' | 'agent-approve-click'
+const methods = {
+  status: 'GET', open: 'POST', frame: 'GET', input: 'POST', navigate: 'POST', resize: 'POST', excerpt: 'POST',
+  'draft-field': 'POST', 'draft-fill': 'POST', close: 'POST', 'agent-start': 'POST', 'agent-observe': 'POST',
+  'agent-follow': 'POST', 'agent-stop': 'POST', 'agent-search': 'POST', 'agent-expand': 'POST', 'agent-review-click': 'POST', 'agent-approve-click': 'POST',
+} as const
 
 function securityHeaders(type: string): HeadersInit {
   return {
@@ -121,6 +127,17 @@ async function postPayload(request: Request, op: Operation, publicHttps: boolean
   const bytes = await bounded(request.body, 1024)
   if (!bytes?.length) return null
   const value: unknown = JSON.parse(new TextDecoder('utf-8',{ fatal: true }).decode(bytes))
+  if (op === 'agent-observe' || op === 'agent-stop') return publicHttps && plain(value) && exact(value,[]) ? value : null
+  if (op === 'agent-follow') return publicHttps && plain(value) && exact(value,['ticket','id']) &&
+    typeof value.ticket === 'string' && /^[a-f0-9]{48}$/.test(value.ticket) && typeof value.id === 'string' && /^(?:[1-9]|1[0-2])$/.test(value.id) ? value : null
+  if (op === 'agent-expand' || op === 'agent-review-click') return publicHttps && plain(value) && exact(value,['ticket','id']) &&
+    typeof value.ticket === 'string' && /^[a-f0-9]{48}$/.test(value.ticket) && typeof value.id === 'string' && /^c[1-6]$/.test(value.id) ? value : null
+  if (op === 'agent-approve-click') return publicHttps && plain(value) && exact(value,['ticket']) &&
+    typeof value.ticket === 'string' && /^[a-f0-9]{48}$/.test(value.ticket) ? value : null
+  if (op === 'agent-search') return publicHttps && plain(value) && exact(value,['ticket','query']) &&
+    typeof value.ticket === 'string' && /^[a-f0-9]{48}$/.test(value.ticket) && typeof value.query === 'string' &&
+    encoder.encode(value.query).length <= 160 && !redactedTextIssue(value.query) && !value.query.includes("@") &&
+      [...value.query].every(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127) ? value : null
   if (op === 'draft-field') return publicHttps && plain(value) && exact(value,[]) ? value : null
   if (op === 'draft-fill') {
     if (!publicHttps || !plain(value) || !exact(value,['text','ticket']) || typeof value.ticket !== 'string'
@@ -136,12 +153,13 @@ async function postPayload(request: Request, op: Operation, publicHttps: boolean
     if (!publicHttps || !plain(value) || !exact(value,['width','height'])) return null
     return integer(value.width,280,1024) && integer(value.height,220,768) ? value : null
   }
-  if (op === 'navigate') {
+  if (op === 'navigate' || op === 'agent-start') {
     if (!plain(value) || !exact(value,['url']) || typeof value.url !== 'string' ||
         encoder.encode(value.url).length > 512 || value.url.includes('\\') ||
         Array.from(value.url).some(char => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)) return null
     const url = new URL(value.url)
     if (url.protocol !== 'https:' || url.port || url.username || url.password || encoder.encode(url.href).length > 512) return null
+    if (op === 'agent-start' && (!publicHttps || url.search || url.hash)) return null
     if (publicHttps) {
       if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(url.hostname)
         || /(?:^|\.)(?:arpa|localhost|local|localdomain|internal|test|invalid|onion|example|home|corp|lan)$/.test(url.hostname)) return null
@@ -154,8 +172,8 @@ async function postPayload(request: Request, op: Operation, publicHttps: boolean
 function brokerRequest(op: Operation | 'revoke', handle: string, exp: number, payload?: Record<string, unknown>): Request {
   const headers = new Headers({ 'x-hive-workspace-owner': handle, 'x-hive-workspace-expires': String(exp) })
   if (payload) headers.set('content-type','application/json')
-  const timeout = op === 'open' ? 43000 : op === 'navigate' ? 14000 : op === 'resize' ? 12000
-    : op === 'frame' ? 9000 : ['excerpt','draft-field','draft-fill'].includes(op) ? 13500 : 3500
+  const timeout = op === 'open' ? 43000 : ['navigate','agent-start','agent-follow','agent-search'].includes(op) ? 14000 : op === 'resize' ? 12000
+    : op === 'frame' ? 9000 : ['excerpt','draft-field','draft-fill','agent-observe','agent-stop','agent-expand','agent-review-click','agent-approve-click'].includes(op) ? 13500 : 3500
   return new Request(brokerOrigin + '/' + op, {
     method: op === 'revoke' ? 'POST' : methods[op], headers, body: payload ? JSON.stringify(payload) : undefined,
     redirect: 'manual', signal: AbortSignal.timeout(timeout),
@@ -174,6 +192,7 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
 
   const broker = env.HIVE_PRIVATE_BROWSER_ENABLED === 'true' ? env.HIVE_PRIVATE_BROWSER_BROKER : undefined
   if (!broker) return op === 'status' ? json({ available: false }, 200) : failure('browser_workspace_off',503)
+  if (op.startsWith('agent-') && (env.HIVE_PRIVATE_BROWSER_AGENT !== 'true' || env.HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS !== 'true')) return failure('browser_agent_off',503)
   let body: Record<string, unknown> | undefined
   if (methods[op] === 'POST') {
     try {
@@ -188,6 +207,56 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
       const bytes = await bounded(reply.body, maxFrameBytes)
       if (!bytes || !pngSignature.every((byte, i) => bytes[i] === byte)) return failure('browser_workspace_frame_invalid',502)
       return new Response(bytes, { headers: securityHeaders('image/png') })
+    }
+    if (op === 'agent-observe' && reply.status === 200 && reply.headers.get('content-type') === 'application/json') {
+      const data = await bounded(reply.body, 8192)
+      if (!data) return failure('browser_agent_observation_invalid',502)
+      const value: unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data))
+      if (!plain(value) || !exact(value,['ticket','source','text','links','controls','search','remaining']) ||
+        typeof value.ticket !== 'string' || !/^[a-f0-9]{48}$/.test(value.ticket) ||
+        typeof value.source !== 'string' || encoder.encode(value.source).length > 512 ||
+        typeof value.text !== 'string' || redactedTextIssue(value.text) ||
+        !integer(value.remaining,0,5) || !Array.isArray(value.links) || value.links.length > 12 || !Array.isArray(value.controls) || value.controls.length > 6 || typeof value.search !== 'boolean')
+        return failure('browser_agent_observation_rejected',400)
+      const source = new URL(value.source)
+      const allowedSearch = !source.search || (Array.from(source.searchParams).length === 1
+        && ['q','query','search','keywords','keyword','term','searchTerm'].includes(Array.from(source.searchParams.keys())[0] ?? '')
+        && /\/search(?:[/-]|$)/i.test(source.pathname))
+      if (source.protocol !== 'https:' || source.username || source.password || source.port || source.hash || !allowedSearch)
+        return failure('browser_agent_observation_rejected',400)
+      // A page can contain sensitive material even in a fresh session. Fail
+      // closed for apparent identifiers, secrets and non-public text.
+      const sensitive = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?:\b(?:confidential|internal use only|private key|access token|verification code|password)\b)/i
+      if (sensitive.test(value.text)) return failure('browser_agent_observation_rejected',400)
+      const ids = new Set<string>()
+      const links = []
+      for (const link of value.links) {
+        if (!plain(link) || !exact(link,['id','label']) || typeof link.id !== 'string' ||
+          !/^(?:[1-9]|1[0-2])$/.test(link.id) || ids.has(link.id) || typeof link.label !== 'string' ||
+          encoder.encode(link.label).length > 260 || redactedTextIssue(link.label) || sensitive.test(link.label))
+          return failure('browser_agent_observation_rejected',400)
+        ids.add(link.id); links.push({id:link.id,label:link.label})
+      }
+      const controls = []
+      for (const control of value.controls) {
+        if (!plain(control) || !exact(control,['id','kind','label']) || typeof control.id !== 'string' ||
+          !/^c[1-6]$/.test(control.id) || ids.has(control.id) || (control.kind !== 'expand' && control.kind !== 'click') ||
+          typeof control.label !== 'string' || encoder.encode(control.label).length > 260 || redactedTextIssue(control.label) || sensitive.test(control.label))
+          return failure('browser_agent_observation_rejected',400)
+        ids.add(control.id); controls.push({id:control.id,kind:control.kind,label:control.label})
+      }
+      return json({ticket:value.ticket,source:source.href,text:value.text,links,controls,search:value.search,remaining:value.remaining},200)
+    }
+    if (op === 'agent-review-click' && reply.status === 200 && reply.headers.get('content-type') === 'application/json') {
+      const bytes = await bounded(reply.body,1024)
+      if (!bytes) return failure('browser_agent_review_invalid',502)
+      const v: unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
+      if (!plain(v) || !exact(v,['ticket','source','label']) || typeof v.ticket !== 'string' || !/^[a-f0-9]{48}$/.test(v.ticket) ||
+        typeof v.source !== 'string' || encoder.encode(v.source).length > 512 || typeof v.label !== 'string' ||
+        encoder.encode(v.label).length > 260 || redactedTextIssue(v.label)) return failure('browser_agent_review_rejected',400)
+      const u = new URL(v.source)
+      if (u.protocol !== 'https:' || u.username || u.password || u.port || u.hash) return failure('browser_agent_review_rejected',400)
+      return json({ticket:v.ticket,source:u.origin+u.pathname,label:v.label},200)
     }
     if (op === 'draft-field' && reply.status === 200 && reply.headers.get('content-type') === 'application/json') {
       const data = await bounded(reply.body, 512)
@@ -224,7 +293,8 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
       const viewport = publicHttps && reply.headers.get('x-hive-browser-viewport') === 'dynamic-v1'
       const excerpt = publicHttps && reply.headers.get('x-hive-browser-excerpt') === 'review-v1'
       const actions = publicHttps && reply.headers.get('x-hive-browser-actions') === 'approve-v1'
-      return json({ available: true, public_https: publicHttps, ...(viewport ? { dynamic_viewport: true } : {}),
+      const agent = publicHttps && env.HIVE_PRIVATE_BROWSER_AGENT === 'true' && reply.headers.get('x-hive-browser-agent') === 'public-task-v1'
+      return json({ available: true, public_https: publicHttps, ...(agent ? { public_task_agent:true } : {}), ...(viewport ? { dynamic_viewport: true } : {}),
         ...(actions ? { approved_actions:true } : {}),
         ...(excerpt ? { excerpt_review:true } : {}) },200)
     }
