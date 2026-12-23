@@ -10,7 +10,7 @@ const publicPath=new Map([
  [tools+'/viewer.css',['public/tools/private-browser/viewer.css','text/css']],
 ])
 test.use({ viewport: { width:360, height:760 }, isMobile:true, hasTouch:true })
-async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false, statusCode=200, excerpt=false, actions=false) {
+async function fixture(page, available, public_https=false, openStatus=200, slowFrame=false, dynamic=false, statusCode=200, excerpt=false, actions=false, slowInput=false) {
  const calls=[]
  await page.route('**/*', async route=>{
   const url=new URL(route.request().url())
@@ -24,7 +24,8 @@ async function fixture(page, available, public_https=false, openStatus=200, slow
   const op=url.pathname.slice(api.length)
   const body=route.request().postDataJSON()
   calls.push([op,body])
-  if(op==='status' && statusCode!==200) await route.fulfill({status:statusCode,json:{ok:false}})
+  if(op==='input' && slowInput) { await new Promise(resolve=>setTimeout(resolve,300)); await route.fulfill({status:200,json:{ok:true}}) }
+  else if(op==='status' && statusCode!==200) await route.fulfill({status:statusCode,json:{ok:false}})
   else if(op==='draft-field') await route.fulfill({json:{ticket:'a'.repeat(48),origin:'https://example.org',label:'Feedback'}})
   else if(op==='excerpt') await route.fulfill({json:{text:'A harmless webpage paragraph.'}})
   else if(op==='open' && openStatus!==200) await route.fulfill({status:openStatus,json:{ok:false}})
@@ -61,6 +62,36 @@ test('mobile viewport renders a frame, sends bounded input and clears it on clos
  await expect(screen).not.toHaveAttribute('src',/^blob:/)
  await expect.poll(()=>calls.filter(([op])=>op==='close').length).toBe(1)
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360)
+})
+
+test('fast typing survives a slow private connection and preserves key ordering',async({page})=>{
+ const calls=await fixture(page,true,true,200,false,false,200,false,false,true)
+ await page.goto(origin+tools+'.html')
+ await page.getByRole('textbox',{name:'Website address'}).fill('example.org')
+ await page.getByRole('button',{name:'Go in private browser'}).tap()
+ await expect(page.locator('#screen')).toHaveAttribute('src',/^blob:/)
+ const synthetic='HIVE test typing without sending credentials'
+ await page.locator('#keys').evaluate((field,text)=>{
+   for(const char of text) {
+     field.value=char
+     field.dispatchEvent(new Event('input',{bubbles:true}))
+   }
+   field.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true}))
+   field.value='!'
+   field.dispatchEvent(new Event('input',{bubbles:true}))
+ },synthetic)
+ await expect.poll(()=>calls.filter(([op])=>op==='input').length).toBeGreaterThanOrEqual(3)
+ await expect.poll(()=>calls.filter(([op])=>op==='input').at(-1)?.[1]).toEqual({kind:'text',text:'!'})
+ const values=calls.filter(([op])=>op==='input').map(([,value])=>value)
+ const backspace=values.findIndex(value=>value.kind==='key')
+ expect(backspace).toBeGreaterThan(0)
+ expect(values.slice(0,backspace).map(value=>value.text).join('')).toBe(synthetic)
+ expect(values[backspace]).toEqual({kind:'key',key:'Backspace'})
+ expect(values.slice(backspace+1)).toEqual([{kind:'text',text:'!'}])
+ expect(values.every(value=>value.kind!=='text'||Buffer.byteLength(value.text)<=256)).toBe(true)
+ expect(calls.filter(([op])=>op==='close')).toHaveLength(0)
+ await expect(page.getByRole('button',{name:'Close private browser'})).toBeVisible()
+ await page.getByRole('button',{name:'Close private browser'}).tap()
 })
 
 test('bookmarks stay local and other public URLs can open only on this device',async({page})=>{

@@ -178,7 +178,7 @@
   })
   const allowed = new Set(['Enter','Backspace','Delete','Tab','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'])
   let active = false, image = '', pending = 0, frames, version = 0
-  let actions = Promise.resolve()
+  let actions = Promise.resolve(), queuedText = null
   const note = text => { status.textContent = text }
   const request = (operation, body, signal, keepalive = false) => fetch(base + operation, {
     method: body === undefined ? 'GET' : 'POST',
@@ -187,6 +187,7 @@
   })
   function hide() {
     active = false
+    queuedText = null
     endChatLink()
     clearExcerpt()
     clearTimeout(resizeTimer)
@@ -251,17 +252,33 @@
   }
   function input(value) {
     if (!active || navigating || sizing || readingExcerpt || actionBusy) return
-    if (pending >= 16) { end('The connection could not keep up. The controls stopped.'); return }
     const epoch = version
+    // Merge only consecutive text events that are still waiting locally.
+    // This preserves key/click ordering and never modifies or repeats an
+    // in-flight request. Each packet remains within the existing byte cap.
+    if (value.kind === 'text' && queuedText?.epoch === epoch) {
+      const combined = queuedText.value.text + value.text
+      if (encoder.encode(combined).length <= 256) {
+        queuedText.value.text = combined
+        return
+      }
+    }
+    if (pending >= 16) { end('The connection could not keep up. The controls stopped.'); return }
+    const entry = { epoch, value }
+    queuedText = value.kind === 'text' ? entry : null
     ++pending
     actions = actions.then(async () => {
+      if (queuedText === entry) queuedText = null
       if (!active || epoch !== version) return
-      const r = await request('input', value, AbortSignal.timeout(4200))
+      const r = await request('input', entry.value, AbortSignal.timeout(4200))
       if (active && epoch === version && r.status === 401) { signInRequired(); return }
       if (!r.ok) throw new Error('input unavailable')
     }).catch(() => {
       if (active && epoch === version) end('A remote action could not be confirmed. The controls stopped.')
-    }).finally(() => { --pending })
+    }).finally(() => {
+      if (entry.value.kind === 'text') entry.value.text = ''
+      --pending
+    })
   }
   function locationInFrame(event) {
     const rect = screen.getBoundingClientRect()
