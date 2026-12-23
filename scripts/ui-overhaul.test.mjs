@@ -148,7 +148,7 @@ test('operations does not duplicate repository overview status', () => {
   assert.doesNotMatch(ops, /RepoHealthCard/)
   assert.doesNotMatch(ops, /repository_manager/)
   assert.doesNotMatch(ops, /Services healthy/)
-  assert.match(ops, /Integration readiness/)
+  assert.match(ops, /HIVE capability readiness/)
   assert.match(ops, /This week’s report is unavailable/)
   assert.match(ops, /open=\{lifecycleReport\?\.available === false\}/)
   assert.match(ops, /open=\{integrationAttentionCount > 0 \|\| integrationUnknownCount > 0\}/)
@@ -388,4 +388,19 @@ test('conversation grouping preserves pins, exact date order, unknown dates and 
   assert.equal(groups[1][1][0].id, 'newer')
   assert.equal(groups[2][0], 'Date unavailable')
   assert.equal(groups.flatMap(([, rows]) => rows).length, conversations.length)
+})
+
+
+test('overview keeps actionable exceptions and links to authoritative detail', () => {
+  const page = source('src/pages/OverviewPage.tsx')
+  assert.match(page, /View repository evidence/)
+  assert.match(page, /View alerts/)
+  assert.match(page, /attention.map/)
+  assert.doesNotMatch(page, /displayedAlerts|otherRepos|Hide informational events|Your workspaces/)
+  const css = source('src/index.css')
+  const viewer = source('public/tools/private-browser/viewer.css')
+  for (const colour of ['#061126', '#0a192d', '#10223a', '#24c8f0', '#eaf7ff', '#a9c1d1', '#6ee7b7', '#fcd34d', '#fda4af']) {
+    assert.ok(css.includes(colour))
+    assert.ok(viewer.includes(colour))
+  }
 })

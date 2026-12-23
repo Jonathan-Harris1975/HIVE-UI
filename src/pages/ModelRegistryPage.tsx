@@ -646,8 +646,8 @@ export function ModelRegistryPage() {
               type="submit"
               disabled={registering}
               className={
-                "flex h-10 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 " +
-                "to-emerald-300 px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-60 " +
+                "flex h-10 items-center justify-center gap-2 rounded-xl bg-hive-accent " +
+                "px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-60 " +
                 "sm:col-span-2 sm:w-fit"
               }
             >

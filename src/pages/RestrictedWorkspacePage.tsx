@@ -40,9 +40,9 @@ export function RestrictedWorkspacePage() {
   // into proof of owner identity or approval of a restricted processor.
   return (
     <div className="h-full overflow-y-auto p-4 sm:p-6 lg:p-8">
-      <section aria-labelledby="restricted-status-title" className="mx-auto max-w-3xl rounded-3xl border border-white/8 bg-hive-panel/75 p-5 sm:p-7">
+      <section aria-labelledby="restricted-status-title" className="mx-auto max-w-3xl rounded-hive-lg border border-hive-border bg-hive-surface p-5 sm:p-7">
         <div className="flex flex-wrap items-center gap-2">
-          <LockKeyhole aria-hidden="true" className="h-5 w-5 text-amber-200" />
+          <LockKeyhole aria-hidden="true" className="h-5 w-5 text-hive-muted" />
           <h2 id="restricted-status-title" className="text-xl font-semibold text-white">Restricted file analysis is off</h2>
         </div>
         <p className="mt-3 text-sm leading-6 text-slate-300">

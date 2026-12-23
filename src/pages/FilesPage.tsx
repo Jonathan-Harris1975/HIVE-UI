@@ -1088,7 +1088,7 @@ export function FilesPage() {
                     type="button"
                     onClick={() => inputRef.current?.click()}
                     disabled={uploading}
-                    className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-300 px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
+                    className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl bg-hive-accent px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
                   >
                     <FileUp className="h-4 w-4" /> Choose files
                   </button>
@@ -1135,7 +1135,7 @@ export function FilesPage() {
                       disabled={
                         uploading || !textFilename.trim() || !textContent.trim()
                       }
-                      className="flex h-9 items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-300 px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
+                      className="flex h-9 items-center gap-2 rounded-xl bg-hive-accent px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
                     >
                       {uploading ? (
                         <LoaderCircle className="h-4 w-4 animate-spin" />

@@ -630,7 +630,7 @@ export function OpsPage() {
   return (
     <div className="relative h-full min-w-0 overflow-y-auto p-4 [overflow-wrap:anywhere] sm:p-6 lg:p-8">
       <div className="mx-auto max-w-7xl">
-        <section className="flex items-start justify-between gap-3 rounded-2xl border border-[#31536b] bg-gradient-to-r from-[#102b43] to-hive-panel px-4 py-5 sm:px-6">
+        <section className="flex items-start justify-between gap-3 rounded-2xl border border-[#31536b] bg-hive-surface px-4 py-5 sm:px-6">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <p className="text-lg font-semibold text-white">HIVE runtime status</p>
@@ -743,7 +743,7 @@ export function OpsPage() {
             ) : opsEvents === null || opsEvents.ok === false ? (
               <div role="status" className="mt-3 flex items-center justify-between rounded-xl border border-amber-300/15 bg-amber-300/5 px-4 py-3">
                 <span className="flex items-center gap-2 text-xs text-slate-300"><BellRing className="h-4 w-4 text-amber-300" /> Operational alerts</span>
-                <span className="text-xs font-medium text-amber-100">Unknown</span>
+                <span className="text-xs font-medium text-hive-muted">Unknown</span>
               </div>
             ) : (
               <div className="mt-3 flex items-center justify-between rounded-xl border border-white/8 bg-hive-panel/45 px-4 py-3">
@@ -1014,7 +1014,7 @@ export function OpsPage() {
 
             <details open={integrationAttentionCount > 0 || integrationUnknownCount > 0} className="group mt-3 rounded-2xl border border-white/8 bg-hive-panel/60">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3">
-                <span className="text-sm font-semibold text-white">Integration readiness</span>
+                <span className="text-sm font-semibold text-white">HIVE capability readiness</span>
                 <span className="flex flex-wrap items-center justify-end gap-2 text-xs text-slate-400">
                   <span>{flags.filter((flag) => flag.status === 'ready').length}/{flags.length} ready</span>
                   {integrationAttentionCount > 0 && (
@@ -1146,7 +1146,7 @@ export function OpsPage() {
                 <button
                   type="submit"
                   disabled={!task.trim() || buildingGraph}
-                  className="flex h-10 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-300 px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
+                  className="flex h-10 items-center justify-center gap-2 rounded-xl bg-hive-accent px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
                 >
                   {buildingGraph ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Network className="h-4 w-4" />} Build graph
                 </button>

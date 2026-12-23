@@ -181,7 +181,8 @@ test('compact Chat keeps navigation visible and switches to redacted analysis wi
   }
   const status = page.getByRole('link', { name: 'Restricted workspace status: Off' })
   await expect(status).toBeVisible()
-  await expect(status.locator('[data-lens="red"][data-active="true"]')).toHaveCount(1)
+  await expect(status.locator('.signal-lamp')).toHaveAttribute('data-tone', 'bg-slate-500')
+  await expect(status.locator('[data-active="true"]')).toHaveCSS('background-color', 'rgb(169, 193, 209)')
   const mode = page.getByRole('combobox', { name: 'Chat mode', exact: true })
   const draft = page.getByRole('textbox', { name: 'Message HIVE' })
   const attachment = page.getByRole('link', { name: 'Choose files for chat' })

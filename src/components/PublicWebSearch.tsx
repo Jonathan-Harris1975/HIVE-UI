@@ -61,7 +61,7 @@ function SearchPanel({ panelId, onClose }: { panelId: string; onClose: () => voi
   }
 
   return (
-    <section id={panelId} aria-label="Public web search" className="max-h-[38dvh] overflow-y-auto rounded-xl border border-white/10 bg-hive-panel p-3 text-sm">
+    <section id={panelId} aria-label="Public web search" className="max-h-[38dvh] overflow-y-auto rounded-hive border border-hive-border bg-hive-raised p-3 text-sm">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold text-white">Search the public web</h2>
         <button type="button" aria-label="Close web search" onClick={onClose}
@@ -81,9 +81,9 @@ function SearchPanel({ panelId, onClose }: { panelId: string; onClose: () => voi
             <input type="search" aria-label="Public search query" aria-describedby={queryNotice}
               value={query} maxLength={webSearchMaxQuery} autoComplete="off" placeholder="Enter a public search phrase"
               disabled={busy} onChange={event => { setQuery(event.target.value); setResults(null); setError('') }}
-              className="min-h-10 min-w-[10rem] flex-1 rounded-lg border border-white/15 bg-hive-canvas px-3 text-sm text-white" />
+              className="min-h-11 min-w-[10rem] flex-1 rounded-lg border border-white/15 bg-hive-canvas px-3 text-sm text-white" />
             <button type="submit" disabled={busy || query.trim().length < 2}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-cyan-300 px-3 font-medium text-slate-950 disabled:opacity-50">
+              className="inline-flex min-h-11 items-center gap-2 rounded-hive bg-hive-accent px-3 font-semibold text-hive-accent-deep disabled:opacity-50">
               <Search className="h-4 w-4" aria-hidden="true" /> {busy ? 'Searching…' : 'Run public search'}
             </button>
           </div>

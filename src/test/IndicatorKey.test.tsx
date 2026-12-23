@@ -11,7 +11,7 @@ const expected = [
   ['Checking / information / normal priority / open / queued / in progress', 'bg-cyan-300', 'amber'],
   ['Maintenance / standby / snoozed', 'bg-violet-300', 'amber'],
   ['Low priority', 'bg-violet-300', 'green'],
-  ['Unknown', 'bg-slate-500', 'amber'],
+  ['Unknown / disabled', 'bg-slate-500', 'amber'],
 ] as const
 
 test('one collapsible indicator key preserves every distinct lamp without service prefixes', () => {

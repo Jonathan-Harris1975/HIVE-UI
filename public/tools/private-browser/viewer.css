@@ -8,6 +8,11 @@
   --text: #eaf7ff;
   --muted: #a9c1d1;
   --accent: #24c8f0;
+  --success: #6ee7b7;
+  --warning: #fcd34d;
+  --danger: #fda4af;
+  --radius: .375rem;
+  --radius-lg: .5rem;
   font: 16px/1.45 system-ui, sans-serif;
   color: var(--text);
   background: var(--canvas);
@@ -28,7 +33,7 @@ main { padding-block: .75rem max(1rem, env(safe-area-inset-bottom)); }
 p { margin-block: .5rem; color: var(--muted); font-size: .875rem; }
 p:empty { margin: 0; }
 #browser-scope { margin-block: 0 .65rem; }
-button, input { min-height: 44px; min-width: 0; max-width: 100%; background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: .625rem; padding: .45rem .7rem; font: inherit; }
+button, input { min-height: 44px; min-width: 0; max-width: 100%; background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: .45rem .7rem; font: inherit; }
 button { font-size: .875rem; cursor: pointer; }
 button:disabled { opacity: .58; cursor: default; }
 button:enabled:hover { border-color: var(--accent); }
@@ -38,9 +43,9 @@ a { color: #a5f3fc; }
 label { display: block; font-size: .875rem; font-weight: 600; }
 #address, #keys { width: 100%; background: var(--surface); }
 .address-actions, .row, .viewport-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
-#navigate { background: #113249; border-color: #24718a; color: #e9fbff; font-weight: 650; }
+#navigate { background: var(--accent); border-color: var(--accent); color: var(--canvas); font-weight: 650; }
 #device-link { min-height: 44px; display: inline-flex; align-items: center; }
-#panel { margin-block: .6rem; border: 1px solid var(--border); border-radius: .875rem; background: var(--surface); padding: .45rem; min-width: 0; }
+#panel { margin-block: .6rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); padding: .45rem; min-width: 0; }
 .viewport-tools { justify-content: space-between; margin-bottom: .45rem; }
 .viewport { overflow: auto; overscroll-behavior: contain; background: #050b14; border-radius: .5rem; }
 #screen { display: block; width: min(100%, 1024px); height: auto; aspect-ratio: 4 / 3; margin-inline: auto; cursor: crosshair; }
@@ -50,7 +55,7 @@ label { display: block; font-size: .875rem; font-weight: 600; }
 .viewport.actual-size #screen { width: 1024px; margin-inline: 0; }
 .row { margin-top: .5rem; }
 .row label { flex-basis: 100%; }
-.bookmarks { margin-top: .75rem; border: 1px solid var(--border); padding: 0 .65rem; border-radius: .75rem; background: var(--surface); }
+.bookmarks { margin-top: .75rem; border: 1px solid var(--border); padding: 0 .65rem; border-radius: var(--radius-lg); background: var(--surface); }
 summary { min-height: 44px; padding-block: .6rem; font-size: .875rem; font-weight: 650; cursor: pointer; }
 #saved-sites { padding-left: .5rem; }
 #saved-sites li { margin: .4rem 0; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
@@ -61,10 +66,16 @@ summary { min-height: 44px; padding-block: .6rem; font-size: .875rem; font-weigh
   #panel { padding: .65rem; }
 }
 
-.sign-in { min-height: 44px; display: inline-flex; align-items: center; border: 1px solid #24718a; background: #113249; border-radius: .625rem; padding-inline: .75rem; font-size: .875rem; font-weight: 650; text-decoration: none; }
+.sign-in { min-height: 44px; display: inline-flex; align-items: center; border: 1px solid #24718a; background: #113249; border-radius: var(--radius-lg); padding-inline: .75rem; font-size: .875rem; font-weight: 650; text-decoration: none; }
 
-.excerpt-review { padding: .65rem; margin-block: .6rem; background: var(--raised); border: 1px solid var(--border); border-radius: .75rem; }
+.excerpt-review { padding: .65rem; margin-block: .6rem; background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .excerpt-review h2 { margin: 0; font-size: 1rem; }
 .excerpt-review textarea { width: 100%; padding: .6rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--canvas); color: var(--text); font: inherit; }
 
 #action-detail, #action-target { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Keep review panels and controls inside the normal HIVE visual language. */
+button, input, .sign-in { border-radius: var(--radius); }
+input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--accent); flex-shrink: 0; }
+#agent-context-labels label { display: flex; align-items: center; gap: .5rem; min-height: 44px; overflow-wrap: anywhere; }
+#status:not(:empty), #address-status:not(:empty) { padding-block: .25rem; }
