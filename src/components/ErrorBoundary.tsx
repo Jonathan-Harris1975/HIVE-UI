@@ -39,7 +39,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-6 inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-300 px-5 text-sm font-semibold text-hive-accent-deep hover:brightness-110"
+            className="mt-6 inline-flex h-11 items-center gap-2 rounded-xl bg-hive-accent px-5 text-sm font-semibold text-hive-accent-deep hover:brightness-110"
           >
             <RefreshCw className="h-4 w-4" /> Reload console
           </button>

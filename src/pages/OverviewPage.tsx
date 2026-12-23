@@ -1,4 +1,4 @@
-import { Activity, Bot, Files, FolderGit2, RefreshCcw, Workflow } from 'lucide-react'
+import { RefreshCcw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { IndicatorKey } from '../components/IndicatorKey'
@@ -9,22 +9,12 @@ import { formatDate } from '../lib/format'
 import { healthyServiceCount, healthEvidenceFresh, serviceAttentionRank } from '../lib/repositories'
 import type { HealthResponse, OpsEventsResponse, RepoHealthResponse } from '../types/api'
 
-const destinations = [
-  { to: '/ops', title: 'Operations', description: 'Alerts, reviews, scheduled work and maintenance reports', icon: Activity },
-  { to: '/repositories', title: 'Repositories', description: 'Current release evidence and governed snapshots', icon: FolderGit2 },
-  { to: '/execution', title: 'Execution', description: 'Prepare controlled plans and review decisions', icon: Workflow },
-  { to: '/chat', title: 'Chat', description: 'Ask HIVE, investigate evidence and continue conversations', icon: Bot },
-  { to: '/files', title: 'Files', description: 'Browse and work with authenticated storage', icon: Files },
-  { to: '/llm-spend', title: 'LLM spend', description: 'Dated provider charges and attribution evidence', icon: Activity },
-]
-
 type Snapshot = { health: HealthResponse | null; repositories: RepoHealthResponse | null; alerts: OpsEventsResponse | null; fetchedAt: string | null }
 
 export function OverviewPage() {
   const { health: lastHealth } = useAuth()
   const [snapshot, setSnapshot] = useState<Snapshot>({ health: null, repositories: null, alerts: null, fetchedAt: null })
   const [loading, setLoading] = useState(true)
-  const [onlyAttention, setOnlyAttention] = useState(false)
   const [now, setNow] = useState(Date.now)
   const controller = useRef<AbortController | null>(null)
   const lastAttempt = useRef(0)
@@ -84,11 +74,9 @@ export function OverviewPage() {
   const currentHealth = !loading && Boolean(repos?.length) && healthEvidenceFresh(snapshot.repositories?.generated_at, now)
   const orderedRepos = [...(repos || [])].sort((a, b) => serviceAttentionRank(a.status) - serviceAttentionRank(b.status) || a.repo.localeCompare(b.repo))
   const attention = orderedRepos.filter((repo) => serviceAttentionRank(repo.status) < 3)
-  const otherRepos = currentHealth ? orderedRepos.filter(repo => serviceAttentionRank(repo.status) >= 3) : orderedRepos
   const orderedAlerts = [...new Map((snapshot.alerts?.items || []).map(item => [item.event_id, item])).values()].sort((a, b) =>
     (Date.parse(b.occurred_at || b.received_at || '') || 0) - (Date.parse(a.occurred_at || a.received_at || '') || 0))
   const alerts = snapshot.alerts?.items
-  const displayedAlerts = onlyAttention ? orderedAlerts.filter(item => item.severity !== 'info') : orderedAlerts
   const critical = alerts && orderedAlerts.filter((item) => item.severity === 'critical').length
   const unavailable = !loading && (!snapshot.health || !repos || !alerts)
   const runtimeStatus = loading ? 'Checking' : snapshot.health ? (snapshot.health.ok ? 'Responded' : 'Failed') : 'Unknown'
@@ -101,7 +89,6 @@ export function OverviewPage() {
             <h2 id="command-title">Your ecosystem at a glance</h2>
             <p>Exceptions, evidence and operational activity.</p>
           </div>
-          <Link to="/ops" className="hive-primary-action">Open Operations <span aria-hidden="true">→</span></Link>
         </section>
 
         <section className="hive-evidence-card hive-exceptions" aria-labelledby="exception-title">
@@ -154,55 +141,18 @@ export function OverviewPage() {
         </div>
 
         <IndicatorKey />
-        <div className="hive-evidence-grid">
-          <details className="hive-evidence-card hive-service-disclosure">
-            <summary className="min-h-11 cursor-pointer font-semibold text-white">
-              {currentHealth ? 'Other service status' : 'Service health'} ({currentHealth ? otherRepos.length : repos?.length ?? 'unknown'} reported)
-            </summary>
+        <section className="hive-evidence-band" aria-label="Evidence sources">
+          <div>
+            <p className="font-medium text-hive-text">Repository evidence</p>
             <p className="hive-evidence-caption">{snapshot.repositories?.generated_at ? 'Probe generated ' + formatDate(snapshot.repositories.generated_at) : 'Probe timestamp not reported'}</p>
-            {otherRepos.length ? <ul className="hive-evidence-list">
-              {otherRepos.map((repo) => <li key={repo.repo}><Link to={`/repositories?repo=${encodeURIComponent(repo.repo)}`}>{repo.label ?? repo.repo}</Link>
-                <StatusBadge status={currentHealth ? repo.status : 'unknown'} variant="operational" /></li>)}
-            </ul> : <p className="hive-evidence-caption">{loading ? 'Loading service evidence…' : repos ? 'No other services reported.' : 'Service health unavailable.'}</p>}
-            <Link className="hive-exception-link" to="/repositories">View repository evidence</Link>
-          </details>
-          <section className="hive-evidence-card" aria-labelledby="alert-title">
-            <div className="hive-section-heading"><h2 id="alert-title">Recent activity</h2><Link to="/ops#operational-alerts">View alerts →</Link></div>
-            <p className="hive-evidence-caption">Latest stored events · historical evidence, not proof of current incidents.</p>
-            {alerts?.length ? <>
-              <label className="mt-2 flex min-h-11 items-center gap-2 text-sm text-hive-muted">
-                <input type="checkbox" checked={onlyAttention} onChange={event => setOnlyAttention(event.target.checked)} />
-                Hide informational events
-              </label>
-              {displayedAlerts.length ? <ul className="hive-alert-list">
-              {displayedAlerts.map((item) => (
-                <li key={item.event_id}>
-                  <div>
-                    <p>{item.title ?? item.event_type ?? 'Operational event'}</p>
-                    <small><time dateTime={item.occurred_at ?? item.received_at ?? undefined}>
-                      {item.occurred_at ? formatDate(item.occurred_at) : item.received_at ? 'Received ' + formatDate(item.received_at) : 'Time not reported'}
-                    </time></small>
-                    {item.service && <small>{item.service}</small>}
-                    {item.summary && <small>{item.summary}</small>}
-                  </div>
-                  <StatusBadge status={item.severity ?? 'unknown'} />
-                </li>
-              ))}
-              </ul> : <p className="hive-evidence-caption">No matching events in the latest stored results.</p>}
-            </> : <p className="hive-evidence-caption">{loading ? 'Loading alert evidence…' : alerts ? 'No recent events returned.' : 'Alert evidence unavailable.'}</p>}
-          </section>
-        </div>
-
-        <section aria-labelledby="workspace-title">
-          <div className="hive-section-heading"><div><h2 id="workspace-title">Your workspaces</h2></div></div>
-          <div className="hive-workspace-grid">
-            {destinations.map(({ to, title, description, icon: Icon }) => (
-              <Link to={to} key={to} className="hive-workspace-card">
-                <Icon className="h-5 w-5" aria-hidden="true" />
-                <div><h3>{title}</h3><p>{description}</p></div>
-                <span aria-hidden="true">→</span>
-              </Link>
-            ))}
+            <Link className="hive-exception-link" to="/repositories">View repository evidence →</Link>
+          </div>
+          <div>
+            <p className="font-medium text-hive-text">Alert evidence</p>
+            <p className="hive-evidence-caption">{loading ? 'Loading alert evidence…' : alerts
+              ? orderedAlerts.length + ' recent stored events; historical evidence, not proof of current incidents.'
+              : 'Alert evidence unavailable.'}</p>
+            <Link className="hive-exception-link" to="/ops#operational-alerts">View alerts →</Link>
           </div>
         </section>
       </div>

@@ -282,7 +282,7 @@ export function ExecutionReviewsPage() {
                 <button
                   type="submit"
                   disabled={creating || !taskInput.trim()}
-                  className="flex h-9 items-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-400 to-emerald-300 px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
+                  className="flex h-9 items-center gap-1.5 rounded-lg bg-hive-accent px-4 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
                 >
                   {creating ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <ClipboardList className="h-3.5 w-3.5" />} Create
                 </button>

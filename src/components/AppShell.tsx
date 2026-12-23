@@ -665,8 +665,8 @@ export function AppShell() {
 
   const [display, setDisplay] = useState(() => {
     try {
-      return { comfortable: localStorage.getItem('hive-comfortable') === 'true', describeLamps: localStorage.getItem('hive-describe-lamps') === 'true' }
-    } catch { return { comfortable: false, describeLamps: false } }
+      return { comfortable: localStorage.getItem('hive-comfortable') === 'true', describeLamps: localStorage.getItem('hive-describe-lamps') !== 'false' }
+    } catch { return { comfortable: false, describeLamps: true } }
   })
   const changeDisplay = (key: 'comfortable' | 'describeLamps') => setDisplay((prior) => ({ ...prior, [key]: !prior[key] }))
   useEffect(() => {

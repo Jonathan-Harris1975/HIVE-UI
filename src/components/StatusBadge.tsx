@@ -59,8 +59,8 @@ function textTone(status: string, variant?: StatusBadgeProps['variant']): string
   if (dot === 'bg-emerald-300') return 'text-emerald-200'
   if (dot === 'bg-amber-300') return 'text-amber-200'
   if (dot === 'bg-rose-300') return 'text-rose-200'
-  if (dot === 'bg-violet-300') return 'text-violet-200'
-  if (dot === 'bg-cyan-300') return 'text-cyan-200'
+  if (dot === 'bg-violet-300') return 'text-hive-muted'
+  if (dot === 'bg-cyan-300') return 'text-hive-muted'
   return 'text-slate-400'
 }
 
@@ -132,7 +132,7 @@ export function StatusBadge({ status, label, compact = false, variant }: StatusB
   const statusLabel = label || display(value, variant)
   const activeLens = tone === 'bg-rose-300' ? 'red' : tone === 'bg-emerald-300' ? 'green' : 'amber'
   return (
-    <span title={statusLabel} className={`inline-flex shrink-0 items-center font-medium ${compact ? 'text-xs' : 'text-xs'} ${textTone(value, variant)}`}>
+    <span title={statusLabel} className={`inline-flex min-w-0 max-w-full items-center font-medium ${compact ? 'text-xs' : 'text-xs'} ${textTone(value, variant)}`}>
       <SignalLamp tone={tone} activeLens={activeLens} />
       <span className="sr-only hive-signal-description">{statusLabel}</span>
     </span>

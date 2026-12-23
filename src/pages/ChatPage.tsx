@@ -599,9 +599,9 @@ export function ChatPage() {
               aria-label="Restricted workspace status: Off"
               className="inline-flex min-h-8 items-center gap-2 rounded-lg border border-white/10 px-2 text-slate-200 hover:border-cyan-300/40"
             >
-              <span aria-hidden="true" className="hive-restricted-lamp"><StatusBadge status="blocked" label="Off" /></span>
+              <span aria-hidden="true" className="hive-restricted-lamp"><StatusBadge status="disabled" label="Off" /></span>
               <span>Restricted workspace</span>
-              <span aria-hidden="true" className="text-rose-200">Off</span>
+              <span aria-hidden="true" className="text-hive-muted">Off</span>
             </Link>
           </div>
           <p id="chat-send-details" className="mb-2 text-xs leading-5 text-slate-300">
@@ -680,7 +680,7 @@ export function ChatPage() {
                   title="Send message"
                   className={
                     "absolute bottom-1 right-1 flex h-10 w-10 items-center justify-center rounded-xl " +
-                    "bg-gradient-to-r from-cyan-400 to-emerald-300 text-hive-accent-deep transition " +
+                    "bg-hive-accent text-hive-accent-deep transition " +
                     "hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
                   }
                 >

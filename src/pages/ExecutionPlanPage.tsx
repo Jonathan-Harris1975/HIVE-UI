@@ -299,7 +299,7 @@ export function ExecutionPlanPage() {
                   disabled={simulating || !task.trim()}
                   aria-describedby="execution-preview-help"
                   className={
-                    "flex h-10 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-400 to-emerald-300 px-4 text-xs" +
+                    "flex h-10 items-center justify-center gap-1.5 rounded-lg bg-hive-accent px-4 text-xs" +
                     " font-semibold text-hive-accent-deep disabled:cursor-not-allowed disabled:opacity-50"
                   }
                 >
@@ -334,7 +334,7 @@ export function ExecutionPlanPage() {
                   type="button"
                   onClick={() => void sendToReview()}
                   disabled={submittingReview || Boolean(reviewPlanId)}
-                  className="flex h-8 items-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-400 to-emerald-300 px-3 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
+                  className="flex h-8 items-center gap-1.5 rounded-lg bg-hive-accent px-3 text-xs font-semibold text-hive-accent-deep disabled:opacity-50"
                 >
                   {submittingReview ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <ClipboardCheck className="h-3.5 w-3.5" />}
                   {reviewPlanId ? 'Sent to review' : 'Send to review'}

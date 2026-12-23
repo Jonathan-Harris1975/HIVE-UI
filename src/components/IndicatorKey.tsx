@@ -10,7 +10,7 @@ const indicators = [
   ['Checking / information / normal priority / open / queued / in progress', 'bg-cyan-300', 'amber'],
   ['Maintenance / standby / snoozed', 'bg-violet-300', 'amber'],
   ['Low priority', 'bg-violet-300', 'green'],
-  ['Unknown', 'bg-slate-500', 'amber'],
+  ['Unknown / disabled', 'bg-slate-500', 'amber'],
 ] as const
 
 export function IndicatorKey() {
@@ -25,7 +25,8 @@ export function IndicatorKey() {
           </span>
         ))}
       </div>
-      <p>Read indicators in context: status, priority or severity. In conversation cards, priority is above status; tables use separate columns.</p>
+      <p>Green confirms success; amber calls for attention; red signals failure or urgency. Neutral shows information, standby or unknown.<br />
+        In conversation cards, priority is above status; tables use separate columns.</p>
       <p>A red notification count indicates unread notifications, not conversation priority.</p>
     </details>
   )
