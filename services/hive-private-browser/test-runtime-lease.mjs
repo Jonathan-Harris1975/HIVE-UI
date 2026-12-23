@@ -48,6 +48,7 @@ function exchange(token=sampleToken, path='/exchange') {
 test('cold start keeps deadline and digest only; fresh object instance can relay',async()=>{
   const f=fixture(),deadline=Date.now()+120000;
   let box=new PublicDialerBox(f.ctx,env);
+  await f.settle();
   assert.equal(await box.prepare(sampleToken,deadline),true);
   const lease=f.state.get('public-relay-lease');
   assert.equal(lease.deadline,deadline);
@@ -65,6 +66,7 @@ test('cold start keeps deadline and digest only; fresh object instance can relay
 });
 test('no raw token forwarding for mismatched, missing, expired or revoked leases',async()=>{
   const f=fixture(),box=new PublicDialerBox(f.ctx,env);
+  await f.settle();
   assert.equal(await box.prepare(sampleToken,Date.now()+120000),true);
   const baseline=f.calls.length;
   assert.equal((await box.exchange(exchange('ef'.repeat(24)))).status,404);
@@ -88,9 +90,38 @@ test('expired running instance after object revival is destroyed',async()=>{
 });
 test('second preparation cannot replace active token or extend budgeted session',async()=>{
   const f=fixture(),box=new PublicDialerBox(f.ctx,env);
+  await f.settle();
   const limit=Date.now()+120000;
   assert.equal(await box.prepare(sampleToken,limit),true);
   assert.equal(await box.prepare('ef'.repeat(24),limit+10000),false);
   assert.equal(await box.prepare('ef'.repeat(24),Date.now()+360000),false);
   assert.equal(f.state.get('public-relay-lease').deadline,limit);
+});
+
+test('valid lease with stopped container is cleaned on revival before another lease', async()=>{
+  const f=fixture(),deadline=Date.now()+120000;
+  f.state.set('public-relay-lease',{digest:'ab'.repeat(32),deadline});
+  const revived=new PublicDialerBox(f.ctx,env);
+  await f.settle();
+  assert.equal(f.state.has('public-relay-lease'),false);
+  assert.ok(f.calls.some(x=>x[0]==='alarm-removed'));
+  assert.equal(await revived.prepare(sampleToken,Date.now()+120000),true);
+});
+test('unconfirmed teardown revokes access but retains the cleanup obligation', async()=>{
+  const f=fixture();
+  const box=new PublicDialerBox(f.ctx,env);
+  await f.settle();
+  assert.equal(await box.prepare(sampleToken,Date.now()+120000),true);
+  f.container.inspect=async()=>({state:'stopping'});
+  assert.equal(await box.stop(),false);
+  assert.equal(f.state.get('public-relay-lease').revoked,true);
+  assert.equal((await box.exchange(exchange())).status,404);
+  assert.equal(await box.prepare('ef'.repeat(24),Date.now()+120000),false);
+  assert.equal(f.calls.some(x=>x[0]==='alarm-removed'),false);
+  await assert.rejects(()=>box.alarm(),/teardown unconfirmed/);
+  f.container.inspect=async()=>null;
+  const revived=new PublicDialerBox(f.ctx,env);
+  await f.settle();
+  assert.equal(f.state.has('public-relay-lease'),false);
+  assert.equal(await revived.prepare(sampleToken,Date.now()+120000),true);
 });
