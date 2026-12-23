@@ -121,11 +121,16 @@ or sensitive account operation is admitted.
 Manual interaction, login screens, CAPTCHA/verification, protected
 destinations, a private scope, invalid or sensitive observations, exhausted
 budget and changed targets stop autonomous processing. Sign-in is completed
-by the owner in the private viewer. Signed-in/private context is never
-automatically forwarded to the ordinary model; the existing explicitly
-reviewed excerpt and approved text-entry workflow remains available.
-An authenticated agent operating on unredacted private data is not
-enabled by this feature.
+by the owner in the private viewer. Signed-in/private context is never automatically forwarded to the ordinary
+model. After manual sign-in, select **Continue with reviewed page context**
+in linked Chat. The same lease and cumulative six-step budget remain in
+force. Each bounded page observation stays in the viewer until the owner
+edits and approves the exact redacted text and retained labels. Ordinary
+eligible links can then run within that scope. Non-sensitive field
+insertions, like ordinary button clicks, require distinct owner approval
+and are never submitted automatically. On expiry, stale approvals and
+the old task cannot resume or replay. An authenticated agent operating
+on unredacted private data is not enabled.
 
 The five-minute owner lease and eight-start UTC-day budget are unchanged;
 each task has at most six observed steps and a four-minute client deadline.

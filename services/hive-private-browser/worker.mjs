@@ -8,7 +8,7 @@ const MAX_DAILY=8;
 const MAX_FRAME=1536*1024;
 const MAX_CHANNEL_BYTES=5242880;
 const GITHUB=['github.com','github.githubassets.com','avatars.githubusercontent.com'];
-const OP={status:'GET',open:'POST',frame:'GET',input:'POST',navigate:'POST',resize:'POST',excerpt:'POST','draft-field':'POST','draft-fill':'POST','agent-start':'POST','agent-observe':'POST','agent-follow':'POST','agent-stop':'POST','agent-search':'POST','agent-expand':'POST','agent-review-click':'POST','agent-approve-click':'POST',close:'POST',revoke:'POST'};
+const OP={status:'GET',open:'POST',frame:'GET',input:'POST',navigate:'POST',resize:'POST',excerpt:'POST','draft-field':'POST','draft-fill':'POST','agent-start':'POST','agent-observe':'POST','agent-follow':'POST','agent-stop':'POST','agent-search':'POST','agent-expand':'POST','agent-review-click':'POST','agent-approve-click':'POST','agent-resume-reviewed':'POST','agent-review-fill':'POST',close:'POST',revoke:'POST'};
 import PAYLOAD from './github-runner.py';
 import PUBLIC_DIALER_PROGRAM from './public-egress-proxy.py';
 const PUBLIC_CARRIER='http://hive-public-relay.test';
@@ -323,7 +323,7 @@ export class BrowserLease extends DurableObject{
     const body=await bytes(req.body,1024);if(!body?.length)return reply(400);
     const r=await port.fetch('http://container/'+op,{method:'POST',body,headers:{'content-type':'application/json'},
       redirect:'manual',signal:AbortSignal.timeout(['agent-start','agent-follow','agent-search'].includes(op)?12500:7000)});
-    if(!['agent-observe','agent-review-click'].includes(op)){await r.body?.cancel();return reply([204,400].includes(r.status)?r.status:503);}
+    if(!['agent-observe','agent-review-click','agent-review-fill'].includes(op)){await r.body?.cancel();return reply([204,400].includes(r.status)?r.status:503);}
     if(r.status!==200||r.headers.get('content-type')!=='application/json'){await r.body?.cancel();return reply(r.status===400?400:503);}
     const data=await bytes(r.body,8192);
     return data?new Response(data,{headers:{...HEADERS,'content-type':'application/json'}}):reply(503);

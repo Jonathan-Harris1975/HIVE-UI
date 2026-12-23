@@ -3,7 +3,7 @@ import { decision, observation, runPublicBrowserTask, type Observation, type Bro
 
 const ticket='a'.repeat(48)
 const page: Observation={ticket,source:'https://www.example.com/docs',text:'Public overview',links:[{id:'1',label:'Read the guide'}],
-  controls:[{id:'c1',kind:'expand',label:'Details'},{id:'c2',kind:'click',label:'Show more'}],search:true,remaining:5}
+  controls:[{id:'c1',kind:'expand',label:'Details'},{id:'c2',kind:'click',label:'Show more'}],search:true,remaining:5,reviewed:false}
 const signal=new AbortController().signal
 
 describe('public browser task decisions',()=>{
@@ -55,5 +55,30 @@ describe('public browser task decisions',()=>{
     const stopped=vi.fn<BrowserCommand>(async op=>{if(op==='agent-observe'){c.abort();return page}return null})
     await expect(runPublicBrowserTask({goal:'Find guide',url:page.source,signal:c.signal,command:stopped,progress:()=>{},planner})).rejects.toThrow()
     expect(planner).not.toHaveBeenCalled()
+  })
+})
+
+describe('reviewed handoff continuation',()=>{
+  it('never invokes the model for a signed-in page without owner-reviewed evidence',async()=>{
+    const privatePage={...page,source:'https://www.example.com/account',reviewed:true}
+    const command=vi.fn<BrowserCommand>(async op=>op==='agent-observe'?privatePage:null)
+    const planner=vi.fn()
+    await expect(runPublicBrowserTask({goal:'Review the account draft',url:'',reviewed:true,signal,command,progress:()=>{},planner})).rejects.toThrow()
+    expect(planner).not.toHaveBeenCalled()
+    expect(command.mock.calls.map(c=>c[0])).toEqual(['agent-resume-reviewed','agent-observe'])
+  })
+  it('can resume in the same browser with separately reviewed evidence and an exact approved field',async()=>{
+    const reviewed={...page,source:'https://www.example.com/account',reviewed:true,ownerReviewed:true,
+      text:'Reviewed redacted draft',controls:[{id:'c3',kind:'fill',label:'Draft title'}],remaining:3}
+    const next={...reviewed,text:'Reviewed draft updated',remaining:2}
+    const snapshots=[reviewed,next]
+    const command=vi.fn<BrowserCommand>(async op=>op==='agent-observe'?snapshots.shift():null)
+    const planner=vi.fn().mockResolvedValueOnce({action:'fill',id:'c3',text:'Synthetic title'})
+      .mockResolvedValueOnce({action:'finish',answer:'Draft updated in the fixture.'})
+    const result=await runPublicBrowserTask({goal:'Draft a synthetic title',url:'',reviewed:true,signal,command,progress:()=>{},planner})
+    expect(result.outcome).toBe('finished')
+    expect(command.mock.calls.map(c=>c[0])).toEqual(['agent-resume-reviewed','agent-observe','agent-fill','agent-observe'])
+    expect(command.mock.calls[2]?.[1]).toEqual({id:'c3',ticket,text:'Synthetic title'})
+    expect(()=>observation({...reviewed,text:'Private email john@example.com'})).toThrow()
   })
 })

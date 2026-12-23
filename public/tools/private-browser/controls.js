@@ -27,6 +27,12 @@
   const agentApprovalDetail = document.querySelector('#agent-approval-detail')
   const agentApprove = document.querySelector('#agent-approve-click')
   let pendingApproval = null, approvalTimer
+  const contextReview = document.querySelector('#agent-context-review')
+  const contextText = document.querySelector('#agent-context-text')
+  const contextSource = document.querySelector('#agent-context-source')
+  const contextLabels = document.querySelector('#agent-context-labels')
+  let pendingContext = null, contextTimer
+  let agentReviewed = false
   let agentSupported = false, agentFresh = false, agentRunning = false, agentCancelled = false
   const status = document.querySelector('#status')
   const scope = document.querySelector('#browser-scope')
@@ -202,6 +208,8 @@
     agentCancelled = true
     takeoverTask.hidden = true
     clearAgentApproval()
+    clearAgentContext()
+    agentReviewed=false
     queuedText = null
     endChatLink()
     clearExcerpt()
@@ -369,11 +377,53 @@
     agentApproval.hidden = true
     agentApprovalDetail.textContent = ''
     agentApprove.disabled = false
+    agentApprove.textContent = 'Approve this exact click'
   }
+  function clearAgentContext() {
+    clearTimeout(contextTimer)
+    pendingContext = null
+    contextReview.hidden = true
+    contextText.value = ''
+    contextSource.textContent = ''
+    contextLabels.replaceChildren()
+  }
+  function showAgentContext(channel,rid,value) {
+    clearAgentContext()
+    pendingContext={channel,rid,value}
+    contextText.value=value.text
+    contextSource.textContent='Current page: '+value.source
+    for(const [kind,items] of [['link',value.links],['control',value.controls]]){
+      for(const item of items){
+        const row=document.createElement('label'),box=document.createElement('input')
+        box.type='checkbox';box.checked=true;box.dataset.kind=kind;box.dataset.id=item.id
+        row.append(box,document.createTextNode(' '+item.label))
+        contextLabels.append(row,document.createElement('br'))
+      }
+    }
+    contextReview.hidden=false
+    note('Task paused. Review and redact the page text and selected labels before sharing.')
+    contextTimer=setTimeout(cancelAgent,55000)
+  }
+  document.querySelector('#agent-context-decline').addEventListener('click',cancelAgent)
+  document.querySelector('#agent-context-share').addEventListener('click',()=>{
+    const current=pendingContext
+    if(!current||!active||!agentRunning||!agentReviewed||agentCancelled||current.channel!==actionChannel)return
+    const value=current.value
+    const selected=new Set(Array.from(contextLabels.querySelectorAll('input:checked')).map(box=>box.dataset.id))
+    const text=contextText.value.trim()
+    if(!text||encoder.encode(text).length>4096){note('Enter bounded redacted page text before sharing.');return}
+    // Only reviewed text and the explicitly retained labels leave the viewer.
+    // The Chat side repeats credential/identifier checks before any model call.
+    const reviewed={...value,text,links:value.links.filter(l=>selected.has(l.id)),controls:value.controls.filter(c=>selected.has(c.id)),ownerReviewed:true}
+    clearAgentContext()
+    current.channel.postMessage({type:'agent-result',requestId:current.rid,ok:true,value:reviewed})
+    note('Reviewed context shared with HIVE Chat. You can stop the task at any time.')
+  })
   function cancelAgent() {
     if (!agentRunning) return
     agentCancelled = true
     clearAgentApproval()
+    clearAgentContext()
     actionChannel?.postMessage({type:'agent-stopped'})
     if (!actionBusy) void finishAgent()
     else note('Stopping the task after the current action finishes…')
@@ -389,6 +439,8 @@
     } catch { end('The task could not confirm safe handoff. The browser was closed.'); return }
     finally {
       clearAgentApproval()
+      clearAgentContext()
+      agentReviewed=false
       agentRunning = false
       agentFresh = false
       agentCancelled = false
@@ -401,14 +453,21 @@
   takeoverTask.addEventListener('click',cancelAgent)
   async function handleAgentCommand(channel,data) {
     const op=data.operation, rid=data.requestId
-    if (!/^[a-f0-9-]{36}$/.test(rid || '') || !['agent-start','agent-observe','agent-follow','agent-stop','agent-search','agent-expand','agent-click'].includes(op))return
+    if (!/^[a-f0-9-]{36}$/.test(rid || '') || !['agent-start','agent-observe','agent-follow','agent-stop','agent-search','agent-expand','agent-click','agent-resume-reviewed','agent-fill'].includes(op))return
     const send = payload => channel.postMessage({type:'agent-result',requestId:rid,...payload})
-    if (pendingApproval || !agentSupported || !active || agentCancelled || actionBusy || pending || navigating || sizing || readingExcerpt || proposed) {
+    if (pendingApproval || pendingContext || !agentSupported || !active || agentCancelled || actionBusy || pending || navigating || sizing || readingExcerpt || proposed) {
       send({ok:false});return
     }
-    if (op === 'agent-start') {
+    if (op === 'agent-resume-reviewed') {
+      if (agentRunning || agentFresh) {send({ok:false});return}
+      agentReviewed=true
+      agentRunning=true
+      takeoverTask.hidden=false
+      note('Reviewed-context task started. Each page disclosure requires your approval.')
+    } else if (op === 'agent-start') {
       if (!agentFresh || agentRunning || typeof data.body?.url !== 'string' || !validAddress(data.body.url)) {send({ok:false}); return}
       agentFresh=false
+      agentReviewed=false
       agentRunning=true
       takeoverTask.hidden=false
       note('HIVE Chat is operating this fresh public browser. Stop task to take control.')
@@ -418,7 +477,7 @@
     frames?.abort()
     refreshAddress()
     try {
-      const r = await request(op==='agent-click'?'agent-review-click':op,data.body,AbortSignal.timeout(15500))
+      const r = await request(op==='agent-click'?'agent-review-click':op==='agent-fill'?'agent-review-fill':op,data.body,AbortSignal.timeout(15500))
       if (!active || epoch !== version || channel !== actionChannel) return
       if (r.status === 401) { signInRequired(); return }
       if (agentCancelled) {send({ok:false});return}
@@ -427,18 +486,26 @@
         agentCancelled=true
         return
       }
-      const value = ['agent-observe','agent-click'].includes(op) ? await r.json() : null
+      const value = ['agent-observe','agent-click','agent-fill'].includes(op) ? await r.json() : null
       if (agentCancelled || !active || epoch !== version) {send({ok:false});return}
       if (op === 'agent-observe' && typeof value?.source === 'string') {
         address.value = value.source
         feedback.textContent = 'Opened by HIVE Chat.'
       }
-      if(op==='agent-click'){
+      if(op==='agent-observe'){
+        if(!value || value.reviewed!==agentReviewed || typeof value.text!=='string' || !Array.isArray(value.links) || !Array.isArray(value.controls)){
+          send({ok:false});agentCancelled=true;return
+        }
+        if(agentReviewed){showAgentContext(channel,rid,value);return}
+      }
+      if(op==='agent-click'||op==='agent-fill'){
         if(!value || typeof value.label!=='string' || typeof value.source!=='string' || !/^[a-f0-9]{48}$/.test(value.ticket)) {
           send({ok:false});agentCancelled=true;return
         }
+        if(op==='agent-fill'&&(typeof value.text!=='string'||value.text!==data.body?.text)){send({ok:false});agentCancelled=true;return}
         pendingApproval={channel,rid,ticket:value.ticket}
-        agentApprovalDetail.textContent='Click “'+value.label+'” on '+value.source+'?'
+        agentApprovalDetail.textContent=op==='agent-fill'?'Replace the text in “'+value.label+'” on '+value.source+' with: '+value.text+'?':'Click “'+value.label+'” on '+value.source+'?'
+        agentApprove.textContent=op==='agent-fill'?'Approve this exact insertion':'Approve this exact click'
         agentApproval.hidden=false
         approvalTimer=setTimeout(cancelAgent,55000)
         note('Task paused for your approval.')
@@ -447,6 +514,7 @@
       send({ok:true,value})
       if(op==='agent-stop'){
         agentRunning=false
+        agentReviewed=false
         takeoverTask.hidden=true
         note('Task ended. You can take control of the private browser.')
         queueResize()
@@ -502,7 +570,7 @@
     channel.onmessage = event => {
       if (!active || actionChannel !== channel) return
       const data = event.data
-      if (data?.type === 'request') { channel.postMessage({type:'connected',publicTask:agentSupported && agentFresh}); return }
+      if (data?.type === 'request') { channel.postMessage({type:'connected',publicTask:agentSupported && agentFresh,reviewedTask:agentSupported}); return }
       if (data?.type === 'agent-command') {
         void handleAgentCommand(channel,data)
         return

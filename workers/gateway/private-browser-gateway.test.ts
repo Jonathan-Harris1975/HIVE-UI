@@ -223,7 +223,7 @@ describe('public autonomous browser task gateway',()=>{
   const taskEnv={ HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS:'true', HIVE_PRIVATE_BROWSER_AGENT:'true' }
   const ticket='a'.repeat(48)
   const snapshot={ticket,source:'https://www.example.com/docs',text:'A public guide',links:[{id:'1',label:'Guide'}],
-    controls:[{id:'c1',kind:'expand',label:'Details'},{id:'c2',kind:'click',label:'Show more'}],search:true,remaining:5}
+    controls:[{id:'c1',kind:'expand',label:'Details'},{id:'c2',kind:'click',label:'Show more'}],search:true,remaining:5,reviewed:false}
   it('requires both flags, a signed owner and same-origin requests',async()=>{
     const {env,fetch}=setup()
     const scoped={...env,...taskEnv}

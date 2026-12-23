@@ -56,6 +56,38 @@ class AgentPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):b.agent_approve_click({"ticket":review["ticket"]})
         self.assertEqual(b.agent_steps,2)
 
+    def test_manual_sign_in_handoff_resumes_only_in_reviewed_mode_and_preserves_budget(self):
+        b=fixture()
+        b.agent_start({"url":"https://example.com/docs"})
+        b.end_agent()
+        b.tab=Mock(return_value={"frameTree":{"frame":{"url":"https://example.com/account"}}})
+        with self.assertRaises(ValueError):b.agent_start({"url":"https://example.com/account"})
+        self.assertEqual(b.agent_steps,1)
+        b.agent_resume_reviewed({})
+        self.assertEqual(b.agent_mode,"reviewed")
+        self.assertEqual(b.agent_steps,2)
+        b.end_agent()
+        b.agent_steps=6
+        with self.assertRaises(ValueError):b.agent_resume_reviewed({})
+
+    def test_exact_field_review_and_insert_requires_one_use_token(self):
+        b=fixture();b.agent_mode="reviewed";b.agent_origin="https://example.com";b.agent_steps=2
+        b.agent_ticket=("a"*48,7,"https://example.com/account",time.monotonic()+30,[],[
+            {"id":"c1","index":0,"kind":"fill","label":"Draft title"}],None)
+        b.tab=Mock(side_effect=lambda method,*args: {"frameTree":{"frame":{"url":"https://example.com/account"}}} if method=="Page.getFrameTree" else {"result":{"value":True}})
+        approval=b.agent_review_fill({"ticket":"a"*48,"id":"c1","text":"Synthetic draft"})
+        self.assertEqual(approval["text"],"Synthetic draft")
+        self.assertEqual(b.agent_steps,2)
+        with self.assertRaises(ValueError):b.agent_approve_click({"ticket":"b"*48})
+        with self.assertRaises(ValueError):b.agent_approve_click({"ticket":approval["ticket"]})
+        self.assertEqual(b.agent_steps,2)
+        b.agent_ticket=("a"*48,7,"https://example.com/account",time.monotonic()+30,[],[
+            {"id":"c1","index":0,"kind":"fill","label":"Draft title"}],None)
+        approval=b.agent_review_fill({"ticket":"a"*48,"id":"c1","text":"Synthetic draft"})
+        b.agent_approve_click({"ticket":approval["ticket"]})
+        self.assertEqual(b.agent_steps,3)
+        with self.assertRaises(ValueError):b.agent_approve_click({"ticket":approval["ticket"]})
+
     def test_stop_invalidates_all_live_tickets(self):
         b=fixture()
         b.agent_ticket="synthetic";b.agent_click_ticket="synthetic"

@@ -18,11 +18,12 @@ export interface PrivateBrowserGatewayEnv {
 }
 
 type Operation = 'status' | 'open' | 'frame' | 'input' | 'navigate' | 'resize' | 'excerpt' | 'draft-field' | 'draft-fill' | 'close'
-  | 'agent-start' | 'agent-observe' | 'agent-follow' | 'agent-stop' | 'agent-search' | 'agent-expand' | 'agent-review-click' | 'agent-approve-click'
+  | 'agent-start' | 'agent-observe' | 'agent-follow' | 'agent-stop' | 'agent-search' | 'agent-expand' | 'agent-review-click' | 'agent-approve-click' | 'agent-resume-reviewed' | 'agent-review-fill'
 const methods = {
   status: 'GET', open: 'POST', frame: 'GET', input: 'POST', navigate: 'POST', resize: 'POST', excerpt: 'POST',
   'draft-field': 'POST', 'draft-fill': 'POST', close: 'POST', 'agent-start': 'POST', 'agent-observe': 'POST',
   'agent-follow': 'POST', 'agent-stop': 'POST', 'agent-search': 'POST', 'agent-expand': 'POST', 'agent-review-click': 'POST', 'agent-approve-click': 'POST',
+  'agent-resume-reviewed': 'POST', 'agent-review-fill': 'POST',
 } as const
 
 function securityHeaders(type: string): HeadersInit {
@@ -127,11 +128,15 @@ async function postPayload(request: Request, op: Operation, publicHttps: boolean
   const bytes = await bounded(request.body, 1024)
   if (!bytes?.length) return null
   const value: unknown = JSON.parse(new TextDecoder('utf-8',{ fatal: true }).decode(bytes))
-  if (op === 'agent-observe' || op === 'agent-stop') return publicHttps && plain(value) && exact(value,[]) ? value : null
+  if (op === 'agent-observe' || op === 'agent-stop' || op === 'agent-resume-reviewed') return publicHttps && plain(value) && exact(value,[]) ? value : null
   if (op === 'agent-follow') return publicHttps && plain(value) && exact(value,['ticket','id']) &&
     typeof value.ticket === 'string' && /^[a-f0-9]{48}$/.test(value.ticket) && typeof value.id === 'string' && /^(?:[1-9]|1[0-2])$/.test(value.id) ? value : null
   if (op === 'agent-expand' || op === 'agent-review-click') return publicHttps && plain(value) && exact(value,['ticket','id']) &&
     typeof value.ticket === 'string' && /^[a-f0-9]{48}$/.test(value.ticket) && typeof value.id === 'string' && /^c[1-6]$/.test(value.id) ? value : null
+  if (op === 'agent-review-fill') return publicHttps && plain(value) && exact(value,['ticket','id','text']) &&
+    typeof value.ticket === 'string' && /^[a-f0-9]{48}$/.test(value.ticket) && typeof value.id === 'string' && /^c[1-6]$/.test(value.id) &&
+    typeof value.text === 'string' && encoder.encode(value.text).length <= 600 && !redactedTextIssue(value.text) &&
+    [...value.text].every(char => char.charCodeAt(0)>=32 && char.charCodeAt(0)!==127) ? value : null
   if (op === 'agent-approve-click') return publicHttps && plain(value) && exact(value,['ticket']) &&
     typeof value.ticket === 'string' && /^[a-f0-9]{48}$/.test(value.ticket) ? value : null
   if (op === 'agent-search') return publicHttps && plain(value) && exact(value,['ticket','query']) &&
@@ -173,7 +178,8 @@ function brokerRequest(op: Operation | 'revoke', handle: string, exp: number, pa
   const headers = new Headers({ 'x-hive-workspace-owner': handle, 'x-hive-workspace-expires': String(exp) })
   if (payload) headers.set('content-type','application/json')
   const timeout = op === 'open' ? 43000 : ['navigate','agent-start','agent-follow','agent-search'].includes(op) ? 14000 : op === 'resize' ? 12000
-    : op === 'frame' ? 9000 : ['excerpt','draft-field','draft-fill','agent-observe','agent-stop','agent-expand','agent-review-click','agent-approve-click'].includes(op) ? 13500 : 3500
+    : op === 'frame' ? 9000 : ['excerpt','draft-field','draft-fill','agent-observe','agent-stop','agent-expand',
+      'agent-review-click','agent-approve-click','agent-resume-reviewed','agent-review-fill'].includes(op) ? 13500 : 3500
   return new Request(brokerOrigin + '/' + op, {
     method: op === 'revoke' ? 'POST' : methods[op], headers, body: payload ? JSON.stringify(payload) : undefined,
     redirect: 'manual', signal: AbortSignal.timeout(timeout),
@@ -212,10 +218,10 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
       const data = await bounded(reply.body, 8192)
       if (!data) return failure('browser_agent_observation_invalid',502)
       const value: unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data))
-      if (!plain(value) || !exact(value,['ticket','source','text','links','controls','search','remaining']) ||
+      if (!plain(value) || !exact(value,['ticket','source','text','links','controls','search','remaining','reviewed']) ||
         typeof value.ticket !== 'string' || !/^[a-f0-9]{48}$/.test(value.ticket) ||
         typeof value.source !== 'string' || encoder.encode(value.source).length > 512 ||
-        typeof value.text !== 'string' || redactedTextIssue(value.text) ||
+        typeof value.text !== 'string' || redactedTextIssue(value.text) || typeof value.reviewed !== 'boolean' ||
         !integer(value.remaining,0,5) || !Array.isArray(value.links) || value.links.length > 12 || !Array.isArray(value.controls) || value.controls.length > 6 || typeof value.search !== 'boolean')
         return failure('browser_agent_observation_rejected',400)
       const source = new URL(value.source)
@@ -240,23 +246,25 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
       const controls = []
       for (const control of value.controls) {
         if (!plain(control) || !exact(control,['id','kind','label']) || typeof control.id !== 'string' ||
-          !/^c[1-6]$/.test(control.id) || ids.has(control.id) || (control.kind !== 'expand' && control.kind !== 'click') ||
+          !/^c[1-6]$/.test(control.id) || ids.has(control.id) || !['expand','click','fill'].includes(String(control.kind)) ||
           typeof control.label !== 'string' || encoder.encode(control.label).length > 260 || redactedTextIssue(control.label) || sensitive.test(control.label))
           return failure('browser_agent_observation_rejected',400)
         ids.add(control.id); controls.push({id:control.id,kind:control.kind,label:control.label})
       }
-      return json({ticket:value.ticket,source:source.href,text:value.text,links,controls,search:value.search,remaining:value.remaining},200)
+      return json({ticket:value.ticket,source:source.href,text:value.text,links,controls,search:value.search,remaining:value.remaining,reviewed:value.reviewed},200)
     }
-    if (op === 'agent-review-click' && reply.status === 200 && reply.headers.get('content-type') === 'application/json') {
-      const bytes = await bounded(reply.body,1024)
+    if (['agent-review-click','agent-review-fill'].includes(op) && reply.status === 200 && reply.headers.get('content-type') === 'application/json') {
+      const bytes = await bounded(reply.body,2048)
       if (!bytes) return failure('browser_agent_review_invalid',502)
       const v: unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
-      if (!plain(v) || !exact(v,['ticket','source','label']) || typeof v.ticket !== 'string' || !/^[a-f0-9]{48}$/.test(v.ticket) ||
+      if (!plain(v) || !exact(v,op==='agent-review-fill'?['ticket','source','label','text']:['ticket','source','label']) || typeof v.ticket !== 'string' || !/^[a-f0-9]{48}$/.test(v.ticket) ||
         typeof v.source !== 'string' || encoder.encode(v.source).length > 512 || typeof v.label !== 'string' ||
         encoder.encode(v.label).length > 260 || redactedTextIssue(v.label)) return failure('browser_agent_review_rejected',400)
       const u = new URL(v.source)
       if (u.protocol !== 'https:' || u.username || u.password || u.port || u.hash) return failure('browser_agent_review_rejected',400)
-      return json({ticket:v.ticket,source:u.origin+u.pathname,label:v.label},200)
+      if (op==='agent-review-fill' && (typeof v.text !== 'string' || v.text!==body?.text || redactedTextIssue(v.text)))
+        return failure('browser_agent_review_rejected',400)
+      return json({ticket:v.ticket,source:u.origin+u.pathname,label:v.label,...(op==='agent-review-fill'?{text:v.text}:{})},200)
     }
     if (op === 'draft-field' && reply.status === 200 && reply.headers.get('content-type') === 'application/json') {
       const data = await bounded(reply.body, 512)
