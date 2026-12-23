@@ -118,6 +118,7 @@ test('unconfirmed teardown revokes access but retains the cleanup obligation', a
   assert.equal((await box.exchange(exchange())).status,404);
   assert.equal(await box.prepare('ef'.repeat(24),Date.now()+120000),false);
   assert.equal(f.calls.some(x=>x[0]==='alarm-removed'),false);
+  await assert.rejects(()=>box.alarm(),/teardown unconfirmed/);
   f.container.inspect=async()=>null;
   const revived=new PublicDialerBox(f.ctx,env);
   await f.settle();

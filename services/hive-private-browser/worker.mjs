@@ -213,7 +213,7 @@ export class PublicDialerBox extends DurableObject{
    }
    return result;
  }
- alarm(){return this.stop();}
+ async alarm(){if(!await this.stop())throw new Error('relay teardown unconfirmed');}
 }
 
 export class BrowserLease extends DurableObject{
