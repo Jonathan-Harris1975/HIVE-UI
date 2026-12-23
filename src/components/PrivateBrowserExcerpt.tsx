@@ -45,9 +45,9 @@ export function PrivateBrowserExcerpt({ insert }: { insert: (text: string) => vo
       <p className="mt-1 text-xs text-hive-muted">Nothing has been sent. Add this to your draft, then decide what to ask HIVE.</p>
       <p className="my-2 max-h-28 overflow-auto whitespace-pre-wrap break-words text-sm">{excerpt}</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="min-h-10 rounded-lg bg-cyan-900 px-3 text-sm"
+        <button type="button" className="min-h-11 rounded-hive bg-hive-accent px-3 text-sm font-semibold text-hive-accent-deep disabled:opacity-50"
           onClick={() => { insert(excerpt); setExcerpt('') }}>Add to draft</button>
-        <button type="button" className="min-h-10 rounded-lg border border-hive-border px-3 text-sm"
+        <button type="button" className="min-h-11 rounded-hive border border-hive-border px-3 text-sm hover:bg-hive-surface"
           onClick={() => setExcerpt('')}>Discard excerpt</button>
       </div>
     </section>

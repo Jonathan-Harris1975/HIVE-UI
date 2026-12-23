@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { runPublicBrowserTask, type BrowserCommand, type TaskResult } from '../lib/publicBrowserTask'
+import { StatusBadge } from './StatusBadge'
 import { redactedTextIssue } from '../../shared/redacted-analysis'
 
 type BrowserAction = 'navigate' | 'fill'
@@ -126,10 +127,13 @@ export function PrivateBrowserActions({ suggestion, model }: { suggestion: strin
 
   return (
     <section aria-label="Linked private browser" className="mx-auto mb-2 max-w-4xl rounded-hive border border-hive-border bg-hive-raised p-3">
-      <h2 className="text-sm font-semibold">Linked private browser</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Linked private browser</h2>
+        <StatusBadge status={connected ? 'ready' : 'unknown'} label={connected ? 'Connected' : 'Not connected'} />
+      </div>
       <p role="status" className="mt-1 text-xs text-hive-muted">{notice}</p>
       {connected && !publicTask && !reviewedMode && !taskRunning && reviewedAvailable && (
-        <button type="button" className="mt-2 min-h-10 rounded-lg border border-hive-border px-3 text-sm"
+        <button type="button" className="mt-2 min-h-11 rounded-hive border border-hive-border px-3 text-sm hover:bg-hive-surface"
           onClick={()=>{setReviewedMode(true);setConsent(false)}}>
           Continue with reviewed page context
         </button>
@@ -148,18 +152,19 @@ export function PrivateBrowserActions({ suggestion, model }: { suggestion: strin
           </p>}
           {!reviewedMode && <label className="block text-sm">Starting public HTTPS address
             <input type="url" maxLength={512} value={taskUrl} disabled={taskRunning} onChange={event=>setTaskUrl(event.target.value)}
-              className="mt-1 block w-full rounded-lg border border-hive-border bg-hive-canvas p-2" placeholder="https://www.gov.uk/" />
+              className="mt-1 block w-full rounded-hive border border-hive-border bg-hive-canvas p-2" placeholder="https://www.gov.uk/" />
           </label>}
           <label className="block text-sm">What should HIVE do?
             <textarea maxLength={600} rows={3} value={goal} disabled={taskRunning} onChange={event=>setGoal(event.target.value)}
-              className="mt-1 block w-full rounded-lg border border-hive-border bg-hive-canvas p-2" />
+              className="mt-1 block w-full rounded-hive border border-hive-border bg-hive-canvas p-2" />
           </label>
           <label className="flex gap-2 text-xs">
             <input type="checkbox" disabled={taskRunning} checked={consent} onChange={event=>setConsent(event.target.checked)} />
             {reviewedMode ? "Only share the redacted page context I review and approve separately." : "Allow public page text to be shared with HIVE Chat. No signed-in content."}
           </label>
-          {taskRunning ? <button type="button" className="min-h-10 rounded-lg border border-hive-border px-3 text-sm" onClick={stopTask}>Stop task</button> :
-            <button type="button" className="min-h-10 rounded-lg bg-cyan-900 px-3 text-sm" disabled={!consent || !goal.trim() || (!reviewedMode && !taskUrl.trim())}
+          {taskRunning ? <button type="button" className="min-h-11 rounded-hive border border-hive-border px-3 text-sm hover:bg-hive-surface" onClick={stopTask}>Stop task</button> :
+            <button type="button" className="min-h-11 rounded-hive bg-hive-accent px-3 text-sm font-semibold text-hive-accent-deep disabled:opacity-50"
+              disabled={!consent || !goal.trim() || (!reviewedMode && !taskUrl.trim())}
               onClick={()=>void startPublicTask()}>{reviewedMode ? "Resume reviewed task" : "Run browser task"}</button>}
           {reviewedMode && !taskRunning && <button type="button" className="ml-2 text-xs" onClick={()=>setReviewedMode(false)}>Cancel</button>}
         </div>
@@ -172,22 +177,24 @@ export function PrivateBrowserActions({ suggestion, model }: { suggestion: strin
       {connected && !publicTask && !reviewedMode && !taskRunning && (
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap gap-2">
-            <button type="button" aria-pressed={kind === 'navigate'} className="min-h-10 rounded-lg border border-hive-border px-3 text-sm"
+            <button type="button" aria-pressed={kind === 'navigate'} 
+              className="aria-pressed:border-hive-accent aria-pressed:bg-hive-surface min-h-11 rounded-hive border border-hive-border px-3 text-sm hover:bg-hive-surface"
               onClick={() => { setKind('navigate'); setValue('') }}>Open a page</button>
-            <button type="button" aria-pressed={kind === 'fill'} className="min-h-10 rounded-lg border border-hive-border px-3 text-sm"
+            <button type="button" aria-pressed={kind === 'fill'} 
+              className="aria-pressed:border-hive-accent aria-pressed:bg-hive-surface min-h-11 rounded-hive border border-hive-border px-3 text-sm hover:bg-hive-surface"
               onClick={() => { setKind('fill'); setValue('') }}>Fill a text field</button>
           </div>
           <label className="block text-sm">
             {kind === 'navigate' ? 'Public HTTPS address' : 'Public or redacted draft text'}
             <textarea value={value} maxLength={600} rows={2} onChange={event => setValue(event.target.value)}
-              className="mt-1 block w-full rounded-lg border border-hive-border bg-hive-canvas p-2" />
+              className="mt-1 block w-full rounded-hive border border-hive-border bg-hive-canvas p-2" />
           </label>
           <div className="flex flex-wrap gap-2">
             {kind === 'fill' && suggestion && (
-              <button type="button" className="min-h-10 rounded-lg border border-hive-border px-3 text-sm"
+              <button type="button" className="min-h-11 rounded-hive border border-hive-border px-3 text-sm hover:bg-hive-surface"
                 onClick={() => setValue(suggestion.slice(0,600))}>Use latest Chat reply</button>
             )}
-            <button type="button" className="min-h-10 rounded-lg bg-cyan-900 px-3 text-sm" disabled={!value.trim()}
+            <button type="button" className="min-h-11 rounded-hive bg-hive-accent px-3 text-sm font-semibold text-hive-accent-deep disabled:opacity-50" disabled={!value.trim()}
               onClick={propose}>Propose in browser</button>
           </div>
         </div>
