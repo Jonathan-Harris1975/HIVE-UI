@@ -8,6 +8,7 @@ preview_urls = false
 BROWSER_ENABLED = "off"
 BROWSER_RELEASE_TEST = "off"
 BROWSER_PUBLIC_HTTPS = "off"
+BROWSER_AGENT_ENABLED = "off"
 
 [observability]
 enabled = false

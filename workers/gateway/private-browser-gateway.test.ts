@@ -218,3 +218,58 @@ describe('private browser HIVE owner gateway', () => {
     expect(fetch.mock.calls[0][0].headers.get('x-hive-workspace-expires')).toBe('500')
   })
 })
+
+describe('public autonomous browser task gateway',()=>{
+  const taskEnv={ HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS:'true', HIVE_PRIVATE_BROWSER_AGENT:'true' }
+  const ticket='a'.repeat(48)
+  const snapshot={ticket,source:'https://www.example.com/docs',text:'A public guide',links:[{id:'1',label:'Guide'}],
+    controls:[{id:'c1',kind:'expand',label:'Details'},{id:'c2',kind:'click',label:'Show more'}],search:true,remaining:5,reviewed:false}
+  it('requires both flags, a signed owner and same-origin requests',async()=>{
+    const {env,fetch}=setup()
+    const scoped={...env,...taskEnv}
+    expect((await privateBrowserGateway(request('agent-observe',{}),env,owner,secret)).status).toBe(503)
+    expect((await privateBrowserGateway(request('agent-observe',{}),scoped,null,secret)).status).toBe(401)
+    expect((await privateBrowserGateway(request('agent-observe',{}, {origin:'https://evil.example'}),scoped,owner,secret)).status).toBe(403)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+  it('advertises only the exact runtime contract and preserves other capabilities',async()=>{
+    const {env}=setup(()=>new Response(null,{status:204,headers:{'x-hive-browser-scope':'public-https','x-hive-browser-agent':'public-task-v1'}}))
+    expect(await (await privateBrowserGateway(request('status'),{...env,...taskEnv},owner,secret)).json()).toEqual({available:true,public_https:true,public_task_agent:true})
+    expect(await (await privateBrowserGateway(request('status'),{...env,HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS:'true'},owner,secret)).json()).toEqual({available:true,public_https:true})
+  })
+  it('only forwards scoped start, opaque handles, bounded search and exact owner approval',async()=>{
+    const {env,fetch}=setup()
+    const scoped={...env,...taskEnv}
+    for(const [op,payload] of [
+      ['agent-start',{url:'https://127.0.0.1/'}],
+      ['agent-start',{url:'https://example.com/?token=sensitive'}],
+      ['agent-follow',{ticket,id:'1',url:'https://other.example.com'}],
+      ['agent-expand',{ticket,id:'1'}],
+      ['agent-search',{ticket,query:'private@example.com'}],
+      ['agent-review-click',{ticket,id:'1'}],
+      ['agent-approve-click',{ticket,script:'doSomething'}],
+      ['agent-approve-click',{ticket:'not-a-ticket'}],
+    ] as const)expect((await privateBrowserGateway(request(op,payload),scoped,owner,secret)).status).toBe(400)
+    expect(fetch).not.toHaveBeenCalled()
+    expect((await privateBrowserGateway(request('agent-follow',{ticket,id:'1'}),scoped,owner,secret)).status).toBe(200)
+    expect((await privateBrowserGateway(request('agent-search',{ticket,query:'public guide'}),scoped,owner,secret)).status).toBe(200)
+    expect((await privateBrowserGateway(request('agent-approve-click',{ticket}),scoped,owner,secret)).status).toBe(200)
+  })
+  it('allows only a bounded redacted observation, never secrets or arbitrary runtime fields',async()=>{
+    const issue=async(payload:unknown)=>{
+      const {env}=setup(()=>new Response(JSON.stringify(payload),{status:200,headers:{'content-type':'application/json'}}))
+      return privateBrowserGateway(request('agent-observe',{}),{...env,...taskEnv},owner,secret)
+    }
+    const accepted=await issue(snapshot)
+    expect(accepted.status).toBe(200)
+    expect(await accepted.json()).toEqual(snapshot)
+    for(const value of [
+      {...snapshot,text:'password: actualSecret1234'},
+      {...snapshot,text:'private@example.com'},
+      {...snapshot,links:[{id:'1',label:'Guide',href:'https://example.com/private'}]},
+      {...snapshot,controls:[{id:'c1',kind:'submit',label:'Payment'}]},
+      {...snapshot,source:'https://example.com/?secret=test'},
+      {...snapshot,cookies:'synthetic'}
+    ])expect((await issue(value)).status).toBe(400)
+  })
+})

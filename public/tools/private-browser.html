@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gux6Cyl0lwTgBV4WM02EHrS/Qli6RHVj+KaNjG9BfXQ='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ftfHJqzyVs9yUHI/5iNSzUP0t9Ir7MP85iOOPBhjkB8='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
   <title>Private browser · HIVE</title>
   <link rel="stylesheet" href="/tools/private-browser/viewer.css">
-  <script src="/tools/private-browser/controls.js" integrity="sha256-gux6Cyl0lwTgBV4WM02EHrS/Qli6RHVj+KaNjG9BfXQ=" defer></script>
+  <script src="/tools/private-browser/controls.js" integrity="sha256-ftfHJqzyVs9yUHI/5iNSzUP0t9Ir7MP85iOOPBhjkB8=" defer></script>
 </head>
 <body>
 <header class="hive-header">
@@ -31,6 +31,7 @@
     <div class="address-actions">
       <button id="navigate" type="submit" disabled>Go in private browser</button>
       <button id="save" type="button" disabled>Save URL</button>
+      <button id="start-task" type="button" hidden>Start an autonomous browser task</button>
       <a id="device-link" target="_blank" rel="noopener noreferrer" hidden>Open on this device</a>
     </div>
   </form>
@@ -42,12 +43,34 @@
       <button id="actual-size" type="button" aria-pressed="false" aria-controls="viewport">Actual size</button>
       <button id="link-action-chat" type="button" hidden>Link Chat</button>
       <button id="pick-excerpt" type="button" aria-pressed="false" hidden>Pick text for Chat</button>
+      <button id="takeover-task" type="button" hidden>Stop task and take control</button>
       <button id="close" type="button">Close private browser</button>
     </div>
     <p id="zoom-hint" class="zoom-hint" hidden>Swipe or scroll within the frame to pan across the wider page.</p>
     <div id="viewport" class="viewport" role="region" aria-label="Browser viewport" tabindex="0">
       <img id="screen" alt="Remote browser screen. Tap a field on the remote page before typing." width="1024" height="768" draggable="false">
     </div>
+    <section id="agent-context-review" class="excerpt-review" aria-labelledby="agent-context-title" hidden>
+      <h2 id="agent-context-title">Review redacted page context</h2>
+      <p id="agent-context-source"></p>
+      <p>Signed-in pages are not automatically sent to the model. Remove all private details, credentials, proprietary information and identifying data. Review each selected label. Your normal Chat provider may retain what you share.</p>
+      <label for="agent-context-text">Redacted page text to share</label>
+      <textarea id="agent-context-text" rows="6" maxlength="1300" spellcheck="false" autocomplete="off"></textarea>
+      <div id="agent-context-labels"></div>
+      <div class="row">
+        <button id="agent-context-share" type="button">Approve this reviewed context</button>
+        <button id="agent-context-decline" type="button">Decline and take control</button>
+      </div>
+    </section>
+    <section id="agent-approval" class="excerpt-review" aria-labelledby="agent-approval-title" hidden>
+      <h2 id="agent-approval-title">Review a browser task action</h2>
+      <p id="agent-approval-detail"></p>
+      <p>This action may change the page or save information. Check the visible browser and exact action before approving. Fields are not submitted automatically.</p>
+      <div class="row">
+        <button id="agent-approve-click" type="button">Approve this exact click</button>
+        <button id="agent-decline-click" type="button">Decline and take control</button>
+      </div>
+    </section>
     <section id="action-review" class="excerpt-review" aria-labelledby="action-title" hidden>
       <h2 id="action-title">Review a Chat browser action</h2>
       <p id="action-detail"></p>

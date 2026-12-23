@@ -17,7 +17,7 @@ import socketserver
 import urllib.request
 import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote, urlencode
 
 DEVICE = """import fcntl,os,sys
 originals=tuple(map(int,sys.argv[1:3]))
@@ -43,6 +43,13 @@ class Browser:
         self.seq = 0
         self.session = None
         self.fill_ticket = None
+        self.agent_mode = "fresh"
+        self.agent_origin = None
+        self.agent_ticket = None
+        self.agent_click_ticket = None
+        self.agent_search_url = None
+        self.agent_steps = 0
+        self.agent_visited = set()
         self.viewport = DEFAULT_VIEWPORT
         self.phase = "browser-native-start"
         exe = "/usr/lib/chromium/chromium"
@@ -150,7 +157,8 @@ class Browser:
         if (w,h)!=self.viewport:
             self.set_viewport(w,h)
 
-    def navigate(self, data):
+    def navigate(self, data, agent=False):
+        if not agent:self.end_agent()
         if type(data) is not dict or set(data) != {"url"} or type(data["url"]) is not str:
             raise ValueError("destination")
         raw=data["url"]
@@ -180,6 +188,7 @@ class Browser:
         raise ValueError("unconfirmed navigation")
 
     def text_field(self):
+        self.end_agent()
         self.fill_ticket=None
         top=self.tab("Page.getFrameTree")["frameTree"]["frame"]["id"]
         context=self.tab("Page.createIsolatedWorld",{"frameId":top,"worldName":"HIVE approved text"})["executionContextId"]
@@ -232,6 +241,7 @@ class Browser:
             raise ValueError("Field changed")
 
     def excerpt(self,data):
+        self.end_agent()
         if not PUBLIC or type(data) is not dict or set(data)!={"x","y"}:
             raise ValueError("excerpt")
         x,y=data["x"],data["y"]
@@ -254,6 +264,7 @@ class Browser:
         return value
 
     def input(self, data):
+        self.end_agent()
         if type(data) is not dict:
             raise ValueError("input")
         k=data.get("kind")
@@ -272,6 +283,301 @@ class Browser:
                 self.tab("Input.dispatchKeyEvent",{"type":action,"key":key,"code":key,"windowsVirtualKeyCode":KEYS[key]})
         else:
             raise ValueError("input")
+    def end_agent(self):
+        self.agent_mode = "manual"
+        self.agent_ticket = None
+        self.agent_click_ticket = None
+
+    @staticmethod
+    def public_agent_url(raw, origin=None, search_url=None, reviewed=False):
+        # Only explicit public document URLs, never a query, fragment, account
+        # or action URL. Browser network policy independently pins public IPs.
+        if type(raw) is not str or len(raw.encode()) > 512 or re.search(r"[\s\\]",raw):
+            raise ValueError("agent destination")
+        u=urlsplit(raw)
+        if u.scheme!="https" or not u.hostname or not valid(u.hostname) or u.username or u.password or u.port not in (None,443) or (u.query and raw!=search_url) or u.fragment:
+            raise ValueError("agent destination")
+        base="https://"+u.hostname
+        if u.hostname.split(".")[0] in ("login","signin","auth","sso","checkout","payment") or (not reviewed and u.hostname.split(".")[0] in ("accounts","admin")):
+            raise ValueError("restricted destination")
+        if origin is not None and origin != base:
+            raise ValueError("agent scope")
+        path=unquote(u.path).lower()
+        private="admin|account|profile|dashboard|settings|edit|" if not reviewed else ""
+        if "%" in path or re.search(r"(?:^|[/._-])("+private+r"login|log-in|signin|sign-in|signup|sign-up|auth|oauth|sso|logout|log-out|register|checkout|cart|basket|payment|pay|delete|remove|unsubscribe|confirm|approve|accept|reject|submit|create|update|download|export|upload|api|token|secret|reset|password|action|execute|withdraw|transfer|publish|send|order)(?:$|[/._-])",path):
+            raise ValueError("restricted destination")
+        return base
+
+    def agent_start(self,data):
+        if not PUBLIC or self.agent_mode!="fresh" or type(data) is not dict or set(data)!={"url"}:
+            raise ValueError("start a fresh browser")
+        self.agent_origin=self.public_agent_url(data["url"])
+        self.agent_mode="running"
+        try:
+            self.navigate(data,agent=True)
+            self.agent_steps=1
+        except Exception:
+            self.end_agent()
+            raise
+
+    def agent_resume_reviewed(self,data):
+        if not PUBLIC or self.agent_mode not in ("manual","fresh") or self.agent_steps>=6 or type(data) is not dict or data:
+            raise ValueError("reviewed task unavailable")
+        frame=self.tab("Page.getFrameTree")["frameTree"]["frame"]
+        current=frame.get("url","")
+        if frame.get("unreachableUrl"):raise ValueError("page unavailable")
+        self.agent_origin=self.public_agent_url(current,reviewed=True)
+        self.agent_mode="reviewed"
+        self.agent_ticket=None
+        self.agent_click_ticket=None
+        self.agent_search_url=None
+        self.agent_visited=set()
+        self.agent_steps+=1
+
+    def agent_scope(self,raw):
+        return self.public_agent_url(raw,self.agent_origin,self.agent_search_url,reviewed=self.agent_mode=="reviewed")
+
+    def agent_observe(self):
+        if self.agent_mode not in ("running","reviewed"):raise ValueError("agent not active")
+        tree=self.tab("Page.getFrameTree")["frameTree"]["frame"]
+        current=tree.get("url","")
+        if tree.get("unreachableUrl"):raise ValueError("page unavailable")
+        try:self.agent_scope(current)
+        except ValueError:
+            self.end_agent()
+            raise
+        # Allow a bounded initial document load without retrying navigation.
+        ready_until=time.monotonic()+2.2
+        while time.monotonic()<ready_until:
+            try:
+                readiness=self.tab("Runtime.evaluate",{"expression":"document.readyState","returnByValue":True})
+                if readiness.get("result",{}).get("value") in ("interactive","complete"):break
+            except (RuntimeError,KeyError):pass
+            time.sleep(.1)
+        tree=self.tab("Page.getFrameTree")["frameTree"]["frame"]
+        if tree.get("url")!=current or tree.get("unreachableUrl"):
+            self.end_agent()
+            raise ValueError("page changed")
+        # Isolated world, no values, cookies, scripts, storage, forms, frames or
+        # hidden text. The actual link handles never enter the model context.
+        js=r"""(()=>{
+          const vis=e=>e&&e.isConnected&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible"&&getComputedStyle(e).display!=="none"&&!e.closest('[hidden],[aria-hidden="true"]');
+          if(document.readyState==="loading"||document.querySelector('input[type=password],input[autocomplete="one-time-code"],input[autocomplete^="cc-"],[contenteditable=true]'))return null;
+          const bad=/password|passcode|sign.in|log.in|verification code|captcha|verify (you are|that you)|checkout|payment|account settings|private dashboard|confidential/i;
+          const root=document.querySelector('main,article,[role=main]')||document.body;
+          if(!root||(!HIVE_REVIEWED&&bad.test(document.title))||/password|passcode|sign.in|log.in|verification code|captcha|checkout|payment|confidential/i.test(document.title)||/verify (you are|that you)|security check|unusual traffic|human verification|captcha/i.test((root.innerText||'').slice(0,1000)))return null;
+          const guard='form,input,textarea,select,button,[contenteditable],[role=button],[role=textbox],script,style,nav,footer';
+          const text=Array.from(root.querySelectorAll('h1,h2,h3,h4,p,li,blockquote')).filter(e=>vis(e)&&!e.closest(guard)&&!e.querySelector(guard)).slice(0,50).map(e=>e.innerText.trim()).filter(Boolean).join('\n').slice(0,1300);
+          const links=[]; const nodes=[];
+          for(const a of root.querySelectorAll('a[href]')){
+            if(!vis(a)||a.closest(guard)||a.hasAttribute('download')||a.getAttribute('role')==='button'||a.hasAttribute('onclick'))continue;
+            const u=new URL(a.href,location.href); const label=(a.innerText||a.getAttribute('aria-label')||'').trim().replace(/\s+/g,' ').slice(0,65);
+            if(u.origin!==location.origin||u.search||u.hash||u.href===location.href||!label||bad.test(label))continue;
+            if(!links.some(l=>l.href===u.href)){nodes.push(a);links.push({href:u.href,label});}
+            if(links.length===12)break;
+          }
+          const href=location.href;
+          globalThis.hiveAgentLink=(n,expected)=>location.href===href&&vis(nodes[n])&&nodes[n].href===expected&&!nodes[n].hasAttribute('onclick')&&!nodes[n].hasAttribute('download')&&nodes[n].getAttribute('role')!=='button'&&nodes[n].innerText.trim().length>0;
+          return {href,text,links};
+        })()"""
+        js=js.replace("HIVE_REVIEWED","true" if self.agent_mode=="reviewed" else "false")
+        world=self.tab("Page.createIsolatedWorld",{"frameId":tree["id"],"worldName":"HIVE public task"})["executionContextId"]
+        res=self.tab("Runtime.evaluate",{"expression":js,"contextId":world,"returnByValue":True})
+        val=res.get("result",{}).get("value") if not res.get("exceptionDetails") else None
+        if type(val) is not dict or val.get("href")!=current or type(val.get("text")) is not str or type(val.get("links")) is not list:
+            self.end_agent()
+            raise ValueError("owner handoff required")
+        # Separate evaluation keeps DevTools requests bounded. Only native
+        # disclosure controls and obvious public GET search forms qualify
+        # automatically. Ordinary buttons require a distinct owner click.
+        controls_js=r"""(()=>{
+          const vis=e=>e&&e.isConnected&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible"&&!e.closest('[hidden],[aria-hidden="true"]');
+          const name=e=>(Array.from(e.labels||[]).map(n=>n.innerText).join(' ')||e.innerText||e.getAttribute('aria-label')||e.placeholder||e.name||'').trim().replace(/\s+/g,' ').slice(0,65);
+          const field=e=>e&&(e instanceof HTMLTextAreaElement||(e instanceof HTMLInputElement&&['text','search'].includes(e.type)))&&!e.disabled&&!e.readOnly&&['','off'].includes(e.autocomplete.toLowerCase())&&!/email|e-mail|username|user.name|password|passcode|\bpin\b|otp|one.time|mfa|2fa|verification|credential|secret|token|card|bank|payment|account|security|phone|address|full.name|first.name|last.name/i.test([e.id,e.name,name(e),e.placeholder].join(' '));
+          const risk=/sign.in|log.in|password|passcode|captcha|verify|accept|agree|reject|buy|order|pay|purchase|transfer|delete|remove|send|post|publish|confirm|approve|submit|register|subscribe|unsubscribe|upload|download|save|account|security|credential|token/i;
+          const root=document.querySelector('main,article,[role=main]')||document.body;
+          if(!root||document.querySelector('input[type=password],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]'))return null;
+          const href=location.href,nodes=[],out=[];
+          for(const e of root.querySelectorAll('details:not([open]) > summary,button[type=button],button:not([type]),input[type=text],input:not([type]),textarea')){
+            const label=name(e);const expand=e.tagName==='SUMMARY'&&e.parentElement.tagName==='DETAILS',fill=field(e);
+            if(!vis(e)||!label||risk.test(label)||(!fill&&(e.closest('form')||(!expand&&(e.disabled||e.form)))))continue;
+            if(!expand&&!fill&&e.tagName!=='BUTTON')continue;
+            nodes.push(e);out.push({label,kind:expand?'expand':fill?'fill':'click'});
+            if(out.length===6)break;
+          }
+          globalThis.hiveAgentControl=(n,label,kind,execute,text)=>{
+            const e=nodes[n];
+            if(location.href!==href||!vis(e)||name(e)!==label||risk.test(label)||(kind!=='fill'&&e.closest('form')))return false;
+            if(kind==='expand'){
+              if(e.tagName!=='SUMMARY'||e.parentElement.tagName!=='DETAILS'||e.parentElement.open)return false;
+              if(execute)e.parentElement.open=true;
+            }else if(kind==='fill'){
+              if(!field(e)||typeof text!=='string'||(e.maxLength>=0&&text.length>e.maxLength))return false;
+              if(!execute)e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+              const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+              if(!hit||!e.contains(hit))return false;
+              if(execute){e.focus();e.setRangeText(text,0,e.value.length,'end');e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));}
+            }else{
+              if(e.tagName!=='BUTTON'||e.disabled||e.form)return false;
+              if(!execute)e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+              const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);
+              if(!hit||!e.contains(hit))return false;
+              if(execute)e.click();
+            }
+            return true;
+          };
+          return {href,controls:out};
+        })()"""
+        control_result=self.tab("Runtime.evaluate",{"expression":controls_js,"contextId":world,"returnByValue":True})
+        cval=control_result.get("result",{}).get("value") if not control_result.get("exceptionDetails") else None
+        if type(cval) is not dict or cval.get("href")!=current:
+            self.end_agent()
+            raise ValueError("owner handoff required")
+        controls=[]
+        for index,item in enumerate(cval.get("controls",[])[:6]):
+            if type(item) is dict and item.get("kind") in ("click","expand","fill") and type(item.get("label")) is str:
+                controls.append({"id":"c"+str(index+1),"index":index,"kind":item["kind"],"label":item["label"]})
+        search_js=r"""(()=>{
+          const href=location.href;
+          const vis=e=>e&&e.isConnected&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible"&&!e.closest('[hidden],[aria-hidden="true"]');
+          const searchForms=Array.from(document.querySelectorAll('form')).filter(f=>f.method.toLowerCase()==='get'&&(f.getAttribute('role')==='search'||f.querySelector('input[type=search]')));
+          let search=null,searchField=null;
+          for(const f of searchForms){
+            const fields=Array.from(f.elements).filter(e=>e.name&&!e.disabled&&e.tagName!=='BUTTON'&&e.type!=='submit');
+            if(fields.length!==1)continue;
+            const e=fields[0],u=new URL(f.action,location.href);
+            if(!vis(e)||!['text','search'].includes(e.type)||!/^(q|query|search|keywords|keyword|term|searchTerm)$/.test(e.name)||u.origin!==location.origin||u.search||u.hash||!/(^|\/)search(?:[/-]|$)/i.test(u.pathname))continue;
+            search={action:u.href,name:e.name};searchField=e;break;
+          }
+          globalThis.hiveAgentSearch=(action,field)=>location.href===href&&vis(searchField)&&searchField.form.method==='get'&&searchField.form.action===action&&searchField.name===field;
+          return {href,search};
+        })()"""
+        search_result=self.tab("Runtime.evaluate",{"expression":search_js,"contextId":world,"returnByValue":True})
+        sval=search_result.get("result",{}).get("value") if not search_result.get("exceptionDetails") else None
+        search=sval.get("search") if type(sval) is dict and sval.get("href")==current else None
+        if type(search) is dict:
+            try:self.agent_scope(search["action"])
+            except (ValueError,KeyError,TypeError):search=None
+        else:search=None
+        links=[]
+        for index,link in enumerate(val["links"][:12]):
+            try:
+                target=link["href"]
+                self.agent_scope(target)
+                label=link["label"]
+                if target in self.agent_visited or not isinstance(label,str) or not label.strip():continue
+                links.append({"id":str(index+1),"label":label,"target":target,"index":index})
+            except (ValueError,TypeError,KeyError):continue
+        text=val["text"]
+        if self.agent_mode=="reviewed":
+            def mask(value):
+                value=re.sub(r"(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}","[redacted email]",value)
+                value=re.sub(r"(?i)https?://[^\s]+","[redacted address]",value)
+                value=re.sub(r"(?i)\b(?:password|passcode|token|secret|private key|verification code|client secret|authorization|cookie|api key)\b[^\n]*","[redacted sensitive line]",value)
+                value=re.sub(r"(?<!\w)(?:\+?\d[\d .()-]{7,}\d)(?!\w)","[redacted number]",value)
+                return value
+            text=mask(text)
+            links=[l for l in links if mask(l["label"])==l["label"]]
+            controls=[c for c in controls if mask(c["label"])==c["label"]]
+        self.agent_visited.add(current)
+        ticket=secrets.token_hex(24)
+        self.agent_ticket=(ticket,world,current,time.monotonic()+90,links,controls,search)
+        return {"ticket":ticket,"source":current,"text":text,"reviewed":self.agent_mode=="reviewed","links":[{"id":l["id"],"label":l["label"]} for l in links],"controls":[{"id":c["id"],"kind":c["kind"],"label":c["label"]} for c in controls],"search":bool(search),"remaining":max(0,6-self.agent_steps)}
+
+    def agent_follow(self,data):
+        prior=self.agent_ticket
+        self.agent_ticket=None
+        if self.agent_mode not in ("running","reviewed") or not prior or self.agent_steps>=6 or type(data) is not dict or set(data)!={"ticket","id"}:
+            raise ValueError("agent step unavailable")
+        ticket,world,current,deadline,links,_,_=prior
+        if type(data["ticket"]) is not str or not secrets.compare_digest(data["ticket"],ticket) or time.monotonic()>=deadline:raise ValueError("stale observation")
+        chosen=next((link for link in links if link["id"]==data["id"]),None)
+        if not chosen or chosen["target"] in self.agent_visited or self.tab("Page.getFrameTree")["frameTree"]["frame"].get("url")!=current:
+            raise ValueError("stale link")
+        self.agent_scope(chosen["target"])
+        expr="typeof globalThis.hiveAgentLink==='function' && globalThis.hiveAgentLink("+json.dumps(chosen["index"])+","+json.dumps(chosen["target"])+")"
+        result=self.tab("Runtime.evaluate",{"expression":expr,"contextId":world,"returnByValue":True})
+        if result.get("result",{}).get("value") is not True or result.get("exceptionDetails"):
+            raise ValueError("stale link")
+        try:
+            self.navigate({"url":chosen["target"]},agent=True)
+            self.agent_steps+=1
+        except Exception:
+            self.end_agent()
+            raise
+
+    def agent_context(self,data,fields):
+        prior=self.agent_ticket
+        self.agent_ticket=None
+        if self.agent_mode not in ("running","reviewed") or not prior or self.agent_steps>=6 or type(data) is not dict or set(data)!=set(fields):
+            raise ValueError("agent step unavailable")
+        ticket,world,current,deadline,links,controls,search=prior
+        if type(data["ticket"]) is not str or not secrets.compare_digest(data["ticket"],ticket) or time.monotonic()>=deadline or self.tab("Page.getFrameTree")["frameTree"]["frame"].get("url")!=current:
+            raise ValueError("stale observation")
+        self.agent_scope(current)
+        return world,current,controls,search
+
+    def agent_search(self,data):
+        world,current,_,search=self.agent_context(data,("ticket","query"))
+        query=data["query"]
+        if not search or type(query) is not str or not query.strip() or len(query.encode())>160 or re.search(r"[\x00-\x1f\x7f@]",query):
+            raise ValueError("search denied")
+        expr="typeof globalThis.hiveAgentSearch==='function' && globalThis.hiveAgentSearch("+json.dumps(search["action"])+","+json.dumps(search["name"])+")"
+        result=self.tab("Runtime.evaluate",{"expression":expr,"contextId":world,"returnByValue":True})
+        if result.get("result",{}).get("value") is not True or result.get("exceptionDetails"):raise ValueError("search changed")
+        dest=search["action"]+"?"+urlencode({search["name"]:query})
+        if dest in self.agent_visited:raise ValueError("search already visited")
+        self.agent_search_url=dest
+        self.agent_scope(dest)
+        self.navigate({"url":dest},agent=True)
+        self.agent_steps+=1
+
+    def control_checked(self,world,control,execute,text=None):
+        expr="typeof globalThis.hiveAgentControl==='function' && globalThis.hiveAgentControl("+json.dumps(control["index"])+","+json.dumps(control["label"])+","+json.dumps(control["kind"])+","+json.dumps(execute)+","+json.dumps(text)+")"
+        result=self.tab("Runtime.evaluate",{"expression":expr,"contextId":world,"returnByValue":True})
+        if result.get("result",{}).get("value") is not True or result.get("exceptionDetails"):raise ValueError("control changed")
+
+    def agent_expand(self,data):
+        world,_,controls,_=self.agent_context(data,("ticket","id"))
+        control=next((c for c in controls if c["id"]==data["id"] and c["kind"]=="expand"),None)
+        if not control:raise ValueError("not a disclosure control")
+        self.control_checked(world,control,True)
+        self.agent_steps+=1
+
+    def agent_review_click(self,data):
+        self.agent_click_ticket=None
+        world,current,controls,_=self.agent_context(data,("ticket","id"))
+        control=next((c for c in controls if c["id"]==data["id"] and c["kind"]=="click"),None)
+        if not control:raise ValueError("not a click control")
+        self.control_checked(world,control,False)
+        token=secrets.token_hex(24)
+        self.agent_click_ticket=(token,world,current,control,time.monotonic()+60,None)
+        return {"ticket":token,"source":current,"label":control["label"]}
+
+    def agent_review_fill(self,data):
+        self.agent_click_ticket=None
+        world,current,controls,_=self.agent_context(data,("ticket","id","text"))
+        control=next((c for c in controls if c["id"]==data["id"] and c["kind"]=="fill"),None)
+        text=data["text"]
+        if not control or type(text) is not str or not text.strip() or len(text.encode())>600 or re.search(r"[\x00-\x1f\x7f]",text):
+            raise ValueError("not an eligible field")
+        self.control_checked(world,control,False,text)
+        token=secrets.token_hex(24)
+        self.agent_click_ticket=(token,world,current,control,time.monotonic()+60,text)
+        return {"ticket":token,"source":current,"label":control["label"],"text":text}
+
+    def agent_approve_click(self,data):
+        prior=self.agent_click_ticket
+        self.agent_click_ticket=None
+        if self.agent_mode not in ("running","reviewed") or not prior or not isinstance(data,dict) or set(data)!={"ticket"}:
+            raise ValueError("approval missing")
+        token,world,current,control,expires,text=prior
+        if type(data["ticket"]) is not str or not secrets.compare_digest(data["ticket"],token) or time.monotonic()>=expires or self.tab("Page.getFrameTree")["frameTree"]["frame"].get("url")!=current:
+            raise ValueError("approval stale")
+        self.agent_scope(current)
+        self.control_checked(world,control,True,text)
+        self.agent_steps+=1
+
     def frame(self):
         capture={"format":"png","captureBeyondViewport":False,"optimizeForSpeed":True}
         png=base64.b64decode(self.tab("Page.captureScreenshot",capture)["data"],validate=True)
@@ -470,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404)
     def do_POST(self):
         if not self.server.ready:self.reply(503);return
-        if self.path not in ("/input","/navigate","/resize","/excerpt","/draft-field","/draft-fill"):
+        if self.path not in ("/input","/navigate","/resize","/excerpt","/draft-field","/draft-fill","/agent-start","/agent-observe","/agent-follow","/agent-stop","/agent-search","/agent-expand","/agent-review-click","/agent-approve-click","/agent-resume-reviewed","/agent-review-fill"):
             self.reply(404)
             return
         try:
@@ -478,6 +784,48 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Content-Type")!="application/json" or not re.fullmatch(r"[1-9]\d{0,3}",raw) or int(raw)>1024:
                 raise ValueError("length")
             data=json.loads(self.rfile.read(int(raw)))
+            if self.path=="/agent-resume-reviewed":
+                self.server.browser.agent_resume_reviewed(data)
+                self.reply(204)
+                return
+            if self.path=="/agent-start":
+                self.server.browser.agent_start(data)
+                self.reply(204)
+                return
+            if self.path=="/agent-observe":
+                if not PUBLIC or type(data) is not dict or data:raise ValueError("payload")
+                snapshot=self.server.browser.agent_observe()
+                self.reply(200,json.dumps(snapshot,ensure_ascii=False).encode(),"application/json")
+                return
+            if self.path=="/agent-follow":
+                self.server.browser.agent_follow(data)
+                self.reply(204)
+                return
+            if self.path=="/agent-search":
+                self.server.browser.agent_search(data)
+                self.reply(204)
+                return
+            if self.path=="/agent-expand":
+                self.server.browser.agent_expand(data)
+                self.reply(204)
+                return
+            if self.path=="/agent-review-fill":
+                target=self.server.browser.agent_review_fill(data)
+                self.reply(200,json.dumps(target,ensure_ascii=False).encode(),"application/json")
+                return
+            if self.path=="/agent-review-click":
+                target=self.server.browser.agent_review_click(data)
+                self.reply(200,json.dumps(target,ensure_ascii=False).encode(),"application/json")
+                return
+            if self.path=="/agent-approve-click":
+                self.server.browser.agent_approve_click(data)
+                self.reply(204)
+                return
+            if self.path=="/agent-stop":
+                if not PUBLIC or type(data) is not dict or data:raise ValueError("payload")
+                self.server.browser.end_agent()
+                self.reply(204)
+                return
             if self.path=="/draft-field":
                 if not PUBLIC or type(data) is not dict or data:raise ValueError("payload")
                 target=self.server.browser.text_field()
