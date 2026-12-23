@@ -217,7 +217,7 @@ export class BrowserLease extends DurableObject{
     CREATE TABLE IF NOT EXISTS browser_budget (day TEXT PRIMARY KEY, used INTEGER NOT NULL);`);
   void ctx.blockConcurrencyWhile(async()=>{
    const active=this.active();
-   if(!active)return;
+   if(!active){if(ctx.container?.running)await this.stop();return;}
    if(active.deadline<=Date.now()){await this.stop();return;}
    const c=ctx.container;
    if(!c?.running){await this.stop();return;}
@@ -326,7 +326,7 @@ export class BrowserLease extends DurableObject{
     const r=await port.fetch('http://container/'+op,{method:'POST',headers:{'content-type':'application/json'},body:b,redirect:'manual',signal:AbortSignal.timeout(op==='navigate'?12500:op==='resize'?7600:2900)});
     const stage=r.headers.get('x-relay-stage');
     await r.body?.cancel();
-    if(op==='navigate'&&r.status===400&&(stage==='relay-io-error'||/^relay-http-\d{3} .test(stage??''))){
+    if(op==='navigate'&&r.status===400&&(stage==='relay-io-error'||stage==='relay-http-404'||/^relay-http-5[0-9]{2}$/.test(stage??''))){
       // Fixed, content-free failure classes only; no URL, TLS bytes or page data.
       this.relayStage=stage;
       return new Response(null,{status:502,headers:{...HEADERS,'x-hive-browser-relay-failure':stage}});
