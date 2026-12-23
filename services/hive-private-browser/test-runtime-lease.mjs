@@ -94,3 +94,16 @@ test('second preparation cannot replace active token or extend budgeted session'
   assert.equal(await box.prepare('ef'.repeat(24),Date.now()+360000),false);
   assert.equal(f.state.get('public-relay-lease').deadline,limit);
 });
+
+test('valid lease with stopped container is cleared on revival', async () => {
+  const f = fixture();
+  const deadline = Date.now() + 120000;
+  f.state.set('public-relay-lease', { digest: 'ab'.repeat(32), deadline });
+  f.container.running = false;
+  new PublicDialerBox(f.ctx, env);
+  await f.settle();
+  assert.equal(f.state.has('public-relay-lease'), false);
+  assert.ok(f.calls.some(x => x[0] === 'alarm-removed'));
+  const box = new PublicDialerBox(f.ctx, env);
+  assert.equal(await box.prepare(sampleToken, Date.now() + 120000), true);
+});

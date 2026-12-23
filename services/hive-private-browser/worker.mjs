@@ -143,10 +143,13 @@ export class PublicDialerBox extends DurableObject{
  // never persist the credential itself or extend its lifetime on recovery.
  constructor(ctx,env){
    super(ctx,env);
-   if(ctx.container?.running)void ctx.blockConcurrencyWhile(async()=>{
+   void ctx.blockConcurrencyWhile(async()=>{
      const state=await ctx.storage.get('public-relay-lease');
-     if(!state||state.deadline<=Date.now()){await this.stop();return;}
-     await ctx.container.setInactivityTimeout(MAX_SESSION_MS);
+     if(!state){if(ctx.container?.running)await this.stop();return;}
+     if(state.deadline<=Date.now()){await this.stop();return;}
+     const c=ctx.container;
+     if(!c?.running){try{await this.stop();}catch{await ctx.storage.delete('public-relay-lease');await ctx.storage.deleteAlarm();}return;}
+     await c.setInactivityTimeout(MAX_SESSION_MS);
    });
  }
  async prepare(token,deadline){
@@ -220,7 +223,7 @@ export class BrowserLease extends DurableObject{
    if(!active){if(ctx.container?.running)await this.stop();return;}
    if(active.deadline<=Date.now()){await this.stop();return;}
    const c=ctx.container;
-   if(!c?.running){await this.stop();return;}
+   if(!c?.running){try{await this.stop();}catch{this.ctx.storage.sql.exec('DELETE FROM browser_active WHERE slot=1');await this.ctx.storage.deleteAlarm();}return;}
    await c.setInactivityTimeout(MAX_SESSION_MS);
   });
  }
@@ -326,7 +329,7 @@ export class BrowserLease extends DurableObject{
     const r=await port.fetch('http://container/'+op,{method:'POST',headers:{'content-type':'application/json'},body:b,redirect:'manual',signal:AbortSignal.timeout(op==='navigate'?12500:op==='resize'?7600:2900)});
     const stage=r.headers.get('x-relay-stage');
     await r.body?.cancel();
-    if(op==='navigate'&&r.status===400&&(stage==='relay-io-error'||stage==='relay-http-404'||/^relay-http-5[0-9]{2}$/.test(stage??''))){
+    if(op==='navigate'&&r.status===400&&(stage==='relay-io-error'||/^relay-http-(?:404|5[0-9]{2})$/.test(stage??''))){
       // Fixed, content-free failure classes only; no URL, TLS bytes or page data.
       this.relayStage=stage;
       return new Response(null,{status:502,headers:{...HEADERS,'x-hive-browser-relay-failure':stage}});
