@@ -206,7 +206,14 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
         || redactedTextIssue(v.text) !== null) return failure('browser_excerpt_rejected', 400)
       return json({ text: v.text },200)
     }
+    const relayFailure = reply.headers.get('x-hive-browser-relay-failure')
     await reply.body?.cancel()
+    if (op === 'navigate' && reply.status === 502) {
+      if (relayFailure === 'relay-http-404') return failure('browser_workspace_relay_expired',503)
+      if (relayFailure === 'relay-io-error' || /^relay-http-5\d{2}$/.test(relayFailure ?? '')) {
+        return failure('browser_workspace_relay_unavailable',503)
+      }
+    }
     if (reply.status === 400) return failure('browser_workspace_invalid_input',400)
     if (reply.status === 409) return failure('browser_workspace_busy',409)
     if (reply.status === 404) return failure('browser_workspace_closed',404)

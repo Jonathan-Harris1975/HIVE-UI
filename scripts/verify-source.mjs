@@ -63,6 +63,15 @@ for (const required of [
 }
 
 
+// The static viewer must load only the reviewed, integrity-pinned script.
+const browserViewer = await readFile('public/tools/private-browser.html', 'utf8')
+const browserControls = await readFile('public/tools/private-browser/controls.js')
+const browserHash = 'sha256-' + createHash('sha256').update(browserControls).digest('base64')
+if (!browserViewer.includes(`script-src '${browserHash}'`) ||
+    !browserViewer.includes(`src="/tools/private-browser/controls.js" integrity="${browserHash}"`)) {
+  throw new Error('The private browser control script must match its CSP and subresource integrity pins.')
+}
+
 const securitySource = await readFile('workers/gateway/security.ts', 'utf8')
 for (const forbidden of [
   'hive-ui/session-signing/v1',
