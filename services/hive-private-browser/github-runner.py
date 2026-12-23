@@ -324,6 +324,7 @@ def read_header(sock):
 class OnlyGitHub(socketserver.BaseRequestHandler):
     def handle(self):
         global RELAY_STATE
+        RELAY_STATE="not-contacted"
         self.request.settimeout(40)
         buffer=queue.Queue(32)
         try:
@@ -377,6 +378,7 @@ def valid(host):
 class PublicHTTPS(socketserver.BaseRequestHandler):
     def handle(self):
         global RELAY_STATE
+        RELAY_STATE="not-contacted"
         self.request.settimeout(25)
         buffer=queue.Queue(32)
         closed=threading.Event()

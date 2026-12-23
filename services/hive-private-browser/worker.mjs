@@ -215,10 +215,13 @@ export class BrowserLease extends DurableObject{
     (slot INTEGER PRIMARY KEY CHECK(slot=1), owner TEXT, lease TEXT, deadline INTEGER);
     CREATE TABLE IF NOT EXISTS browser_revoked (owner TEXT PRIMARY KEY, until_ms INTEGER);
     CREATE TABLE IF NOT EXISTS browser_budget (day TEXT PRIMARY KEY, used INTEGER NOT NULL);`);
-  if(ctx.container?.running)void ctx.blockConcurrencyWhile(async()=>{
+  void ctx.blockConcurrencyWhile(async()=>{
    const active=this.active();
-   if(!active||active.deadline<=Date.now()){await this.stop();return;}
-   await ctx.container.setInactivityTimeout(MAX_SESSION_MS);
+   if(!active)return;
+   if(active.deadline<=Date.now()){await this.stop();return;}
+   const c=ctx.container;
+   if(!c?.running){await this.stop();return;}
+   await c.setInactivityTimeout(MAX_SESSION_MS);
   });
  }
  serial(fn){const r=this.tail.then(fn);this.tail=r.catch(()=>{});return r;}
@@ -323,7 +326,7 @@ export class BrowserLease extends DurableObject{
     const r=await port.fetch('http://container/'+op,{method:'POST',headers:{'content-type':'application/json'},body:b,redirect:'manual',signal:AbortSignal.timeout(op==='navigate'?12500:op==='resize'?7600:2900)});
     const stage=r.headers.get('x-relay-stage');
     await r.body?.cancel();
-    if(op==='navigate'&&r.status===400&&['relay-http-404','relay-http-502','relay-http-503','relay-io-error'].includes(stage)){
+    if(op==='navigate'&&r.status===400&&(stage==='relay-io-error'||/^relay-http-\d{3} .test(stage??''))){
       // Fixed, content-free failure classes only; no URL, TLS bytes or page data.
       this.relayStage=stage;
       return new Response(null,{status:502,headers:{...HEADERS,'x-hive-browser-relay-failure':stage}});

@@ -209,8 +209,8 @@ export async function privateBrowserGateway(request: Request, env: PrivateBrowse
     const relayFailure = reply.headers.get('x-hive-browser-relay-failure')
     await reply.body?.cancel()
     if (op === 'navigate' && reply.status === 502) {
-      if (relayFailure === 'relay-http-404') return failure('browser_workspace_relay_expired',503)
-      if (relayFailure === 'relay-http-502' || relayFailure === 'relay-http-503' || relayFailure === 'relay-io-error') {
+      if (relayFailure === 'relay-http-404' || /^relay-http-404$/.test(relayFailure ?? '')) return failure('browser_workspace_relay_expired',503)
+      if (relayFailure === 'relay-io-error' || /^relay-http-5\d{2}$/.test(relayFailure ?? '')) {
         return failure('browser_workspace_relay_unavailable',503)
       }
     }
