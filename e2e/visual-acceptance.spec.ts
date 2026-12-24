@@ -701,3 +701,57 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
     }
   })
 })
+
+
+// Only an explicit manual, current-main deployed-integration dispatch may
+// consume one included inference. Normal CI and production pushes never do.
+test.describe('HIVE-UI deployed gateway secure chat acceptance', () => {
+  test.describe.configure({ retries: 0 })
+  test.skip(!live || process.env.HIVE_UI_SECURE_ACCEPTANCE !== 'true',
+    'Requires a manually authorised live synthetic acceptance.')
+  test('isolated Free reviewed text succeeds through the real owner interface', async ({ page, baseURL }) => {
+    test.setTimeout(90_000)
+    const url = new URL(baseURL!).origin
+    const readinessPath = '/api/v1/system/redacted-analysis/readiness'
+    const analysePath = '/api/v1/system/redacted-analysis/analyse'
+    const unsigned = await page.request.get(url + readinessPath)
+    expect(unsigned.status()).toBe(401)
+    const origin = await login(page, baseURL!)
+    try {
+      const readiness = await page.request.get(origin + readinessPath)
+      expect(readiness.status()).toBe(200)
+      expect(await readiness.json()).toEqual({ schema: 'redacted-analysis/v1', enabled: true, mode: 'redacted_only', reason: 'ready' })
+      await page.goto('/redacted-analysis', { waitUntil: 'domcontentloaded' })
+      const excerpt = page.getByRole('textbox', { name: 'Redacted text' })
+      await expect(excerpt).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByText('Free route; no paid fallback', { exact: false })).toBeVisible()
+      await expect(page.getByRole('checkbox', { name: /Use paid zero-data-retention/ })).toHaveCount(0)
+      const blocked = await page.request.post(origin + analysePath, {
+        headers: { origin }, data: { schema: 'redacted-analysis/v1', acknowledged: true,
+          text: 'password=' + 'SyntheticFixtureNeverSend123' },
+      })
+      expect(blocked.status()).toBe(400)
+      expect((await blocked.json()).reason).toBe('secret_detected')
+      let attempts = 0
+      page.on('request', request => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname === analysePath) attempts++
+      })
+      await excerpt.fill('A fictional museum has exactly three red chairs and opens at noon.')
+      await page.getByRole('checkbox', { name: /removed personal information/ }).check()
+      const response = page.waitForResponse(r => new URL(r.url()).pathname === analysePath && r.request().method() === 'POST')
+      await page.getByRole('button', { name: 'Analyse redacted text', exact: true }).click()
+      expect((await response).status()).toBe(200)
+      const result = page.getByRole('region', { name: 'Analysis result' })
+      await expect(result).toBeVisible({ timeout: 30_000 })
+      await expect(result).toContainText(/three|3/i)
+      await expect(result).toContainText(/chairs/i)
+      await expect(result).toContainText(/noon|12:00|12 pm/i)
+      expect(attempts).toBe(1)
+      await page.getByRole('button', { name: 'Clear result' }).click()
+      await expect(result).toHaveCount(0)
+      console.info('Secure Chat: signed-out denial, secret refusal, one synthetic Free analysis and clear passed.')
+    } finally {
+      await page.request.post(origin + '/api/auth/logout', { headers: { origin } }).catch(() => undefined)
+    }
+  })
+})
