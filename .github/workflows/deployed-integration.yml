@@ -10,6 +10,11 @@ on:
         description: Exact current main SHA whose production deployment must be verified
         required: true
         type: string
+      secure_chat_acceptance:
+        description: Run one harmless Free Secure Chat inference (no retries)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -81,6 +86,7 @@ jobs:
         env:
           HIVE_UI_E2E_BASE_URL: ${{ vars.HIVE_UI_E2E_BASE_URL || 'https://hive.jonathan-harris.online' }}
           HIVE_UI_E2E_ACCESS_KEY: ${{ secrets.HIVE_UI_ACCESS_KEY }}
+          HIVE_UI_SECURE_ACCEPTANCE: ${{ github.event_name == 'workflow_dispatch' && inputs.secure_chat_acceptance && 'true' || 'false' }}
         run: |
           test -n "${HIVE_UI_E2E_ACCESS_KEY:-}" || { echo "HIVE_UI_ACCESS_KEY is required" >&2; exit 1; }
           npm run test:e2e -- --grep "HIVE-UI deployed gateway"
