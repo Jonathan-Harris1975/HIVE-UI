@@ -132,7 +132,7 @@ export function StatusBadge({ status, label, compact = false, variant }: StatusB
   const statusLabel = label || display(value, variant)
   const activeLens = tone === 'bg-rose-300' ? 'red' : tone === 'bg-emerald-300' ? 'green' : 'amber'
   return (
-    <span title={statusLabel} className={`inline-flex min-w-0 max-w-full items-center font-medium ${compact ? 'text-xs' : 'text-xs'} ${textTone(value, variant)}`}>
+    <span title={statusLabel} data-tone={tone} className={`hive-status-badge inline-flex min-w-0 max-w-full items-center font-medium ${compact ? 'text-xs' : 'text-xs'} ${textTone(value, variant)}`}>
       <SignalLamp tone={tone} activeLens={activeLens} />
       <span className="sr-only hive-signal-description">{statusLabel}</span>
     </span>

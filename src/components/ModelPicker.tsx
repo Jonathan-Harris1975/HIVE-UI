@@ -277,7 +277,7 @@ export function ModelPicker({ models, value, onChange, loading = false }: ModelP
       >
         <BrainCircuit className="h-3.5 w-3.5 shrink-0 text-cyan-300/70" />
         <span className="min-w-0 flex-1 truncate">{selected ? modelLabel(selected) : loading ? 'Models…' : 'Auto model'}</span>
-        {selected?.is_free === true && <span className="hidden rounded bg-emerald-300/10 px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide text-emerald-200 sm:inline">Free</span>}
+        {selected?.is_free === true && <span className="hidden rounded bg-hive-raised px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide text-hive-muted sm:inline">Free</span>}
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition ${open ? 'rotate-180' : ''}`} />
       </button>
 
@@ -356,7 +356,7 @@ export function ModelPicker({ models, value, onChange, loading = false }: ModelP
             >
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-cyan-300/15 bg-cyan-300/7 text-cyan-200"><BrainCircuit className="h-4 w-4" /></div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white">Auto route {!value && <Check className="h-3.5 w-3.5 text-emerald-300" />}</div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">Auto route {!value && <Check className="h-3.5 w-3.5 text-hive-accent" />}</div>
                 <p className="mt-0.5 truncate text-xs text-slate-500">Recommended · uses configured routing and fallback</p>
               </div>
             </button>
@@ -410,11 +410,11 @@ export function ModelPicker({ models, value, onChange, loading = false }: ModelP
                         <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-center gap-2">
                             <span className="truncate text-xs font-medium text-slate-200 group-hover/model:text-white">{modelLabel(item)}</span>
-                            {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />}
+                            {active && <Check className="h-3.5 w-3.5 shrink-0 text-hive-accent" />}
                           </div>
                           <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-slate-500">
                             <span className="truncate">{item.id}</span>
-                            {item.is_free === true && <span className="shrink-0 text-emerald-300">Free</span>}
+                            {item.is_free === true && <span className="shrink-0 text-hive-muted">Free</span>}
                             {context && <span className="hidden shrink-0 sm:inline">{context}</span>}
                             {!chatSelectable && <span className="shrink-0 text-amber-200">Discovery only</span>}
                           </div>

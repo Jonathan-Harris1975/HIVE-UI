@@ -27,7 +27,8 @@ test('renders neutral evidence for unknown, unavailable and disabled statuses', 
     expect(container.querySelector('.signal-lamp')).toHaveAttribute('data-tone', 'bg-slate-500')
     expect(container.querySelector('[data-active="true"]')).toHaveAttribute('data-lens', 'amber')
     expect(container.querySelectorAll('[data-active="true"]')).toHaveLength(1)
-    expect(container.firstElementChild).toHaveClass('text-slate-400')
+    expect(container.firstElementChild).toHaveClass('text-slate-400', 'hive-status-badge')
+    expect(container.firstElementChild).toHaveAttribute('data-tone', 'bg-slate-500')
     expect(screen.queryByText('Checking')).not.toBeInTheDocument()
     unmount()
   }
@@ -37,11 +38,13 @@ test('keeps failure and successful readiness colour aligned with status text', (
   const { container, rerender } = render(<StatusBadge status="ready" variant="readiness" />)
   expect(container.querySelector('.signal-lamp')).toHaveAttribute('data-tone', 'bg-emerald-300')
   expect(container.querySelector('[data-active="true"]')).toHaveAttribute('data-lens', 'green')
-  expect(container.firstElementChild).toHaveClass('text-emerald-200')
+  expect(container.firstElementChild).toHaveClass('text-emerald-200', 'hive-status-badge')
+  expect(container.firstElementChild).toHaveAttribute('data-tone', 'bg-emerald-300')
   rerender(<StatusBadge status="error" variant="readiness" />)
   expect(container.querySelector('.signal-lamp')).toHaveAttribute('data-tone', 'bg-rose-300')
   expect(container.querySelector('[data-active="true"]')).toHaveAttribute('data-lens', 'red')
   expect(container.firstElementChild).toHaveClass('text-rose-200')
+  expect(container.firstElementChild).toHaveAttribute('data-tone', 'bg-rose-300')
 })
 
 test('traffic light retains fixed red amber green order, accessible-only label and exactly one illuminated lens', () => {

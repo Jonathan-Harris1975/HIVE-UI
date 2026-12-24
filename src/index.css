@@ -106,7 +106,7 @@ select option {
 
 ::selection {
   color: #04111f;
-  background: rgba(69, 230, 176, 0.8);
+  background: var(--color-hive-accent);
 }
 
 .prose-hive > :first-child {
@@ -178,8 +178,9 @@ select option {
   }
 }
 
-:focus-visible {
-  outline: 2px solid rgba(103, 232, 249, 0.95);
+:focus-visible,
+:is(button, a[href], input, textarea, select, summary, [role="listbox"]):focus-visible {
+  outline: 2px solid var(--color-hive-accent);
   outline-offset: 2px;
 }
 
@@ -224,8 +225,8 @@ select option {
 }
 
 [data-ui-priority="metadata"] {
-  color: #94a3b8;
-  font-size: 0.75rem;
+  color: var(--color-hive-muted);
+  font-size: var(--text-hive-xs);
   line-height: 1.25rem;
 }
 
@@ -520,3 +521,14 @@ input::placeholder, textarea::placeholder { opacity: 1; }
 .hive-chat-action:hover, .hive-chat-action[aria-expanded="true"] { background:var(--color-hive-raised); color:var(--color-hive-accent); }
 .hive-chat-action:disabled { opacity:.5; }
 @media(max-width:639px) { .hive-chat-action span { display:none; } }
+
+/* Shared headend interaction and state tokens. Keep labels readable and focus
+   visible even on controls that intentionally suppress the pointer outline. */
+.hive-status-badge { color: var(--color-hive-muted); }
+.hive-status-badge[data-tone="bg-emerald-300"] { color: var(--color-hive-success); }
+.hive-status-badge[data-tone="bg-amber-300"] { color: var(--color-hive-warning); }
+.hive-status-badge[data-tone="bg-rose-300"] { color: var(--color-hive-danger); }
+.ui-disclosure > summary:focus-visible, .hive-chat-tab:focus-visible { outline-offset: -2px; }
+.hive-empty-state { background: var(--color-hive-surface); border: 1px solid var(--color-hive-border); border-radius: var(--radius-hive-lg); }
+
+.hive-login-shell { align-items: safe center; }

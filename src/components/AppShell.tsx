@@ -214,8 +214,9 @@ function ConversationSection({ closeMobile, pinned, togglePin }: ConversationPin
 
       <div className="mt-3 min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
         {conversationsLoading && !conversations.length && (
-          <div className="space-y-2 py-2">
-            {[0, 1, 2].map((item) => <div key={item} className="h-14 animate-pulse rounded-xl bg-white/5" />)}
+          <div className="space-y-2 py-2" role="status" aria-live="polite">
+            <p className="px-2 text-xs text-hive-muted">Loading conversations…</p>
+            {[0, 1, 2].map((item) => <div key={item} aria-hidden="true" className="h-14 rounded-hive bg-white/5 motion-safe:animate-pulse" />)}
           </div>
         )}
         {!conversationsLoading && conversationsError && !conversations.length && (
@@ -458,7 +459,7 @@ function InspectorPanel() {
           {payload.description && <p className="text-sm leading-6 text-slate-400">{payload.description}</p>}
           {payload.loading ? (
             <div className="mt-5 space-y-3" role="status" aria-live="polite" aria-label="Inspector loading" aria-busy="true">
-              {[0, 1, 2].map((item) => <div key={item} className="h-16 animate-pulse rounded-xl border border-white/8 bg-white/[0.035]" />)}
+              {[0, 1, 2].map((item) => <div key={item} className="h-16 rounded-hive border border-hive-border bg-white/[0.035] motion-safe:animate-pulse" />)}
             </div>
           ) : payload.rows && payload.rows.length > 0 ? (
             <dl className="mt-5 space-y-3">

@@ -410,3 +410,26 @@ test('overview keeps actionable exceptions and links to authoritative detail', (
     assert.ok(viewer.includes(colour))
   }
 })
+
+test('shared headend contract governs tokens, non-operational colour and focus', () => {
+  const contract = source('docs/HEADEND-DESIGN.md')
+  const css = source('src/index.css')
+  const viewer = source('public/tools/private-browser/viewer.css')
+  for (const token of ['#061126', '#0a192d', '#10223a', '#24c8f0', '#eaf7ff', '#a9c1d1', '#6ee7b7', '#fcd34d', '#fda4af']) {
+    assert.ok(contract.includes(token))
+    assert.ok(css.includes(token))
+    assert.ok(viewer.includes(token))
+  }
+  assert.match(source('docs/UI_COHESION.md'), /\(HEADEND-DESIGN.md\)/)
+  assert.match(css, /:is\(button, a\[href\], input, textarea, select, summary, \[role="listbox"\]\):focus-visible/)
+  assert.match(css, /\.hive-status-badge\[data-tone="bg-emerald-300"\] \{ color: var\(--color-hive-success\); \}/)
+  assert.match(css, /\.hive-status-badge\[data-tone="bg-amber-300"\] \{ color: var\(--color-hive-warning\); \}/)
+  assert.match(css, /\.hive-status-badge\[data-tone="bg-rose-300"\] \{ color: var\(--color-hive-danger\); \}/)
+  assert.match(css, /\.hive-status-badge \{ color: var\(--color-hive-muted\); \}/)
+  assert.match(viewer, /:focus-visible \{ outline: 2px solid var\(--accent\)/)
+  assert.match(viewer, /prefers-reduced-motion: reduce/)
+  assert.doesNotMatch(source('src/components/LoginScreen.tsx'), /radial-gradient|emerald-|animate-pulse/)
+  for (const path of ['src/components/ModelPicker.tsx', 'src/components/ChatMessage.tsx', 'src/pages/ChatPage.tsx']) {
+    assert.doesNotMatch(source(path), /emerald-/)
+  }
+})

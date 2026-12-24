@@ -136,6 +136,11 @@ describe('Login / session flow', () => {
     await user.click(submitButton)
 
     await waitFor(() => expect(submitButton).toBeDisabled())
+    const progress = screen.getByRole('status')
+    expect(progress).toHaveTextContent('Verifying access and preparing the console.')
+    expect(progress.querySelector('svg')).toHaveClass('text-hive-muted', 'motion-safe:animate-spin')
+    expect(progress.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(progress.querySelectorAll('[class*="emerald"]')).toHaveLength(0)
     resolveLogin(jsonResponse({ ok: true, authenticated: true }))
   })
 })

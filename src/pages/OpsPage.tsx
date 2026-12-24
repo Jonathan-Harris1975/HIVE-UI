@@ -1139,7 +1139,7 @@ export function OpsPage() {
               <section className="rounded-2xl border border-white/8 bg-hive-panel/70 p-4 sm:p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300/70">Workflow graph</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.2em] text-hive-muted">Workflow graph</p>
                     <h3 className="mt-2 text-lg font-semibold text-white">{graph?.template ? templates[graph.template]?.label || graph.template : 'No graph built yet'}</h3>
                     {graph?.risk_summary && <p className="mt-1 text-xs text-slate-400">Highest candidate risk: {String(graph.risk_summary.highest_risk || 'unknown')}</p>}
                   </div>
