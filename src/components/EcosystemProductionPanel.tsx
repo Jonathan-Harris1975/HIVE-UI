@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { LoaderCircle, RefreshCcw } from 'lucide-react'
 import { apiFetch } from '../lib/api'
 import { formatDate } from '../lib/format'
 import { GOVERNED_REPOSITORIES } from '../lib/repositories'
-import { StatusBadge } from './StatusBadge'
-import type { RepoHealthItem } from '../types/api'
+import { SignalLamp, StatusBadge } from './StatusBadge'
+import type { OpsEventItem, OpsEventsResponse, RepoHealthItem } from '../types/api'
 
 type Gate = { state?: string; status?: string; run_id?: number | null }
 type RepositoryEvidence = {
@@ -335,67 +335,160 @@ function isJobReceipt(value: unknown): value is JobReceipt {
   return typeof item.job === 'string' && typeof item.ok === 'boolean'
 }
 
-export function ScheduledWorkPanel({ scheduler }: { scheduler?: RepoHealthItem }) {
+// MAST alerts include job + runKey, while the health summary retains only the
+// latest receipt per job, without a run key. Group by the verified source/job,
+// never claim that a historical alert describes the same execution.
+function scheduledAlertJob(item: OpsEventItem): string | null {
+  if (item.source !== 'mast_runtime' || item.service !== 'MAST' || item.event_type !== 'scheduled_job_failure') return null
+  const job = item.details?.job
+  return typeof job === 'string' && job.length > 0 && job.length <= 160 ? job : null
+}
+
+type ActivityRow =
+  | { kind: 'receipt'; receipt: JobReceipt; alerts: OpsEventItem[] }
+  | { kind: 'alert'; alert: OpsEventItem }
+
+function alertPriority(item: OpsEventItem): number {
+  return item.severity === 'critical' ? 0 : item.severity === 'info' ? 2 : 1
+}
+
+function rowPriority(row: ActivityRow): number {
+  if (row.kind === 'alert') return alertPriority(row.alert)
+  return Math.min(row.receipt.ok ? 2 : 1, ...row.alerts.map(alertPriority))
+}
+
+function rowTime(row: ActivityRow): number {
+  return (Date.parse(row.kind === 'alert'
+    ? row.alert.occurred_at || row.alert.received_at || ''
+    : row.receipt.finished_at || '') || 0)
+}
+
+// Counts and row outcomes are content, not optional lamp legends.
+function ActivityBadge({ status, label }: { status: 'failed' | 'critical' | 'completed' | 'warning' | 'unknown' | 'info'; label: string }) {
+  const tone = status === 'failed' || status === 'critical' ? 'bg-rose-300' : status === 'completed' ? 'bg-emerald-300'
+    : status === 'warning' ? 'bg-amber-300' : status === 'info' ? 'bg-cyan-300' : 'bg-slate-500'
+  const activeLens = tone === 'bg-rose-300' ? 'red' : tone === 'bg-emerald-300' ? 'green' : 'amber'
+  return (
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-slate-300">
+      <SignalLamp tone={tone} activeLens={activeLens} />
+      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{label}</span>
+    </span>
+  )
+}
+
+export function ScheduledWorkPanel({
+  scheduler, alertEvidence, renderAlert, onClearAlerts, actionMessage, sectionRef,
+}: {
+  scheduler?: RepoHealthItem
+  alertEvidence?: OpsEventsResponse | null
+  renderAlert?: (item: OpsEventItem, grouped: boolean) => ReactNode
+  onClearAlerts?: () => void
+  actionMessage?: string
+  sectionRef?: Ref<HTMLElement>
+}) {
   const payload = scheduler?.operational?.payload
   const receipts = Array.isArray(payload?.recent_jobs) ? payload.recent_jobs.filter(isJobReceipt) : []
-  const priorityReceipts = [...receipts].sort((left, right) =>
-    Number(left.ok) - Number(right.ok)
-      || Date.parse(right.finished_at || '') - Date.parse(left.finished_at || ''),
-  )
-  const visibleReceipts = priorityReceipts.slice(0, 6)
-  const olderReceipts = priorityReceipts.slice(6)
+  const alertsKnown = alertEvidence?.ok === true && Array.isArray(alertEvidence.items)
+  const alerts = alertsKnown ? alertEvidence.items ?? [] : []
+  const reportedAlerts = alertsKnown && typeof alertEvidence.count === 'number' && alertEvidence.count > alerts.length
+    ? alertEvidence.count : alerts.length
+  const alertCountLabel = reportedAlerts > alerts.length ? `${alerts.length} of ${reportedAlerts} reported alerts shown`
+    : alerts.length ? `${alerts.length} recent alerts` : 'No alerts recorded'
+  const receiptJobs = new Set(receipts.map((receipt) => receipt.job))
+  const alertsByJob = new Map<string, OpsEventItem[]>()
+  const standalone: ActivityRow[] = []
+  for (const alert of alerts) {
+    const job = scheduledAlertJob(alert)
+    if (job && receiptJobs.has(job)) {
+      alertsByJob.set(job, [...(alertsByJob.get(job) ?? []), alert])
+    } else {
+      standalone.push({ kind: 'alert', alert })
+    }
+  }
+  const rows: ActivityRow[] = receipts.map((receipt) => ({ kind: 'receipt', receipt, alerts: alertsByJob.get(receipt.job) ?? [] }))
+  const exceptions = [...standalone, ...rows.filter((row) => row.kind === 'receipt' && (!row.receipt.ok || row.alerts.length))]
+    .sort((left, right) => rowPriority(left) - rowPriority(right) || rowTime(right) - rowTime(left))
+  const successful = rows.filter((row) => row.kind === 'receipt' && row.receipt.ok && !row.alerts.length)
+    .sort((left, right) => rowTime(right) - rowTime(left))
   const failedCount = receipts.filter((item) => !item.ok).length
-  const renderReceipt = (item: JobReceipt, index: number) => (
-    <li key={`${item.job}-${item.finished_at || index}`} className={`rounded-xl border p-3 text-xs ${item.ok ? 'border-white/8' : 'border-rose-300/20 bg-rose-300/[0.035]'}`}>
-      <div className="flex items-start justify-between gap-3">
-        <span className="break-words font-medium text-slate-200">{item.job}</span>
-        <StatusBadge status={item.ok ? 'completed' : 'failed'} label={item.ok ? 'Succeeded' : 'Failed'} compact />
-      </div>
-      <p className="mt-1 text-slate-400">{item.group || 'Unassigned group'} · {formatDate(item.finished_at)}</p>
-      {item.operation_status && <p className="mt-1 leading-5 text-slate-300">{item.operation_status}</p>}
-    </li>
-  )
+  const renderRow = (row: ActivityRow) => {
+    if (row.kind === 'alert') return <li key={`alert-${row.alert.event_id}`} className="min-w-0">{renderAlert?.(row.alert, false)}</li>
+    const item = row.receipt
+    return (
+      <li key={`receipt-${item.job}`} className="min-w-0 rounded-lg border border-white/8 bg-hive-surface px-3 py-2.5 text-xs">
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-1">
+          <h4 className="min-w-0 flex-1 basis-36 break-words font-semibold text-slate-200 [overflow-wrap:anywhere]">{item.job}</h4>
+          <ActivityBadge status={item.ok ? 'completed' : 'failed'} label={item.ok ? 'Succeeded' : 'Failed'} />
+        </div>
+        <p className="mt-1 text-slate-400">{item.group || 'Unassigned group'} · {formatDate(item.finished_at)}</p>
+        {item.operation_status && <p className="mt-1 break-words leading-5 text-slate-300 [overflow-wrap:anywhere]">{item.operation_status}</p>}
+        {row.alerts.length > 0 && (
+          <details className="mt-2 border-t border-white/8 pt-1">
+            <summary className="flex min-h-10 cursor-pointer items-center justify-between gap-2 text-cyan-100">
+              <span>Stored failure alerts ({row.alerts.length})</span>
+              <ActivityBadge status={row.alerts.some((alert) => alert.severity === 'critical') ? 'critical' : 'warning'}
+                label={row.alerts.some((alert) => alert.severity === 'critical') ? 'Critical' : 'Attention'} />
+            </summary>
+            <p className="mb-2 text-slate-400">Earlier or current failure events for this job; not confirmed as the same execution.</p>
+            <div className="grid gap-2">{row.alerts.map((alert) => (
+              <div className="min-w-0" key={alert.event_id}>{renderAlert?.(alert, true)}</div>
+            ))}</div>
+          </details>
+        )}
+      </li>
+    )
+  }
   return (
-    <section aria-label="Recent scheduled work" className="mt-4 rounded-2xl border border-white/8 bg-hive-panel/60 p-4 sm:p-5">
+    <section
+      ref={sectionRef} id="operational-alerts" tabIndex={-1} aria-label="Operational activity"
+      className="mt-3 min-w-0 rounded-xl border border-white/8 bg-hive-panel/60 p-3 sm:p-4"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-white">Recent scheduled work</h3>
-          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">
-            Latest recorded MAST executions, including content and KDP jobs. A heartbeat means the worker is alive;
-            receipts show whether individual work completed. These are not the active schedule or proof of email delivery.
-          </p>
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-white">Operational activity</h2>
+          <p className="mt-1 text-xs leading-5 text-slate-400">Latest job receipts and stored alerts, together. Historical evidence, not live readiness or proof of delivery.</p>
         </div>
         <span className="text-xs text-slate-400">Last scheduler tick: {formatDate(typeof payload?.last_tick_at === 'string' ? payload.last_tick_at : null)}</span>
       </div>
-      {!receipts.length ? (
-        <p role="status" className="mt-3 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] px-3 py-2 text-xs text-amber-100">
-          Scheduled work evidence is unavailable. No successful deliveries are inferred.
-        </p>
-      ) : (
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-y border-white/8 py-2 text-xs">
+        {receipts.length ? (
+          <ActivityBadge status={failedCount ? 'failed' : 'completed'}
+            label={failedCount ? `Failed execution${failedCount === 1 ? '' : 's'}: ${failedCount} of ${receipts.length}` : `${receipts.length} successful receipts`} />
+        ) : <ActivityBadge status="unknown" label="Scheduled receipts unavailable" />}
+        {alertEvidence !== undefined && (
+          <ActivityBadge status={!alertsKnown ? 'unknown' : alerts.some((item) => item.severity === 'critical') ? 'critical' : alerts.length ? 'warning' : 'info'}
+            label={!alertsKnown ? 'Alerts unavailable' : alertCountLabel} />
+        )}
+      </div>
+      {actionMessage && <p role="status" className="mt-2 text-xs text-emerald-200">{actionMessage}</p>}
+      {exceptions.length > 0 ? (
         <>
-          <div
-            role="status"
-            aria-live="polite"
-            className={`mt-3 rounded-xl border px-3 py-2 text-xs ${
-              failedCount
-                ? 'border-rose-300/20 bg-rose-300/[0.05] text-rose-100'
-                : 'border-emerald-300/15 bg-emerald-300/[0.04] text-emerald-100'
-            }`}
-          >
-            {failedCount
-              ? `Failed execution${failedCount === 1 ? '' : 's'}: ${failedCount} of ${receipts.length} recent receipts. Failed work is shown first for quick review.`
-              : `No failures in ${receipts.length} recent receipts.`}
-          </div>
-          <ul className="mt-3 grid gap-2 md:grid-cols-2">
-            {visibleReceipts.map(renderReceipt)}
-          </ul>
-          {olderReceipts.length > 0 && (
-            <details className="mt-3 rounded-xl border border-white/8 px-3 py-2">
-              <summary className="cursor-pointer text-xs text-cyan-100">Older execution receipts ({olderReceipts.length})</summary>
-              <ul className="mt-3 grid gap-2 md:grid-cols-2">{olderReceipts.map(renderReceipt)}</ul>
+          <h3 className="mt-3 text-xs font-semibold text-slate-300">Exceptions and notices ({exceptions.length})</h3>
+          <ul className="mt-2 grid min-w-0 gap-2 md:grid-cols-2">{exceptions.slice(0, 6).map(renderRow)}</ul>
+          {exceptions.length > 6 && (
+            <details className="mt-2 rounded-lg border border-white/8 px-3 py-2">
+              <summary className="min-h-8 cursor-pointer text-xs text-cyan-100">More exceptions and notices ({exceptions.length - 6})</summary>
+              <ul className="mt-2 grid min-w-0 gap-2 md:grid-cols-2">{exceptions.slice(6).map(renderRow)}</ul>
             </details>
           )}
         </>
+      ) : (
+        <p className="mt-3 text-xs text-slate-400" role="status">
+          {receipts.length && alertsKnown ? 'No exceptions or notices in the recorded evidence.' : 'No exceptions are displayed from the available evidence.'}
+        </p>
+      )}
+      {successful.length > 0 && (
+        <details className="mt-3 rounded-lg border border-white/8 px-3 py-2">
+          <summary className="min-h-8 cursor-pointer text-xs text-cyan-100">Successful work ({successful.length})</summary>
+          <ul className="mt-2 grid min-w-0 gap-2 md:grid-cols-2">{successful.map(renderRow)}</ul>
+        </details>
+      )}
+      {alerts.length > 0 && onClearAlerts && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-3">
+          <p className="min-w-0 max-w-sm text-xs leading-5 text-slate-400">Clearing stored alerts does not repair jobs or remove receipts.</p>
+          <button type="button" aria-label="Delete all operational alerts" onClick={onClearAlerts}
+            className="min-h-10 rounded-lg border border-rose-300/15 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-300/10">Delete all alerts</button>
+        </div>
       )}
     </section>
   )

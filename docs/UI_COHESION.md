@@ -5,12 +5,12 @@ HIVE is the private operator workstation, not a new production gateway. AIMS own
 ## Ownership and navigation
 
 - Overview: current exceptions, aggregate snapshot and evidence timestamps; direct links into Operations and Repositories. No second detailed alert feed or service inventory.
-- Operations: operational alerts, review queue, scheduled work, maintenance and HIVE capability/read-only database preview.
+- Operations: one operational activity surface for scheduler receipts and alerts; correlated MAST alerts enrich the authoritative job entry rather than repeat the same job in a second feed. Unmatched alerts, review queue, maintenance and HIVE capability/read-only database preview retain their own evidence and controls.
 - Repositories: repository release and service probe evidence, governed snapshots.
 - Integrations: connectors and storage details, separate from HIVE feature readiness.
 - Files: managed file workspace, preview and upload controls.
-- Chat: conversations, drafting and analysis, public search, private browser task review.
-- Private browser: live viewport, saved addresses, task permissions, evidence review and owner takeover. Same visual language, separate security boundary.
+- Chat: conversations, drafting and analysis, public search, private browser task review. Keep the conversation and composer primary; move secondary controls into compact workspace navigation and disclosures without hiding route, privacy or credit implications.
+- Private browser: a sibling Chat workspace surface, with consistent native navigation and a compact browser address/action bar, saved addresses, task permissions, evidence review and owner takeover. Prioritise the live viewport and preserve the separate security boundary.
 - Restricted workspace, redaction and vault: dedicated access, custody and approval flows; do not coalesce security controls into ordinary chat.
 - Execution: controlled plans and review decisions.
 - Growth and spend: historical analysis and attributable provider charges.
@@ -20,5 +20,7 @@ HIVE is the private operator workstation, not a new production gateway. AIMS own
 ## Shared visual language
 
 Canvas #061126; surface #0a192d; raised #10223a; cyan accent #24c8f0; body text #eaf7ff; muted #a9c1d1. Four-pixel rhythm, restrained 6/8px radii, flat surfaces and concise hierarchy; use solid cyan for primary actions, no decorative gradients. Three-lens indicators preserve familiar instrumentation but use green #6ee7b7 for confirmed success, amber #fcd34d for attention, red #fda4af for failure/urgent and neutral for informational/unknown or intentionally disabled status. Labels are enabled for new users; existing display preferences are respected and accessible names remain available.
+
+Mobile acceptance starts at 320–360 CSS pixels: no clipped cards, overlapping actions, horizontal page overflow, duplicate job entries or disconnected navigation. Use touch-sized controls, wrapping identifiers and a compact composer that leaves usable conversation space.
 
 Visual cohesion must not change authentication, browser task permissions, approval policy, model routing, storage custody, production behavior or CSP/script integrity.

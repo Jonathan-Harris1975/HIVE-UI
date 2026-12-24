@@ -13,8 +13,14 @@
 <body>
 <header class="hive-header">
   <div class="shell-width">
+    <details class="workspace-menu">
+      <summary aria-label="Open navigation menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Menu</span></summary>
+      <nav aria-label="Primary navigation">
+        <a href="/overview">Overview</a><a href="/communications">Communications</a><a href="/chat" aria-current="page">Chat</a><a href="/files">Files</a><a href="/repositories">Repositories</a><a href="/execution">Execution</a><a href="/ops">Operations</a>
+      </nav>
+    </details>
+    <h1>Chat</h1>
     <a class="wordmark" href="/overview" aria-label="HIVE overview">HIVE</a>
-    <h1>Private browser</h1>
   </div>
 </header>
 <nav class="chat-tabs" aria-label="Chat views">
@@ -24,17 +30,25 @@
   </div>
 </nav>
 <main class="shell-width">
-  <p id="browser-scope">Browse websites inside HIVE.</p>
   <form class="address-bar" id="address-form" aria-label="Website address">
-    <label for="address">Website address</label>
+    <label for="address" class="visually-hidden">Website address</label>
+    <div class="address-line">
     <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" placeholder="example.org">
+    <button id="navigate" type="submit" aria-label="Go in private browser" disabled>Go</button>
+    </div>
     <div class="address-actions">
-      <button id="navigate" type="submit" disabled>Go in private browser</button>
       <button id="save" type="button" disabled>Save URL</button>
-      <button id="start-task" type="button" hidden>Start an autonomous browser task</button>
+      <button id="start-task" type="button" aria-label="Start an autonomous browser task" hidden>Start browser task</button>
       <a id="device-link" target="_blank" rel="noopener noreferrer" hidden>Open on this device</a>
     </div>
   </form>
+  <details class="bookmarks">
+    <summary>Saved sites</summary>
+    <p>Saved on this device only. Query strings and fragments aren’t saved.</p>
+    <ul id="saved-sites"></ul>
+  </details>
+  <p id="browser-scope">Browse websites inside HIVE.</p>
+  <p class="session-note">Leaving this page closes the browser session.</p>
   <p id="address-status" role="status" aria-live="polite"></p>
   <p id="status" role="status" aria-live="polite">Checking availability…</p>
   <a class="sign-in" id="sign-in" href="/resume-private-browser" hidden>Sign in to HIVE</a>
@@ -101,12 +115,14 @@
       <button type="button" data-key="Enter">Send Enter</button>
     </div>
   </section>
-  <details class="bookmarks">
-    <summary>Saved sites</summary>
-    <p>Saved on this device only. Query strings and fragments aren’t saved.</p>
-    <ul id="saved-sites"></ul>
-  </details>
   <noscript>JavaScript is required to control the private browser.</noscript>
 </main>
+<nav class="quick-navigation" aria-label="Quick navigation">
+<a href="/overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/></svg><span>Overview</span></a>
+<a href="/communications" aria-label="Comms (Communications)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 17a7 7 0 0 1 0-10m8 0a7 7 0 0 1 0 10M5 20a11 11 0 0 1 0-16m14 0a11 11 0 0 1 0 16M12 9v13"/></svg><span>Comms</span></a>
+<a href="/chat" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3zM12 3v4M8 13h1m6 0h1"/></svg><span>Chat</span></a>
+<a href="/repositories" aria-label="Repos (Repositories)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7m6 4v6m0-3h6"/></svg><span>Repos</span></a>
+<a href="/ops"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-7 4 14 3-7h5"/></svg><span>Operations</span></a>
+</nav>
 </body>
 </html>

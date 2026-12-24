@@ -375,17 +375,24 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     const reportPath = '/v1/system/lifecycle-reports/repository-html?year=2026&week=49&repository='
     const checkName = 'repository_evidence_reconciliation_' + 'c'.repeat(48)
     await page.setViewportSize({ width: 390, height: 844 })
+    await page.addInitScript(() => localStorage.setItem('hive-describe-lamps', 'false'))
     await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
     await page.route('**/api/auth/activity', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
     await page.route('**/api/health', (route) => route.fulfill({ json: { ok: true, env: 'synthetic', build: 'visual-fixture' } }))
     await page.route('**/api/v1/chat/conversations*', (route) => route.fulfill({ json: { ok: true, conversations: [] } }))
     await page.route('**/api/v1/workflow-graphs/templates', (route) => route.fulfill({ json: { ok: true, templates: {} } }))
     await page.route('**/api/v1/db/purge-reset/targets', (route) => route.fulfill({ json: { ok: true, targets: [] } }))
-    await page.route('**/api/v1/system/ops-events?*', (route) => route.fulfill({ json: { ok: true, count: 0, items: [] } }))
+    await page.route('**/api/v1/system/ops-events?*', (route) => route.fulfill({ json: { ok: true, count: 2, items: [
+      { event_id: 'mast-alert', service: 'MAST', source: 'mast_runtime', event_type: 'scheduled_job_failure',
+        title: 'MAST job Synthetic scheduled execution failed', severity: 'warning', occurred_at: now,
+        details: { job: 'Synthetic scheduled execution', runKey: 'fixture' }, summary: 'Synthetic failure detail' },
+      { event_id: 'unrelated-alert', title: 'Unrelated deployment alert', severity: 'critical', occurred_at: now },
+    ] } }))
     await page.route('**/api/v1/system/repo-health?*', (route) => route.fulfill({ json: {
       ok: true, generated_at: now, repos: [{ repo: 'MAST', status: 'healthy',
         operational: { status: 'healthy', payload: { last_tick_at: now, recent_jobs: [
           { job: 'Synthetic scheduled execution', group: 'test', ok: false, finished_at: now },
+          { job: 'successful-execution', group: 'test', ok: true, finished_at: now },
         ] } } }],
     } }))
     await page.route('**/api/v1/system/lifecycle-reviews', (route) => route.fulfill({ json: {
@@ -415,8 +422,27 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     } }))
     await page.goto('/ops', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('ops-snapshot-time')).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Recent scheduled work' })).toContainText('Synthetic scheduled execution')
-    await expect(page.getByRole('region', { name: 'Recent scheduled work' })).toContainText('Failed execution: 1')
+    const activity = page.getByRole('region', { name: 'Operational activity' })
+    await expect(activity.getByRole('heading', { name: 'Synthetic scheduled execution', exact: true })).toHaveCount(1)
+    await expect(activity.getByText('Failed execution: 1 of 2', { exact: true })).toBeVisible()
+    await expect(activity.getByText('2 recent alerts', { exact: true })).toBeVisible()
+    await expect(activity.getByText('Unrelated deployment alert')).toBeVisible()
+    await expect(activity.getByText('Synthetic failure detail')).toBeHidden()
+    await activity.getByText('Stored failure alerts (1)', { exact: true }).click()
+    await expect(activity.getByText('Synthetic failure detail')).toBeVisible()
+    await expect(activity.getByText('MAST job Synthetic scheduled execution failed', { exact: true })).toHaveCount(0)
+    await expect(activity.getByRole('button', { name: 'Inspect alert: MAST job Synthetic scheduled execution failed' })).toBeVisible()
+    await activity.getByRole('button', { name: 'Delete alert: MAST job Synthetic scheduled execution failed' }).click()
+    await expect(page.getByRole('dialog', { name: 'Delete this operational alert?' })).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(activity.getByText('Synthetic failure detail')).toBeVisible()
+    await activity.getByText('Successful work (1)', { exact: true }).click()
+    await expect(activity.getByRole('heading', { name: 'successful-execution' })).toBeVisible()
+    await page.setViewportSize({ width: 360, height: 780 })
+    await checkViewport(page, 'Synthetic Ops activity at 360 px')
+    await expect(activity.getByText('Failed execution: 1 of 2', { exact: true })).toBeVisible()
+    await expect(activity.getByText('2 recent alerts', { exact: true })).toBeVisible()
+    expect(await activity.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(await activity.evaluate(node => node.clientWidth + 1))
     await expect(page.getByRole('region', { name: 'Ecosystem production readiness' })).toHaveCount(0)
 
     await expect(page.getByText(r2Key, { exact: false })).toBeVisible()

@@ -1,5 +1,5 @@
 import { Globe, Search, X } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   publicSearchProvider, publicSearchAvailable, publicSearchQuery, publicSearchResults, webSearchMaxQuery, webSearchPath,
   type PublicSearchResult,
@@ -108,17 +108,20 @@ function SearchPanel({ panelId, onClose }: { panelId: string; onClose: () => voi
   )
 }
 
-export function PublicWebSearch() {
+export function PublicWebSearch({ enabled = true, toolbarStart }: { enabled?: boolean; toolbarStart?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const panelId = useId()
   return (
-    <div className="mx-auto mb-2 max-w-4xl space-y-2">
-      <button ref={trigger} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen(value => !value)}
-        className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/10 px-2.5 text-xs text-slate-200 hover:border-cyan-300/40">
-        <Globe className="h-4 w-4" aria-hidden="true" /> Search the web
-      </button>
-      {open && <SearchPanel panelId={panelId} onClose={() => { setOpen(false); trigger.current?.focus() }} />}
+    <div className={`shrink-0 ${enabled ? '' : 'lg:hidden'}`}>
+      <div className="mx-auto flex max-w-4xl items-center justify-between gap-2 px-1 sm:px-6">
+        {toolbarStart}
+        {enabled && <button ref={trigger} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen(value => !value)}
+          className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-hive px-2 text-xs font-medium text-slate-200 hover:bg-hive-raised">
+          <Globe className="h-4 w-4" aria-hidden="true" /> Search the web
+        </button>}
+      </div>
+      {enabled && open && <div className="mx-auto max-w-4xl pb-2 sm:px-6"><SearchPanel panelId={panelId} onClose={() => { setOpen(false); trigger.current?.focus() }} /></div>}
     </div>
   )
 }
