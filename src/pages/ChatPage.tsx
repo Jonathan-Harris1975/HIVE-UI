@@ -512,6 +512,7 @@ export function ChatPage() {
     setShowScrollButton(false)
   }
 
+  const emptyConversation = !conversationLoading && messages.length === 0
   const webSearchEnabled = !hasAttachedFiles && mode !== 'file_analysis' && !streaming
 
   return (
@@ -522,8 +523,9 @@ export function ChatPage() {
           <Plus className="h-4 w-4" aria-hidden="true" /> New chat
         </button>
       } />
-      <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col px-4 pb-6 pt-5 sm:px-8">
+      <div className="chat-conversation-stage" data-empty={emptyConversation}>
+      <div ref={scrollRef} onScroll={handleScroll} className="chat-transcript">
+        <div className="chat-reading-column mx-auto flex min-h-full w-full flex-col px-3 pb-5 pt-4 sm:px-6">
           <PrivateBrowserActions model={model || undefined} suggestion={messages.findLast(message => message.role === 'assistant')?.content ?? ''} />
           <PrivateBrowserExcerpt insert={text => {
             const prefix = prompt.trim() ? prompt.trim() + '\n\n' : ''
@@ -535,12 +537,12 @@ export function ChatPage() {
               <LoaderCircle className="mr-2 h-5 w-5 animate-spin" /> Loading conversation
             </div>
           ) : messages.length === 0 ? (
-            <div className="chat-empty-state flex flex-1 flex-col items-center justify-center px-2 py-5 text-center">
-              <h2 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">What would you like to work on?</h2>
-              <p className="mt-2 max-w-sm text-sm leading-5 text-hive-muted">Start a conversation or select a chat mode below.</p>
+            <div className="chat-empty-state flex flex-col items-center px-1 py-3 text-center">
+              <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">What would you like to work on?</h2>
+              <p className="mt-2 max-w-sm text-sm leading-5 text-hive-muted">Ask a question, draft something or explore an idea.</p>
             </div>
           ) : (
-            <div className="space-y-6 py-2">
+            <div className="space-y-5 py-2">
               {messages.map((message) => (
                 <ChatMessage key={message.id} message={message} onInspect={inspectMessage} />
               ))}
@@ -567,10 +569,10 @@ export function ChatPage() {
 
       <div
         className={
-          "max-h-[75%] shrink-0 overflow-y-auto border-t border-hive-border bg-hive-canvas px-1 pt-2 pb-2 sm:px-6 sm:pb-3"
+          "chat-composer-region"
         }
       >
-        <form onSubmit={handleSubmit} aria-busy={streaming} className="mx-auto max-w-4xl">
+        <form onSubmit={handleSubmit} aria-busy={streaming} className="chat-reading-column mx-auto">
           {hasAttachedFiles && (
             <p className="mb-2 text-xs text-amber-200">
               File answers use excerpts, not an exhaustive review. Ask section by section and check the sources.
@@ -607,7 +609,7 @@ export function ChatPage() {
 
           <div
             className={
-              "rounded-hive border border-[#31536b] bg-hive-raised p-2 " +
+              "chat-composer rounded-xl border border-hive-border bg-hive-raised p-2 " +
               "transition focus-within:border-hive-accent"
             }
           >
@@ -621,7 +623,7 @@ export function ChatPage() {
                 placeholder={hasAttachedFiles ? 'Ask about the attached files…' : 'Message HIVE…'}
                 aria-label={hasAttachedFiles ? 'Ask about the attached files' : 'Message HIVE'}
                 aria-describedby="chat-send-details"
-                className="block min-h-11 max-h-[160px] w-full resize-none bg-transparent px-3 py-2.5 pr-14 text-sm leading-6 text-white outline-none placeholder:text-slate-400"
+                className="block min-h-11 max-h-[160px] w-full resize-none bg-transparent px-2 py-2 pr-14 text-base leading-6 text-white outline-none placeholder:text-slate-400"
               />
               {streaming ? (
                 <button
@@ -649,8 +651,19 @@ export function ChatPage() {
                 </button>
               )}
             </div>
-            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1 border-t border-white/6 pt-2 sm:flex sm:flex-wrap">
-              <label className="relative min-w-0 sm:min-w-[7.5rem]">
+            <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 pt-1 sm:flex sm:flex-wrap">
+              <Link
+                to="/files"
+                aria-label="Choose files for chat"
+                title="Choose files for chat"
+                className={
+                  "col-start-1 row-start-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-hive " +
+                  "text-slate-300 transition hover:bg-white/[0.055] hover:text-cyan-100 sm:order-first"
+                }
+              >
+                <Paperclip className="h-4 w-4" aria-hidden="true" />
+              </Link>
+              <label className="relative col-start-2 row-start-1 min-w-0 sm:min-w-[7.5rem]">
                 <select
                   value={mode}
                   aria-label="Chat mode"
@@ -663,7 +676,7 @@ export function ChatPage() {
                       setMode(next as ChatMode)
                     }
                   }}
-                  className="h-11 w-full appearance-none rounded-hive border border-white/8 bg-white/[0.035] pl-2 pr-6 text-xs text-slate-300 outline-none hover:bg-white/[0.055]"
+                  className="h-11 w-full appearance-none rounded-hive bg-transparent pl-2 pr-6 text-xs font-medium text-slate-300 outline-none hover:bg-white/[0.055]"
                 >
                   {modeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   <option value="redacted_analysis" disabled={streaming}>
@@ -672,18 +685,7 @@ export function ChatPage() {
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               </label>
-              <ModelPicker models={models} value={model} onChange={setModel} loading={modelsLoading} />
-              <Link
-                to="/files"
-                aria-label="Choose files for chat"
-                title="Choose files for chat"
-                className={
-                  "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-hive border border-white/8 " +
-                  "bg-white/[0.035] text-slate-400 transition hover:bg-white/[0.055] hover:text-cyan-100"
-                }
-              >
-                <Paperclip className="h-4 w-4" aria-hidden="true" />
-              </Link>
+              <div className="col-start-3 row-start-1 min-w-0"><ModelPicker models={models} value={model} onChange={setModel} loading={modelsLoading} /></div>
               {hasAttachedFiles && workflowPresets.length > 0 && (
                 <label className="relative col-span-3 w-full shrink-0 sm:w-[210px]">
                   <select
@@ -700,7 +702,7 @@ export function ChatPage() {
               )}
             </div>
           </div>
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0 text-xs text-slate-400">
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0 text-xs text-hive-muted">
             <p className="min-w-0 leading-4">Draft and analyse without applying changes. Redact sensitive details; keep credentials out.</p>
             <Link
               to="/restricted-workspace"
@@ -722,6 +724,7 @@ export function ChatPage() {
             {conversationUsage.tokens > 0 && <> · {conversationUsage.tokens.toLocaleString()} tokens · {conversationCost == null ? 'Cost unavailable' : formatCost(conversationCost)}</>}
           </p>
         </form>
+      </div>
       </div>
     </div>
   )

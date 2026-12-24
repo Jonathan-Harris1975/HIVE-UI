@@ -25,6 +25,8 @@ test('Chat explains the request and separates stopping from a provider failure w
     await input.fill('First test request')
     await page.getByRole('button', { name: 'Send message' }).click()
     await expect.poll(() => requests.length).toBe(1)
+    await expect(page.locator('.chat-conversation-stage')).toHaveAttribute('data-empty', 'false')
+    await expect(input).toBeInViewport()
     await page.getByRole('button', { name: 'Stop generation' }).click()
     await expect(page.getByText('Stopped by you.', { exact: true })).toBeVisible()
     await expect(page.getByText('Request failed.', { exact: true })).toHaveCount(0)

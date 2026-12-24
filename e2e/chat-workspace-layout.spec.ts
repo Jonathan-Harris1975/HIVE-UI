@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-for (const width of [360, 1280]) {
+for (const width of [320, 360, 768, 1280]) {
   test(`Chat and private browser share navigation and usable controls at ${width}px`, async ({ page }) => {
     test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL), 'Synthetic browser acceptance only')
     await page.setViewportSize({ width, height: 780 })
@@ -23,6 +23,19 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole('link', { name: 'Choose files for chat' })).toBeInViewport()
     await expect(page.getByRole('button', { name: 'New chat', exact: true })).toBeInViewport()
     await expect(page.getByRole('link', { name: 'Restricted workspace status: Off' })).toBeInViewport()
+    const welcome = await page.getByRole('heading', { name: 'What would you like to work on?' }).boundingBox()
+    const composer = await page.locator('.chat-composer').boundingBox()
+    expect(welcome && composer && composer.y - welcome.y - welcome.height).toBeLessThan(125)
+    const draft = page.getByRole('textbox', { name: 'Message HIVE' })
+    await draft.fill('A synthetic unsent draft')
+    await page.getByRole('button', { name: 'Choose HIVE model' }).click()
+    await expect(page.getByRole('searchbox', { name: 'Search models' }).or(page.getByRole('textbox', { name: 'Search models' }))).toBeInViewport()
+    await page.keyboard.press('Escape')
+    await expect(draft).toHaveValue('A synthetic unsent draft')
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    expect(writes.filter(path => path.includes('/chat/stream'))).toEqual([])
+    if (width === 320 || width === 768) return
+
     await tabs.getByRole('link', { name: 'Private browser', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
     await expect(tabs.getByRole('link', { name: 'Private browser', exact: true })).toHaveAttribute('aria-current', 'page')

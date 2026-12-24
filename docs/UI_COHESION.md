@@ -40,3 +40,15 @@ Visual cohesion must not change authentication, browser task permissions, approv
 - Spend data uses a readable wrapping table with fixed numeric columns and keeps
   methodological limitations accessible. All operational controls and data remain
   present. No new write endpoints, providers or permission changes.
+
+## Chat conversation layout
+
+- An empty chat groups the welcome and composer in one centred reading column;
+  a conversation moves the composer to the bottom while messages scroll naturally.
+  The layout falls back to scrolling when height is limited.
+- Message content takes precedence over decorative containers. Assistant replies
+  use the reading canvas, user messages use a restrained surface, and copy,
+  inspect, delivery warnings and evidence remain accessible.
+- File attachment, chat mode, model selection and send/stop remain direct
+  controls, with distinct automatic mode and model labels. Safety, history,
+  credit and restricted-workspace status remain visible before sending.
