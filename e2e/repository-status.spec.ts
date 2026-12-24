@@ -24,7 +24,7 @@ test('mobile live repo status replaces an admitted-looking open PR only when Git
   })
   await page.goto('/repositories?repo=RAMS')
   await expect(page.getByRole('region', { name: 'Ecosystem production readiness' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Recent scheduled work' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Operational activity' })).toHaveCount(0)
   await expect(page.getByRole('region', { name: /Weekly maintenance reports/ })).toHaveCount(0)
   const section = page.getByRole('region', { name: 'Live GitHub pull requests' })
   await expect(section.getByText('8/8 repositories currently observed.')).toBeVisible()

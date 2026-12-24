@@ -121,11 +121,13 @@ function configuredText(status: FlagStatus, readyText: string, notReadyText: str
   return 'Backend health contract did not include this helper flag.'
 }
 
-function OpsEventCard({ item, onInspect, onDelete }: { item: OpsEventItem; onInspect: () => void; onDelete: () => void }) {
+function OpsEventCard({ item, onInspect, onDelete, grouped = false }: {
+  item: OpsEventItem; onInspect: () => void; onDelete: () => void; grouped?: boolean
+}) {
   const severity = item.severity || 'warning'
   const border = severity === 'critical' ? 'border-rose-300/20' : severity === 'warning' ? 'border-amber-300/20' : 'border-cyan-300/15'
   return (
-    <article className={`rounded-xl border ${border} bg-hive-surface p-3`}>
+    <article className={`min-w-0 rounded-lg border ${border} bg-hive-surface px-3 py-2.5`}>
       <div className="flex items-start gap-2">
         <button
           type="button"
@@ -133,14 +135,14 @@ function OpsEventCard({ item, onInspect, onDelete }: { item: OpsEventItem; onIns
           aria-label={`Inspect alert: ${item.title || item.event_type || 'Operational event'}`}
           className="min-w-0 flex-1 text-left transition hover:bg-hive-panel-deep"
         >
-          <div className="flex items-start gap-3">
+          <div className="flex min-w-0 items-start gap-2">
             <BellRing className={`mt-0.5 h-4 w-4 shrink-0 ${severity === 'critical' ? 'text-rose-300' : severity === 'warning' ? 'text-amber-300' : 'text-cyan-300'}`} />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h4 className="truncate text-xs font-semibold text-white">{item.title || item.event_type || 'Operational event'}</h4>
+                <h4 className="min-w-0 break-words text-xs font-semibold text-white [overflow-wrap:anywhere]">{grouped ? 'Failure alert' : item.title || item.event_type || 'Operational event'}</h4>
                 <StatusBadge status={severity} compact dotOnly={['critical', 'warning', 'info'].includes(severity)} />
               </div>
-              <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-400">{item.summary || 'No event summary returned.'}</p>
+              <p className="mt-1 break-words text-xs leading-5 [overflow-wrap:anywhere] text-slate-400">{item.summary || 'No event summary returned.'}</p>
               <p className="mt-2 text-xs uppercase tracking-[0.12em] text-slate-400">{item.service || 'unknown service'} · {formatDate(item.occurred_at || item.received_at)}</p>
             </div>
           </div>
@@ -170,8 +172,8 @@ function stringFrom(value: unknown): string | null {
 export function OpsPage() {
   const { hash } = useLocation()
   const alertsRequested = hash === '#operational-alerts'
-  const revealAlerts = useCallback((node: HTMLDetailsElement | null) => {
-    if (node && alertsRequested) node.querySelector('summary')?.focus()
+  const revealAlerts = useCallback((node: HTMLElement | null) => {
+    if (node && alertsRequested) node.focus()
   }, [alertsRequested])
   const { refreshHealth } = useAuth()
   const { setPayload, setOpen } = useInspector()
@@ -692,65 +694,34 @@ export function OpsPage() {
         ) : tab === 'overview' ? (
           <>
             {actionableDataError && <p role="alert" className="mt-3 rounded-lg border border-amber-300/20 bg-amber-300/5 px-3 py-2 text-xs text-amber-100">{actionableDataError}</p>}
-            {opsEvents?.items?.length ? (
-              <details
-                id="operational-alerts"
-                ref={revealAlerts}
-                open={alertsRequested || opsEvents.items.some((item) => item.severity === 'critical')}
-                className="group mt-3 rounded-2xl border border-amber-300/15 bg-hive-panel/60"
-              >
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3">
-                  <span className="flex items-center gap-2 text-sm font-semibold text-white"><BellRing className="h-4 w-4 text-amber-300" /> Operational alerts ({opsEvents.count ?? 0})</span>
-                  <StatusBadge status={opsEvents.items.some((item) => item.severity === 'critical') ? 'critical' : 'warning'} label={`${opsEvents.count ?? 0} recent alerts`} compact />
-                </summary>
-                <div className="border-t border-white/6 p-3">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs text-slate-400">
-                      Showing up to 6 stored alerts. These are historical events; clearing them does not repair a job or certify current health.
-                      {' '}<Link to="/repositories" aria-label="Check live repository readiness" className="text-cyan-200 underline">Check live repository readiness</Link>.
-                    </p>
-                    <button
-                      type="button"
-                      aria-label="Delete all operational alerts"
-                      onClick={() => {
-                        setOpsEventDeleteError(null)
-                        setOpsEventDeleteTarget({ clearAll: true })
-                      }}
-                      className="rounded-lg border border-rose-300/15 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-300/10"
-                    >
-                      Delete all alerts
-                    </button>
-                  </div>
-                  {opsEventActionMessage && <p role="status" className="mb-2 text-xs text-emerald-200">{opsEventActionMessage}</p>}
-                  <div className="grid gap-2 lg:grid-cols-2">
-                  {opsEvents.items.slice(0, 6).map((item) => (
-                    <OpsEventCard
-                      key={item.event_id}
-                      item={item}
-                      onInspect={() => {
-                        acknowledgeHIVENotification(item.event_id)
-                        inspect(item.title || 'Operational event', item, item.summary)
-                      }}
-                      onDelete={() => {
-                        setOpsEventDeleteError(null)
-                        setOpsEventDeleteTarget({ eventId: item.event_id, title: item.title || item.event_type || 'Operational event' })
-                      }}
-                    />
-                  ))}
-                  </div>
-                </div>
-              </details>
-            ) : opsEvents === null || opsEvents.ok === false ? (
-              <div role="status" className="mt-3 flex items-center justify-between rounded-xl border border-amber-300/15 bg-amber-300/5 px-4 py-3">
-                <span className="flex items-center gap-2 text-xs text-slate-300"><BellRing className="h-4 w-4 text-amber-300" /> Operational alerts</span>
-                <span className="text-xs font-medium text-hive-muted">Unknown</span>
-              </div>
-            ) : (
-              <div className="mt-3 flex items-center justify-between rounded-xl border border-white/8 bg-hive-panel/45 px-4 py-3">
-                <span className="flex items-center gap-2 text-xs text-slate-400"><BellRing className="h-4 w-4 text-slate-400" /> Operational alerts</span>
-                <span className="text-xs font-medium text-slate-300">None recorded</span>
-              </div>
-            )}
+            <ScheduledWorkPanel
+              sectionRef={revealAlerts}
+              scheduler={
+                scheduledEvidence?.ok === true && healthEvidenceFresh(scheduledEvidence.generated_at, freshnessNow ?? 0)
+                  ? scheduledEvidence.repos?.find((item) => item.repo === 'MAST')
+                  : undefined
+              }
+              alertEvidence={opsEvents}
+              actionMessage={opsEventActionMessage}
+              onClearAlerts={() => {
+                setOpsEventDeleteError(null)
+                setOpsEventDeleteTarget({ clearAll: true })
+              }}
+              renderAlert={(item, grouped) => (
+                <OpsEventCard
+                  item={item}
+                  grouped={grouped}
+                  onInspect={() => {
+                    acknowledgeHIVENotification(item.event_id)
+                    inspect(item.title || 'Operational event', item, item.summary)
+                  }}
+                  onDelete={() => {
+                    setOpsEventDeleteError(null)
+                    setOpsEventDeleteTarget({ eventId: item.event_id, title: item.title || item.event_type || 'Operational event' })
+                  }}
+                />
+              )}
+            />
 
             <section className="mt-3 rounded-2xl border border-white/8 bg-hive-panel/60 p-4" aria-labelledby="lifecycle-review-title">
               <div className="flex items-center justify-between gap-3">
@@ -861,12 +832,6 @@ export function OpsPage() {
                 </p>
               )}
             </section>
-
-            <ScheduledWorkPanel scheduler={
-              scheduledEvidence?.ok === true && healthEvidenceFresh(scheduledEvidence.generated_at, freshnessNow ?? 0)
-                ? scheduledEvidence.repos?.find((item) => item.repo === 'MAST')
-                : undefined
-            } />
 
             <section className="mt-3 rounded-2xl border border-white/8 bg-hive-panel/60 p-4" aria-labelledby="weekly-lifecycle-report-title">
               <div className="flex flex-wrap items-center justify-between gap-3">

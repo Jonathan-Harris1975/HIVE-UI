@@ -125,6 +125,45 @@ it('shows failed business work even when the scheduler heartbeat is healthy', ()
 })
 
 
+it('keeps one job heading while retaining all related and unrelated alert evidence', () => {
+  const receipt = { job: 'test-job', group: 'test', ok: true, finished_at: '2026-11-12T14:00:00Z' }
+  const related = { source: 'mast_runtime', service: 'MAST', event_type: 'scheduled_job_failure', severity: 'warning',
+    event_id: 'related', title: 'MAST job test-job failed', details: { job: 'test-job', runKey: 'earlier' } }
+  const foreign = { ...related, event_id: 'foreign', source: 'github', title: 'Unrelated repository alert' }
+  const clear = vi.fn()
+  const { rerender } = render(<ScheduledWorkPanel
+    scheduler={{ repo: 'MAST', status: 'healthy', operational: { status: 'healthy', payload: { recent_jobs: [receipt] } } }}
+    alertEvidence={{ ok: true, count: 9, items: [related, { ...related, event_id: 'related-2' }, foreign] }}
+    renderAlert={(item, grouped) => <button type="button">{grouped ? item.event_id : item.title}</button>}
+    onClearAlerts={clear}
+  />)
+  expect(screen.getAllByRole('heading', { name: 'test-job' })).toHaveLength(1)
+  expect(screen.getByText('Succeeded')).toBeInTheDocument()
+  expect(screen.getByText('Stored failure alerts (2)')).toBeInTheDocument()
+  expect(screen.getByText('3 of 9 reported alerts shown')).toBeInTheDocument()
+  expect(screen.getByText('related')).toBeInTheDocument()
+  expect(screen.getByText('related-2')).toBeInTheDocument()
+  expect(screen.getByText('Unrelated repository alert')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Delete all operational alerts' }))
+  expect(clear).toHaveBeenCalledTimes(1)
+  rerender(<ScheduledWorkPanel
+    scheduler={{ repo: 'MAST', status: 'healthy', operational: { status: 'healthy', payload: { recent_jobs: [{ ...receipt, ok: false }] } } }}
+    alertEvidence={{ ok: true, items: [] }}
+  />)
+  expect(screen.queryByText('Stored failure alerts (2)')).not.toBeInTheDocument()
+  expect(screen.getByText('Failed')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'test-job' })).toBeInTheDocument()
+})
+
+it('retains unmatched MAST alerts and marks unavailable scheduler evidence as unknown', () => {
+  render(<ScheduledWorkPanel alertEvidence={{ ok: true, items: [{
+    source: 'mast_runtime', service: 'MAST', event_type: 'scheduled_job_failure', event_id: 'orphan',
+    title: 'MAST job old-job failed', details: { job: 'old-job' },
+  }] }} renderAlert={(item) => <span>{item.title}</span>} />)
+  expect(screen.getByText('Scheduled receipts unavailable')).toBeInTheDocument()
+  expect(screen.getByText('MAST job old-job failed')).toBeInTheDocument()
+})
+
 it('does not present a partial additional-workflow scan as complete', async () => {
   const value = report()
   for (const item of value.repositories) item.gate_evidence!.additional_workflows_complete = false
