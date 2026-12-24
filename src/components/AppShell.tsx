@@ -198,7 +198,7 @@ function ConversationSection({ closeMobile, pinned, togglePin }: ConversationPin
         type="button"
         onClick={createConversation}
         disabled={opening}
-        className="flex h-10 items-center justify-center gap-2 rounded-xl border border-cyan-300/20 bg-cyan-300/8 text-sm font-medium text-cyan-100 transition hover:bg-cyan-300/12"
+        className="flex h-10 items-center justify-center gap-2 rounded-xl border border-cyan-300/20 bg-cyan-300/8 text-sm font-medium text-cyan-100 transition hover:bg-cyan-300/12 lg:hidden"
       >
         <Plus className="h-4 w-4" /> New conversation
       </button>

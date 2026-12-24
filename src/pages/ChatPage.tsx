@@ -518,7 +518,7 @@ export function ChatPage() {
     <div className="relative flex h-full min-h-0 flex-col" data-chat-workspace>
       <PublicWebSearch key={String(webSearchEnabled)} enabled={webSearchEnabled} toolbarStart={
         <button type="button" onClick={startNewConversation} disabled={streaming || conversationLoading}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-hive px-2 text-xs font-medium text-slate-200 hover:bg-hive-raised disabled:opacity-50 lg:hidden">
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-hive px-2 text-xs font-medium text-slate-200 hover:bg-hive-raised disabled:opacity-50">
           <Plus className="h-4 w-4" aria-hidden="true" /> New chat
         </button>
       } />
