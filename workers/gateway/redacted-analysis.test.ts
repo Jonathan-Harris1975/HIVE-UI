@@ -205,3 +205,12 @@ test('one explicitly selected paid POST uses only the paid HIVE path, even if fr
   expect(result.headers.get('cache-control')).toContain('no-store')
   expect(fetch).toHaveBeenCalledTimes(1)
 })
+
+test('isolated Cloudflare credential is blocked before any backend request', async () => {
+  const { fetch, env } = setup()
+  const payload = { ...reviewed, text: 'cfut_' + 'fixture-'.repeat(6) }
+  const response = await gateway.fetch(await signed(base + '/analyse', { method: 'POST', body: JSON.stringify(payload) }), env)
+  expect(response.status).toBe(400)
+  expect(await response.json()).toEqual({ schema: redactedSchema, ok: false, reason: 'secret_detected' })
+  expect(fetch).not.toHaveBeenCalled()
+})

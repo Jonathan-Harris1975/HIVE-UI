@@ -1066,7 +1066,8 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     }
     const enabled = action.startsWith('paid/') ? env.HIVE_REDACTED_ANALYSIS_PAID_ENABLED : env.HIVE_REDACTED_ANALYSIS_ENABLED
     const response = await handleRedactedAnalysis(
-      request, action, enabled, env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN, backendTimeoutMs(env.HIVE_API_TIMEOUT_MS),
+      request, action, enabled, env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN,
+      action === 'analyse' ? Math.max(20_000, backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)) : backendTimeoutMs(env.HIVE_API_TIMEOUT_MS),
     )
     return new Response(response.body, {
       status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId),
