@@ -24,3 +24,17 @@ The gateway supplies only the exact private HIVE operator contract. The HIVE
 relay and AIMS authority remain independently fail-closed. There is no fallback
 to paid processing, auto-retry, file access, chat history, or production
 publishing through HIVE. The US$1 monthly allowance uses existing credits only.
+
+
+## Isolated Workers Free alternative
+
+The same exact HIVE gateway contract can instead use the approved dedicated
+Cloudflare Workers Free account in the HIVE backend. Before setting the gateway
+flag, verify HIVE's isolated Free account, no payment method, account-scoped
+inference credential, pinned stateless provider, synthetic owner acceptance
+and no paid fallback. No provider token is installed in this Worker. Keep the
+separate paid flag unset. Existing account services and ordinary chat remain
+unchanged. The reviewed-text analysis POST has a dedicated bounded deadline so
+that HIVE's bounded provider preflight and inference can complete without
+raising the timeout for other pages. This source change does not enable either
+gateway flag or authorize inference.

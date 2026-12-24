@@ -10,6 +10,7 @@ const encoder = new TextEncoder()
 const keyPatterns = [
   /-----BEGIN [A-Z0-9 ]{0,55}PRIVATE KEY(?: BLOCK)?-----/i,
   /(?:^|[^a-z0-9])(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{26,}|sk-[a-z0-9_-]{20,})/i,
+  /\bcfut_[A-Za-z0-9_-]{40,}\b/,
   /(?:^|[^a-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
   /\bxox[baprs]-[a-z0-9-]{18,}/i,
   /\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}/i,
