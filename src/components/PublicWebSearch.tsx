@@ -5,6 +5,7 @@ import {
   type PublicSearchResult,
 } from '../../shared/public-web-search'
 import { ApiError, apiFetch } from '../lib/api'
+import { PrivateBrowserLink } from './PrivateBrowserLink'
 
 function SearchPanel({ panelId, onClose }: { panelId: string; onClose: () => void }) {
   const [available, setAvailable] = useState<boolean | null>(null)
@@ -108,18 +109,27 @@ function SearchPanel({ panelId, onClose }: { panelId: string; onClose: () => voi
   )
 }
 
-export function PublicWebSearch({ enabled = true, toolbarStart }: { enabled?: boolean; toolbarStart?: ReactNode }) {
-  const [open, setOpen] = useState(false)
+export function PublicWebSearch({ enabled = true, toolbarStart, initialOpen = false }: { enabled?: boolean; toolbarStart?: ReactNode; initialOpen?: boolean }) {
+  const [open, setOpen] = useState(initialOpen && enabled)
+  const [previousEnabled, setPreviousEnabled] = useState(enabled)
+  if (previousEnabled !== enabled) {
+    setPreviousEnabled(enabled)
+    if (!enabled) setOpen(false)
+  }
   const trigger = useRef<HTMLButtonElement | null>(null)
   const panelId = useId()
   return (
-    <div className={`shrink-0 ${enabled ? '' : 'lg:hidden'}`}>
-      <div className="mx-auto flex max-w-4xl items-center justify-between gap-2 px-1 sm:px-6">
-        {toolbarStart}
-        {enabled && <button ref={trigger} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen(value => !value)}
-          className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-hive px-2 text-xs font-medium text-slate-200 hover:bg-hive-raised">
-          <Globe className="h-4 w-4" aria-hidden="true" /> Search the web
-        </button>}
+    <div className="shrink-0 min-w-0">
+      <div className="hive-chat-toolbar">
+        <PrivateBrowserLink />
+        <div className="hive-chat-actions">
+          {toolbarStart}
+          {enabled && <button ref={trigger} type="button" aria-label="Search the web" title="Search the web"
+            aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen(value => !value)}
+            className="hive-chat-action">
+            <Globe className="h-4 w-4" aria-hidden="true" /><span>Search the web</span>
+          </button>}
+        </div>
       </div>
       {enabled && open && <div className="mx-auto max-w-4xl pb-2 sm:px-6"><SearchPanel panelId={panelId} onClose={() => { setOpen(false); trigger.current?.focus() }} /></div>}
     </div>

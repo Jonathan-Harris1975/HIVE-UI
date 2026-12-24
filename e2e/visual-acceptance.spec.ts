@@ -575,6 +575,33 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
       await expect(page.getByRole('button', { name: 'Expand navigation' })).toHaveAttribute('aria-expanded', 'false')
       await expect(page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Operations' })).toBeVisible()
       await page.getByRole('button', { name: 'Expand navigation' }).click()
+      // Open the actual authenticated Chat and idle private viewer, without
+      // starting a remote browser or sending any model/search request.
+      await page.setViewportSize({ width: 360, height: 760 })
+      await page.goto('/chat', {waitUntil:'domcontentloaded'})
+      const chatViews = page.getByRole('navigation',{name:'Chat views'})
+      await expect(chatViews.getByRole('link',{name:'Private browser'})).toBeVisible({timeout:30_000})
+      const row = await page.locator('.hive-chat-toolbar').boundingBox()
+      for (const action of ['New chat','Search the web']) {
+        const box = await page.getByRole('button',{name:action,exact:true}).boundingBox()
+        expect(box && row && box.y >= row.y && box.y + box.height <= row.y + row.height + 1).toBe(true)
+      }
+      await chatViews.getByRole('link',{name:'Private browser'}).click()
+      await expect(page.getByRole('textbox',{name:'Website address'})).toBeVisible()
+      const quick = page.getByRole('navigation',{name:'Quick navigation'})
+      for (const [width,height] of [[320,640],[360,760],[760,360],[768,1024]]) {
+        await page.setViewportSize({width,height})
+        await expect.poll(async () => {
+          const box = await quick.boundingBox()
+          const visibleHeight = await page.evaluate(() => window.visualViewport?.height ?? window.innerHeight)
+          return !!box && box.height >= 52 && box.y + box.height <= visibleHeight + 1
+            && box.y + box.height >= visibleHeight - 2
+        }).toBe(true)
+        await expect(quick.getByRole('link',{name:'Operations'})).toBeInViewport()
+        await checkViewport(page, 'HIVE private browser ' + width)
+      }
+      await expect(page.getByRole('region',{name:'Remote browser controls'})).toBeHidden()
+      console.info('HIVE live Chat and private browser: shared navigation and visible bottom bar passed (no remote session started)')
       console.info('HIVE browser acceptance: responsive and keyboard checks passed (no private snapshot exported)')
     } finally {
       await page.request.post(origin + '/api/auth/logout', { headers: { origin } }).catch(() => undefined)

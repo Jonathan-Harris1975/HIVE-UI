@@ -81,9 +81,10 @@ input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; a
 #status:not(:empty), #address-status:not(:empty) { padding-block: .25rem; }
 
 /* Isolated viewer with HIVE's native workspace chrome. */
-body { height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
-.hive-header, .chat-tabs, .quick-navigation { flex-shrink:0; }
-.hive-header > div, .chat-tabs > div { width:100%; max-width:none; padding-inline:.75rem; }
+html { height:100%; overflow:hidden; }
+body { position:fixed; top:var(--viewer-top,0px); left:0; width:100%; height:100%; height: min(100%,100dvh); height:var(--viewer-height,min(100%,100dvh)); min-height:0; display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; overflow:hidden; }
+.hive-header, .chat-toolbar, .quick-navigation { min-width:0; }
+.hive-header > div { width:100%; max-width:none; padding-inline:.75rem; }
 .hive-header > div { min-height:64px; gap:.5rem; }
 .hive-header h1 { font-size:1rem; }
 .wordmark { margin-left:auto; }
@@ -94,7 +95,7 @@ body { height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
 .workspace-menu nav { position:absolute; min-width:13rem; top:100%; left:0; background:var(--surface); border:1px solid #31536b; border-radius:var(--radius); box-shadow:0 10px 24px #0008; padding:.35rem; }
 .workspace-menu nav a { display:flex; min-height:44px; align-items:center; padding-inline:.75rem; text-decoration:none; color:var(--muted); font-size:.875rem; }
 .workspace-menu nav a[aria-current] { color:var(--accent); background:#12334b; border-radius:var(--radius); }
-main.shell-width { flex:1; min-height:0; overflow:auto; width:100%; max-width:68rem; padding-block:.75rem; }
+main.shell-width { min-height:0; overflow:auto; width:100%; max-width:68rem; padding-block:.75rem; overscroll-behavior:contain; }
 .visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .address-bar { display:flex; flex-direction:column; gap:.25rem; }
 .address-line { display:flex; gap:.4rem; width:100%; }
@@ -117,9 +118,25 @@ main.shell-width { flex:1; min-height:0; overflow:auto; width:100%; max-width:68
 .quick-navigation a { display:flex; min-height:52px; flex-direction:column; gap:3px; align-items:center; justify-content:center; border-radius:5px; font-size:11px; text-decoration:none; color:var(--muted); }
 .quick-navigation a[aria-current] { background:#12334b; box-shadow:inset 0 2px 0 var(--accent); color:#a5f3fc; }
 @media (min-width:680px) {
-  .hive-header > div, .chat-tabs > div { padding-inline:1.5rem; }
+  .hive-header > div { padding-inline:1.5rem; }
   .address-bar { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.4rem; align-items:center; }
   .address-actions { justify-content:flex-end; }
   .hive-header h1 { font-size:1.25rem; }
   .quick-navigation a { flex-direction:row; gap:.5rem; font-size:.875rem; }
+}
+
+/* Same single contextual navigation row as the Chat workspace. */
+.chat-toolbar { display:flex; align-items:center; justify-content:space-between; gap:4px; min-width:0; min-height:48px; padding-inline:clamp(8px,2.5vw,24px); border-bottom:1px solid var(--border); background:var(--canvas); }
+.chat-tabs { display:flex; align-items:center; min-width:0; gap:4px; overflow-x:auto; scrollbar-width:none; background:transparent; border:0; }
+.chat-tabs::-webkit-scrollbar { display:none; }
+.chat-tabs a { flex:0 0 auto; padding-inline:8px; font-weight:500; white-space:nowrap; }
+.chat-tabs a[aria-current] { border-bottom-color:var(--accent); color:var(--text); font-weight:650; }
+.chat-actions { display:flex; align-items:center; flex-shrink:0; gap:2px; }
+.chat-actions a { display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px; gap:6px; padding-inline:8px; border-radius:6px; font-size:.875rem; color:var(--muted); text-decoration:none; }
+.chat-actions a:hover { background:var(--raised); color:var(--accent); }
+.chat-actions svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
+@media(max-width:639px) { .chat-actions span { display:none; } }
+.quick-navigation { min-height:59px; align-self:end; width:100%; }
+@media (max-width:1023px) {
+  .quick-navigation a { flex-direction:column; gap:3px; font-size:11px; }
 }

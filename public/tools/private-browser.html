@@ -2,13 +2,13 @@
 <html lang="en-GB">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ftfHJqzyVs9yUHI/5iNSzUP0t9Ir7MP85iOOPBhjkB8='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4zjds5a9RU5/qumVptX0liDcmfVDoiEZ8H0vuvSJvDE='; script-src-attr 'none'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
   <title>Private browser · HIVE</title>
   <link rel="stylesheet" href="/tools/private-browser/viewer.css">
-  <script src="/tools/private-browser/controls.js" integrity="sha256-ftfHJqzyVs9yUHI/5iNSzUP0t9Ir7MP85iOOPBhjkB8=" defer></script>
+  <script src="/tools/private-browser/controls.js" integrity="sha256-4zjds5a9RU5/qumVptX0liDcmfVDoiEZ8H0vuvSJvDE=" defer></script>
 </head>
 <body>
 <header class="hive-header">
@@ -23,12 +23,16 @@
     <a class="wordmark" href="/overview" aria-label="HIVE overview">HIVE</a>
   </div>
 </header>
-<nav class="chat-tabs" aria-label="Chat views">
-  <div class="shell-width">
+<div class="chat-toolbar">
+  <nav class="chat-tabs" aria-label="Chat views">
     <a href="/chat">Chat</a>
     <a href="/tools/private-browser" aria-current="page">Private browser</a>
+  </nav>
+  <div class="chat-actions">
+    <a href="/chat?new=1" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New chat</span></a>
+    <a href="/chat?search=1" aria-label="Search the web" title="Search the web"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18"/></svg><span>Search the web</span></a>
   </div>
-</nav>
+</div>
 <main class="shell-width">
   <form class="address-bar" id="address-form" aria-label="Website address">
     <label for="address" class="visually-hidden">Website address</label>

@@ -58,3 +58,19 @@ test('ordinary Chat has explicit public search, independent of drafts and the re
   expect(statusReads).toBe(1)
   expect(otherWrites).toEqual([])
 })
+
+test('returning from the private browser opens only public search, without sending a query', async ({page}) => {
+  test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL), 'Synthetic browser test only')
+  const writes: string[] = []
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (route.request().method() === 'POST') writes.push(path)
+    return route.fulfill({json: {ok:true,authenticated:true,available:true,conversations:[],models:[],presets:[]}})
+  })
+  await page.goto('/chat?search=1')
+  await expect(page.getByRole('searchbox',{name:'Public search query'})).toHaveValue('')
+  expect(writes.filter(path => path.includes('/chat/'))).toEqual([])
+  await expect(page.getByRole('button',{name:'Search the web',exact:true})).toHaveAttribute('aria-expanded','true')
+  await page.getByRole('button',{name:'Close web search'}).click()
+  await expect(page.getByRole('button',{name:'Search the web',exact:true})).toHaveAttribute('aria-expanded','false')
+})
