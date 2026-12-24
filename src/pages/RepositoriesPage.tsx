@@ -138,12 +138,12 @@ export function RepositoriesPage() {
   )
 
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 lg:p-8">
+    <div className="hive-console-page h-full overflow-y-auto">
       <div className="mx-auto max-w-7xl">
-        <section aria-busy={loading} className="rounded-3xl border border-white/8 bg-hive-panel/75 p-5 sm:p-7">
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+        <section aria-busy={loading} className="hive-page-intro">
+          <div className="hive-page-toolbar">
             <div>
-              <h2 className="mt-2 text-2xl font-semibold text-white">Repository overview</h2>
+              <h2 className="hive-page-title">Repository overview</h2>
               <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
                 Current repository release evidence, governed snapshots, Repository Memory and Intelligence.
                 Refresh, QA, Council, repair and deployment work is owned by backend automation and repository CI.
@@ -153,29 +153,29 @@ export function RepositoriesPage() {
               type="button"
               onClick={() => void loadOverview()}
               disabled={loading}
-              className="flex h-10 items-center justify-center gap-2 rounded-xl border border-white/8 bg-white/[0.04] px-4 text-xs font-medium text-slate-300 hover:bg-white/[0.07] disabled:opacity-50"
+              className="hive-secondary-action"
             >
               {loading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}
               Refresh snapshots
             </button>
           </div>
 
-          <div className="mt-6 grid grid-cols-2 gap-3 border-t border-white/8 pt-5 xl:grid-cols-4">
-            <div className="min-w-0 rounded-xl border border-[#25415b] bg-hive-raised p-3">
+          <div className="hive-console-metrics mt-3">
+            <div className="min-w-0">
               <p className="text-xs font-medium text-hive-muted">Registered</p>
-              <p className="mt-2 break-words text-xl font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${registeredCount}/${GOVERNED_REPOSITORIES.length}`}</p>
+              <p className="mt-1 break-words text-lg font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${registeredCount}/${GOVERNED_REPOSITORIES.length}`}</p>
             </div>
-            <div className="min-w-0 rounded-xl border border-[#25415b] bg-hive-raised p-3">
+            <div className="min-w-0">
               <p className="text-xs font-medium text-hive-muted">Fully current</p>
-              <p className="mt-2 break-words text-xl font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${fullyCurrentCount}/${GOVERNED_REPOSITORIES.length}`}</p>
+              <p className="mt-1 break-words text-lg font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${fullyCurrentCount}/${GOVERNED_REPOSITORIES.length}`}</p>
             </div>
-            <div className="min-w-0 rounded-xl border border-[#25415b] bg-hive-raised p-3">
+            <div className="min-w-0">
               <p className="text-xs font-medium text-hive-muted">Indexed files</p>
-              <p className="mt-2 break-words text-xl font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : totalFiles.toLocaleString()}</p>
+              <p className="mt-1 break-words text-lg font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : totalFiles.toLocaleString()}</p>
             </div>
-            <div className="min-w-0 rounded-xl border border-[#25415b] bg-hive-raised p-3">
+            <div className="min-w-0">
               <p className="text-xs font-medium text-hive-muted">Snapshot size</p>
-              <p className="mt-2 break-words text-xl font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : formatBytes(totalBytes)}</p>
+              <p className="mt-1 break-words text-lg font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : formatBytes(totalBytes)}</p>
             </div>
           </div>
           <p className="mt-3 text-xs text-slate-400">
@@ -189,7 +189,10 @@ export function RepositoriesPage() {
           </div>
         )}
 
-        <EcosystemProductionPanel renderRepositoryDetails={(repositoryId) => {
+        <EcosystemProductionPanel repositoryNeedsAttention={(repositoryId) => {
+          const repo = summariesById.get(repositoryId)
+          return loading || Boolean(error) || !repo || repositoryReadiness(repo) !== 'ready'
+        }} renderRepositoryDetails={(repositoryId) => {
           const repo = summariesById.get(repositoryId)
           const readiness = repo ? repositoryReadiness(repo) : 'unknown'
           return (
@@ -204,7 +207,7 @@ export function RepositoriesPage() {
                 <details>
                   <summary className="cursor-pointer text-slate-300">Snapshot, memory and intelligence</summary>
                   <p className="mt-2 break-words">{repo.source_filename ?? 'Source filename unavailable'}</p>
-                  <div className="mt-2 grid grid-cols-3 gap-2">
+                  <div className="hive-console-grid mt-2">
                     {(['snapshot', 'memory', 'intelligence'] as const).map((domain) => (
                       <div key={domain} className="min-w-0 rounded-lg border border-white/8 p-2">
                         <p className="break-words capitalize">{domain}</p>

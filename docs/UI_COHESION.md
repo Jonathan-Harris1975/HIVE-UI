@@ -24,3 +24,19 @@ Canvas #061126; surface #0a192d; raised #10223a; cyan accent #24c8f0; body text 
 Mobile acceptance starts at 320–360 CSS pixels: no clipped cards, overlapping actions, horizontal page overflow, duplicate job entries or disconnected navigation. Use touch-sized controls, wrapping identifiers and a compact composer that leaves usable conversation space.
 
 Visual cohesion must not change authentication, browser task permissions, approval policy, model routing, storage custody, production behavior or CSP/script integrity.
+
+## Evidence density and responsive workspace refinement
+
+- Content pages use a compact shared introduction, wrapping action toolbar and 44px
+  inputs/buttons. Avoid secondary hero cards that repeat the global page title.
+- Repository production evidence groups only currently verified records under a
+  disclosure. Active, incomplete, stale, unknown or contradictory evidence is not
+  treated as healthy; explicit filters and search expose matching records directly.
+  Governed snapshot gaps and additional workflow warnings remain separate from
+  required release gates, and their evidence is retained.
+- Integrations presents connector failures and AI Search diagnostics first; observed
+  healthy and intentionally unconfigured connectors remain accessible in separate
+  disclosures. Configuration and connection states are independent.
+- Spend data uses a readable wrapping table with fixed numeric columns and keeps
+  methodological limitations accessible. All operational controls and data remain
+  present. No new write endpoints, providers or permission changes.

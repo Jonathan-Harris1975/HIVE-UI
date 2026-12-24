@@ -232,10 +232,10 @@ export function ExecutionReviewsPage() {
   }
 
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 lg:p-8">
+    <div className="hive-console-page h-full overflow-y-auto">
       <div className="mx-auto max-w-6xl">
-        <section className="rounded-3xl border border-white/8 bg-hive-panel/75 p-5 sm:p-7">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <section className="hive-page-intro">
+          <div className="hive-page-toolbar">
             <div>
               <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
                 Plans normally arrive here from the execution preview. Approval unlocks only the configured,

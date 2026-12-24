@@ -55,11 +55,11 @@ export function LlmSpendPage() {
 
   const report = data?.available ? data.report : null
   const button =
-    'rounded-lg border border-white/15 px-3 py-2 text-sm text-slate-100 hover:bg-white/10 disabled:opacity-50'
+    'hive-secondary-action'
 
   return (
-    <div className="space-y-6 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="hive-console-page mx-auto max-w-6xl space-y-4">
+      <div className="hive-page-toolbar">
         <p className="text-sm leading-6 text-hive-muted">
           OpenRouter charges across your account, with model costs and clear evidence gaps.
         </p>
@@ -76,7 +76,7 @@ export function LlmSpendPage() {
             value={date}
             max={data?.expected_date}
             onChange={(event) => setDate(event.target.value)}
-            className="rounded-lg border border-white/15 bg-hive-surface px-3 py-2 text-white"
+            className="hive-console-field"
           />
         </label>
         <button className={button} disabled={loading}>
@@ -146,7 +146,7 @@ export function LlmSpendPage() {
               UK time. Provider totals are provisional and may be adjusted.
             </p>
           </Card>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="hive-console-grid">
             <Card>
               <Stat
                 label="Estimated GBP spend"
@@ -177,7 +177,7 @@ export function LlmSpendPage() {
             title="Account spend comparison"
             description="Changes in account totals can reflect workload changes. They do not prove efficiency savings or maintained quality."
           >
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="hive-console-grid">
               {data?.comparisons.map((row) => (
                 <Card key={row.label}>
                   <Stat
@@ -198,7 +198,7 @@ export function LlmSpendPage() {
             description="Model totals reconcile with the account charge. Repository attribution is not inferred from model names."
           >
             <Card className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="hive-data-table text-left">
                 <caption className="sr-only">OpenRouter model usage for {report.date}</caption>
                 <thead className="border-b border-white/10 text-slate-400">
                   <tr>
@@ -243,8 +243,9 @@ export function LlmSpendPage() {
           </Section>
         </>
       )}
-      <Section title="What this report can establish">
-        <Card>
+      <details className="ui-disclosure">
+        <summary>What this report can establish</summary>
+        <div className="ui-disclosure-body">
           <ul className="list-disc space-y-2 pl-5 text-sm leading-6 text-slate-300">
             <li>OpenRouter is the only LLM provider currently in scope. All account traffic is included.</li>
             <li>
@@ -260,8 +261,8 @@ export function LlmSpendPage() {
               measured baseline.
             </li>
           </ul>
-        </Card>
-      </Section>
+        </div>
+      </details>
     </div>
   )
 }

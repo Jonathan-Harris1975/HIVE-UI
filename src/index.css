@@ -458,3 +458,42 @@ input::placeholder, textarea::placeholder { opacity: 1; }
 .hive-evidence-band { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 18rem),1fr)); gap: 16px; border-block: 1px solid var(--color-hive-border); padding-block: 12px; }
 .hive-evidence-band > div { min-width: 0; }
 .hive-evidence-band a { display: inline-flex; min-height: 44px; align-items: center; font-size: .875rem; }
+
+/* Shared work surfaces: the shell owns the title; page content has one concise
+   intro, consistent action alignment and minimum touch sizes. */
+.hive-console-page { width: 100%; min-width: 0; padding: clamp(12px, 2vw, 28px); }
+.hive-page-intro { border-bottom: 1px solid var(--color-hive-border); padding-bottom: 12px; }
+.hive-page-toolbar { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px 16px; }
+.hive-page-toolbar > div, .hive-page-toolbar > p { flex: 1 1 14rem; min-width: 0; }
+.hive-page-title { font-size: 1.125rem; line-height: 1.35; font-weight: 650; color: var(--color-hive-text); }
+.hive-console-panel { min-width: 0; border: 1px solid var(--color-hive-border); border-radius: var(--radius-hive-lg);
+  background: var(--color-hive-surface); padding: clamp(10px, 1.5vw, 18px); overflow-wrap: anywhere; }
+.hive-console-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 8px; min-width: 0; }
+.hive-console-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 12px;
+  border-block: 1px solid var(--color-hive-border); padding-block: 10px; }
+.hive-filter-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; min-width: 0; }
+.hive-console-field { width: 100%; min-width: 0; min-height: 44px; padding: 8px; border: 1px solid #38526a;
+  border-radius: var(--radius-hive); background: var(--color-hive-surface); color: var(--color-hive-text); font-size: .875rem; }
+.hive-console-panel details > summary { min-height: 44px; align-content: center; cursor: pointer; }
+.hive-console-panel .hive-secondary-action { white-space: normal; max-width: 100%; }
+.hive-data-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .875rem; }
+.hive-data-table th, .hive-data-table td { overflow-wrap: anywhere; padding: 8px 4px; }
+.hive-data-table th:first-child { width: 46%; }
+.hive-data-table td { font-variant-numeric: tabular-nums; }
+.hive-data-table tbody tr:last-child { border-bottom: 0; }
+[data-density="comfortable"] .hive-console-panel { padding: 20px; }
+[data-density="comfortable"] .hive-data-table td, [data-density="comfortable"] .hive-data-table th { padding-block: 14px; }
+@media (max-width: 639px) {
+  .hive-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hive-filter-grid label:first-child { grid-column: 1/-1; }
+  .hive-console-page { padding: 12px; }
+  .hive-console-panel { padding: 10px; }
+  .hive-page-toolbar { gap: 8px; }
+  .hive-secondary-action { padding-inline: 10px; }
+  .hive-data-table { font-size: .75rem; }
+}
+
+/* Content-critical status repeats no legend but always exposes its current label. */
+.hive-status-text .hive-signal-description {
+  position: static; width: auto; height: auto; margin: 0 0 0 5px; overflow: visible; clip: auto; white-space: normal;
+}
