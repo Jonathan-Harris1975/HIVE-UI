@@ -168,10 +168,17 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNe
       || !item.gate_evidence?.deployment || gateTone([item.gate_evidence.deployment]) !== 'ready' || repositoryNeedsAttention?.(id)) return 1
     return 2
   }
+  const hasUnknownEvidence = (id: string) => {
+    const item = byId.get(id)
+    if (!current || !item) return true
+    return releasePresentation(item).status === 'unknown' || tone(item.runtime_state) === 'unknown'
+      || gateTone(Object.values(item.gate_evidence?.required_workflows || {})) === 'unknown'
+      || !item.gate_evidence?.deployment || gateTone([item.gate_evidence.deployment]) === 'unknown'
+  }
   const repositoryIds = GOVERNED_REPOSITORIES.filter((id) => {
     const textMatches = id.toLowerCase().includes(query.trim().toLowerCase())
     const rank = attentionRank(id)
-    const statusMatches = filter === 'all' || (filter === 'unknown' && !current)
+    const statusMatches = filter === 'all' || (filter === 'unknown' && hasUnknownEvidence(id))
       || (filter === 'attention' && current && rank < 2) || (filter === 'ready' && current && rank === 2)
     return textMatches && statusMatches
   }).sort((left, right) => sortBy === 'name' ? left.localeCompare(right) : attentionRank(left) - attentionRank(right) || left.localeCompare(right))

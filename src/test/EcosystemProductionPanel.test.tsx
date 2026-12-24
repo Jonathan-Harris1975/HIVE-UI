@@ -227,3 +227,16 @@ it('keeps snapshot gaps and workflow warnings outside the collapsed verified gro
   fireEvent.change(screen.getByLabelText('Find repository'), { target: { value: 'AIMS' } })
   expect(screen.getByRole('heading', { name: /^AIMS$/ })).toBeVisible()
 })
+
+it('finds unverified per-repository gates even when the aggregate is current', async () => {
+  const value = report()
+  value.repositories[2].state = 'DEGRADED'
+  value.repositories[2].gate_evidence.required_workflows.CI.status = 'missing'
+  request.mockResolvedValue(value)
+  render(<EcosystemProductionPanel />)
+  await screen.findByText('Release decision: Allowed')
+  fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'unknown' } })
+  expect(screen.getByRole('heading', { name: /^AIMS$/ })).toBeVisible()
+  expect(screen.getByText('Showing 1 of 8 repositories')).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'HIVE' })).not.toBeInTheDocument()
+})
