@@ -148,6 +148,7 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
       await expect(attentionLamp.locator('.signal-lamp')).toHaveCSS('border-top-color', 'rgb(82, 104, 124)')
       await expect(attentionLamp.locator('.signal-lamp')).toHaveCSS('border-top-left-radius', '3px')
       await expect(attentionLamp.locator('[data-active="true"]')).toHaveCSS('background-color', 'rgb(252, 211, 77)')
+      await expect(attentionLamp).toHaveCSS('color', 'rgb(252, 211, 77)')
       await expect(attentionLamp.getByText('Degraded', { exact: true })).toBeVisible()
       await test.info().attach('synthetic-command-centre-' + width + '.png', {
         body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png',
@@ -520,6 +521,8 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     }
     await page.getByPlaceholder(/Enter access key/i).focus()
     await expect(page.getByPlaceholder(/Enter access key/i)).toBeFocused()
+    await expect(page.getByPlaceholder(/Enter access key/i)).toHaveCSS('outline-color', 'rgb(36, 200, 240)')
+    await expect(page.getByPlaceholder(/Enter access key/i)).toHaveCSS('outline-style', 'solid')
   })
 })
 
@@ -586,8 +589,17 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
         const box = await page.getByRole('button',{name:action,exact:true}).boundingBox()
         expect(box && row && box.y >= row.y && box.y + box.height <= row.y + row.height + 1).toBe(true)
       }
+      await page.keyboard.press('Tab')
+      const newChat = page.getByRole('button', { name: 'New chat', exact: true })
+      await newChat.focus()
+      await expect(newChat).toHaveCSS('outline-color', 'rgb(36, 200, 240)')
+      await expect(newChat).toHaveCSS('outline-style', 'solid')
       await chatViews.getByRole('link',{name:'Private browser'}).click()
-      await expect(page.getByRole('textbox',{name:'Website address'})).toBeVisible()
+      const address = page.getByRole('textbox',{name:'Website address'})
+      await expect(address).toBeVisible()
+      await address.focus()
+      await expect(address).toHaveCSS('outline-color', 'rgb(36, 200, 240)')
+      await expect(address).toHaveCSS('outline-style', 'solid')
       const quick = page.getByRole('navigation',{name:'Quick navigation'})
       for (const [width,height] of [[320,640],[360,760],[760,360],[768,1024]]) {
         await page.setViewportSize({width,height})

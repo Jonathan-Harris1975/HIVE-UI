@@ -87,7 +87,7 @@ export const ChatMessage = memo(function ChatMessage({ message, onInspect }: Cha
                 </details>
               )}
               {message.sourceCitation?.object_key && (
-                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-emerald-300/15 bg-emerald-300/5 px-3 py-2 text-xs text-emerald-200/80">
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-hive-border bg-hive-surface px-3 py-2 text-xs text-hive-muted">
                   <span className="flex min-w-0 items-center gap-2">
                     <FileText className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
@@ -97,7 +97,7 @@ export const ChatMessage = memo(function ChatMessage({ message, onInspect }: Cha
                       <span
                         className={
                           "shrink-0 rounded-full bg-black/15 px-1.5 py-0.5 text-xs uppercase " +
-                          "tracking-wide text-emerald-100/70"
+                          "tracking-wide text-hive-muted"
                         }
                       >
                         {message.sourceCitation.lane.replace(/_/g, ' ')}
@@ -109,7 +109,7 @@ export const ChatMessage = memo(function ChatMessage({ message, onInspect }: Cha
                       href={message.sourceCitation.public_url}
                       target="_blank"
                       rel="noreferrer"
-                      className="shrink-0 rounded-md p-1 text-emerald-200/70 hover:bg-white/8 hover:text-emerald-100"
+                      className="shrink-0 rounded-md p-1 text-hive-accent hover:bg-white/8 hover:text-hive-text"
                       aria-label="Open cited source"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />

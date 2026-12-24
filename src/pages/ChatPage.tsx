@@ -541,8 +541,8 @@ export function ChatPage() {
             window.setTimeout(() => textareaRef.current?.focus(), 0)
           }} />
           {conversationLoading ? (
-            <div className="flex flex-1 items-center justify-center text-slate-400">
-              <LoaderCircle className="mr-2 h-5 w-5 animate-spin" /> Loading conversation
+            <div role="status" aria-live="polite" className="flex flex-1 items-center justify-center text-hive-muted">
+              <LoaderCircle className="mr-2 h-5 w-5 motion-safe:animate-spin" aria-hidden="true" /> Loading conversation
             </div>
           ) : messages.length === 0 ? (
             <div className="chat-empty-state flex flex-col items-center px-1 py-3 text-center">
@@ -589,14 +589,14 @@ export function ChatPage() {
           {(hasAttachedFiles || error) && (
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {hasAttachedFiles && (
-                <div className="flex max-w-full items-center gap-2 rounded-full border border-emerald-300/20 bg-emerald-300/8 px-3 py-1.5 text-xs text-emerald-100">
+                <div className="flex max-w-full items-center gap-2 rounded-full border border-hive-border bg-hive-surface px-3 py-1.5 text-xs text-hive-text">
                   <Paperclip className="h-3.5 w-3.5" />
                   <span className="max-w-[260px] truncate">
                     {attachedSources.length === 1
                       ? fileSourceLabel(attachedSources[0])
                       : `${attachedSources.length} files selected`}
                   </span>
-                  <span className="rounded-full bg-black/15 px-1.5 py-0.5 text-xs uppercase tracking-wide text-emerald-100/65">
+                  <span className="rounded-full bg-black/15 px-1.5 py-0.5 text-xs uppercase tracking-wide text-hive-muted">
                     {attachedSources.length === 1
                       ? attachedSources[0].lane.replace(/_/g, ' ')
                       : `${new Set(attachedSources.map((source) => source.lane)).size} lanes`}
@@ -605,7 +605,7 @@ export function ChatPage() {
                     type="button"
                     onClick={removeAttachment}
                     aria-label="Remove attached files"
-                    className="rounded-full p-1.5 text-emerald-100/80 hover:bg-white/10 hover:text-emerald-50"
+                    className="rounded-full p-1.5 text-hive-muted hover:bg-white/10 hover:text-hive-text"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>

@@ -1,5 +1,7 @@
 # HIVE workspace design contract
 
+The common [Headend design contract](HEADEND-DESIGN.md) is the baseline shared with AIMS; this document describes HIVE-specific implementation.
+
 HIVE is the private operator workstation, not a new production gateway. AIMS owns communications and outreach; HIVE links to the existing AIMS interface rather than copying its records.
 
 ## Ownership and navigation

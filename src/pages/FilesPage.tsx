@@ -978,7 +978,7 @@ export function FilesPage() {
                       "transition ",
                       String(
                         selectedAction === "chat"
-                          ? "bg-emerald-300/12 text-emerald-100"
+                          ? "bg-cyan-300/12 text-cyan-100"
                           : "text-slate-300 hover:bg-white/[0.05]",
                       ),
                     ].join('')
@@ -1010,7 +1010,7 @@ export function FilesPage() {
           )}
 
           {selectedAction === "chat" && selectedSources.length > 0 && (
-            <div className="mt-4 rounded-2xl border border-emerald-300/15 bg-emerald-300/[0.045] p-4 text-sm text-emerald-50">
+            <div className="mt-4 rounded-2xl border border-cyan-300/15 bg-cyan-300/[0.045] p-4 text-sm text-cyan-50">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p>
                   <span className="font-semibold">
@@ -1023,15 +1023,15 @@ export function FilesPage() {
                   type="button"
                   onClick={chatWithSelectedObjects}
                   className={
-                    "inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-emerald-300/20 " +
-                    "bg-emerald-300/10 px-3 text-xs font-medium text-emerald-100 hover:bg-emerald-300/15"
+                    "inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-cyan-300/20 " +
+                    "bg-cyan-300/10 px-3 text-xs font-medium text-cyan-100 hover:bg-cyan-300/15"
                   }
                 >
                   <MessageSquareText className="h-4 w-4" /> Open chat
                 </button>
               </div>
               {!selectedChatSupported && selectedCurrentFile && (
-                <p className="mt-2 text-xs text-emerald-100/65">
+                <p className="mt-2 text-xs text-cyan-100/65">
                   The first selected file may be download-only; HIVE will still
                   pass the R2 reference.
                 </p>
@@ -1197,7 +1197,7 @@ export function FilesPage() {
               <button
                 type="button"
                 onClick={chatWithSelectedObjects}
-                className="inline-flex h-9 items-center gap-2 rounded-xl border border-emerald-300/20 bg-emerald-300/10 px-3 text-xs font-medium text-emerald-100 hover:bg-emerald-300/15"
+                className="inline-flex h-9 items-center gap-2 rounded-xl border border-cyan-300/20 bg-cyan-300/10 px-3 text-xs font-medium text-cyan-100 hover:bg-cyan-300/15"
               >
                 <MessageSquareText className="h-4 w-4" /> Chat with selected
               </button>
@@ -1487,8 +1487,8 @@ export function FilesPage() {
                         disabled={!chatSupported}
                         onClick={() => chatWith(file)}
                         className={
-                          "flex h-9 items-center justify-center gap-2 rounded-xl border border-emerald-300/15 " +
-                          "bg-emerald-300/6 text-xs font-medium text-emerald-100 transition hover:bg-emerald-300/10 " +
+                          "flex h-9 items-center justify-center gap-2 rounded-xl border border-cyan-300/15 " +
+                          "bg-cyan-300/6 text-xs font-medium text-cyan-100 transition hover:bg-cyan-300/10 " +
                           "disabled:cursor-not-allowed disabled:opacity-35"
                         }
                       >
