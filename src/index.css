@@ -244,9 +244,20 @@ input::placeholder, textarea::placeholder { opacity: 1; }
 [role="alert"] { overflow-wrap: anywhere; }
 
 .ui-scroll-region { scrollbar-gutter: stable; overscroll-behavior: contain; }
-/* `safe center` keeps the welcome state centred when it fits, but falls back to
-   the scroll origin instead of clipping its top edge on short mobile viewports. */
+/* A new chat is a single welcome/composer cluster, not separated dashboard panels.
+   An active conversation gets its own scroll region and a stable bottom composer. */
+.chat-conversation-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-transcript { flex: 1; min-height: 0; overflow-y: auto; }
+.chat-reading-column { max-width: 47rem; }
+.chat-composer-region { flex-shrink: 0; max-height: 75%; overflow-y: auto; padding: .5rem .75rem; background: var(--color-hive-canvas); }
+.chat-conversation-stage[data-empty="true"] { justify-content: safe center; overflow-y: auto; }
+.chat-conversation-stage[data-empty="true"] .chat-transcript { flex: 0 0 auto; overflow: visible; }
+.chat-conversation-stage[data-empty="true"] .chat-composer-region { max-height: none; overflow: visible; }
+.chat-conversation-stage:not([data-empty="true"]) .chat-composer-region { border-top: 1px solid var(--color-hive-border); }
 .chat-empty-state { justify-content: safe center; }
+@media (min-width: 640px) {
+  .chat-composer-region { padding: .5rem 1.5rem .75rem; }
+}
 .ui-panel { border: 1px solid var(--color-hive-border); background: color-mix(in srgb, var(--color-hive-panel) 92%, transparent); }
 .ui-subtle-divider { border-color: var(--color-hive-border); }
 

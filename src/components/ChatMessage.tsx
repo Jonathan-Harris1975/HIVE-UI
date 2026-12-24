@@ -1,4 +1,4 @@
-import { Bot, Check, Copy, ExternalLink, FileText, Info, LoaderCircle, UserRound } from 'lucide-react'
+import { Bot, Check, Copy, ExternalLink, FileText, Info, LoaderCircle } from 'lucide-react'
 import { memo, useEffect, useRef, useState } from 'react'
 import { formatCost } from '../lib/format'
 import type { UiMessage } from '../types/api'
@@ -25,17 +25,16 @@ export const ChatMessage = memo(function ChatMessage({ message, onInspect }: Cha
   }
 
   return (
-    <article className={`group flex gap-3 sm:gap-4 ${assistant ? '' : 'justify-end'}`} aria-busy={Boolean(message.pending)}>
-      {assistant && (
-        <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-cyan-300/20 bg-cyan-300/8 text-cyan-200" aria-hidden="true">
-          <Bot className="h-4 w-4" />
-        </div>
-      )}
-
-      <div className={`min-w-0 max-w-[88%] [overflow-wrap:anywhere] ${assistant ? 'flex-1' : ''}`}>
+    <article className={`group flex ${assistant ? '' : 'justify-end'}`} aria-busy={Boolean(message.pending)}>
+      <div className={`min-w-0 [overflow-wrap:anywhere] ${assistant ? 'w-full' : 'max-w-[86%]'}`}>
+        {assistant && (
+          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-hive-muted">
+            <Bot className="h-4 w-4 text-hive-accent" aria-hidden="true" /> HIVE
+          </div>
+        )}
         <div className={assistant
-          ? 'rounded-2xl border border-white/8 bg-hive-panel/70 px-4 py-4 text-sm leading-7 text-slate-300 sm:px-5'
-          : 'rounded-hive border border-white/10 bg-hive-raised px-4 py-3 text-sm text-slate-100'}
+          ? 'text-sm leading-7 text-slate-200'
+          : 'rounded-xl bg-hive-raised px-3 py-2.5 text-sm text-slate-100 sm:px-4'}
         >
           {assistant ? (
             <>
@@ -143,11 +142,6 @@ export const ChatMessage = memo(function ChatMessage({ message, onInspect }: Cha
         </div>
       </div>
 
-      {!assistant && (
-        <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300" aria-hidden="true">
-          <UserRound className="h-4 w-4" />
-        </div>
-      )}
     </article>
   )
 })

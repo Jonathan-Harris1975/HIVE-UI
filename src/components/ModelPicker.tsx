@@ -15,7 +15,8 @@ import type { ModelSummary } from '../types/api'
 interface PopupPosition {
   left: number
   width: number
-  bottom: number
+  bottom?: number
+  top?: number
   maxHeight: number
 }
 
@@ -171,9 +172,13 @@ export function ModelPicker({ models, value, onChange, loading = false }: ModelP
       Math.max(margin, rect.left),
       Math.max(margin, viewportWidth - width - margin),
     )
-    const bottom = Math.max(margin, viewportHeight - rect.top + 8)
-    const maxHeight = Math.max(220, Math.min(560, rect.top - margin * 2))
-    setPopupPosition({ left, width, bottom, maxHeight })
+    const above = rect.top - margin - 8
+    const below = viewportHeight - rect.bottom - margin - 8
+    const openBelow = above < 300 && below > above
+    const maxHeight = Math.max(80, Math.min(560, openBelow ? below : above))
+    setPopupPosition(openBelow
+      ? { left, width, top: rect.bottom + 8, maxHeight }
+      : { left, width, bottom: Math.max(margin, viewportHeight - rect.top + 8), maxHeight })
   }, [])
 
   useEffect(() => {
@@ -265,13 +270,13 @@ export function ModelPicker({ models, value, onChange, loading = false }: ModelP
         aria-label="Choose HIVE model"
         title={selected ? modelLabel(selected) : loading ? 'Loading models' : 'Auto model'}
         className={
-          "flex h-9 w-[98px] shrink-0 items-center gap-1 rounded-lg border border-white/8 sm:gap-2 " +
-          "bg-white/[0.035] px-2 text-left text-xs text-slate-300 outline-none transition sm:px-2.5 " +
+          "flex h-11 w-[116px] shrink-0 items-center gap-1 rounded-hive sm:gap-2 " +
+          "bg-transparent px-2 text-left text-xs font-medium text-slate-300 outline-none transition sm:px-2.5 " +
           "hover:bg-white/[0.055] focus:ring-1 focus:ring-cyan-300/50 sm:w-auto sm:max-w-[260px]"
         }
       >
         <BrainCircuit className="h-3.5 w-3.5 shrink-0 text-cyan-300/70" />
-        <span className="min-w-0 flex-1 truncate">{selected ? modelLabel(selected) : loading ? 'Models…' : 'Auto'}</span>
+        <span className="min-w-0 flex-1 truncate">{selected ? modelLabel(selected) : loading ? 'Models…' : 'Auto model'}</span>
         {selected?.is_free === true && <span className="hidden rounded bg-emerald-300/10 px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide text-emerald-200 sm:inline">Free</span>}
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -283,6 +288,7 @@ export function ModelPicker({ models, value, onChange, loading = false }: ModelP
             left: popupPosition.left,
             width: popupPosition.width,
             bottom: popupPosition.bottom,
+            top: popupPosition.top,
             maxHeight: popupPosition.maxHeight,
           }}
           className="fixed z-[80] flex flex-col overflow-hidden rounded-xl border border-white/10 bg-hive-elevated/98 shadow-2xl shadow-black/50 backdrop-blur-xl"
