@@ -758,10 +758,22 @@
       refreshAddress()
     }
   }
+  // Android standalone mode can report a layout viewport taller than the
+  // visible window. Fit all shell rows to the visual viewport (no new requests).
+  function fitShell() {
+    const visual = window.visualViewport
+    if (visual && Math.abs(visual.scale - 1) > .01) return
+    const height = Math.floor(Math.min(window.innerHeight, visual?.height ?? window.innerHeight))
+    const top = Math.max(0, Math.floor(visual?.offsetTop ?? 0))
+    if (Number.isFinite(height) && height > 0) {
+      document.documentElement.style.setProperty('--viewer-height', height + 'px')
+      document.documentElement.style.setProperty('--viewer-top', top + 'px')
+    }
+  }
   function viewportSize() {
     if (viewport.classList.contains('actual-size')) return { width: 1024, height: 768 }
     const width = Math.max(280, Math.min(1024, Math.floor(viewport.clientWidth)))
-    const height = Math.max(220, Math.min(768, Math.floor(document.documentElement.clientHeight * .68)))
+    const height = Math.max(220, Math.min(768, Math.floor(document.body.clientHeight * .68)))
     // The on-screen keyboard must not continually resize the remote page while typing.
     return { width, height: document.activeElement === keys && width === frameWidth ? frameHeight : height }
   }
@@ -808,7 +820,11 @@
     }, 240)
   }
   new ResizeObserver(queueResize).observe(viewport)
-  window.addEventListener('resize', queueResize)
+  function onWindowResize() { fitShell(); queueResize() }
+  window.addEventListener('resize', onWindowResize)
+  window.visualViewport?.addEventListener('resize', onWindowResize)
+  window.visualViewport?.addEventListener('scroll', fitShell)
+  fitShell()
   keys.addEventListener('blur', queueResize)
 
   actualSize.addEventListener('click', () => {

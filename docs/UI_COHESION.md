@@ -52,3 +52,12 @@ Visual cohesion must not change authentication, browser task permissions, approv
 - File attachment, chat mode, model selection and send/stop remain direct
   controls, with distinct automatic mode and model labels. Safety, history,
   credit and restricted-workspace status remain visible before sending.
+
+### Native contextual navigation
+
+Chat and the isolated private browser use the same single AIMS-style contextual
+row: Chat, Private browser, New chat and Search the web. Compact screens retain
+44px named icon actions. The viewer's shell fits the actual visual viewport,
+not just the CSS layout viewport; navigation is outside the scrolling work
+area. Changing orientation or visible height resizes the same remote session,
+without changing its security boundary, approval or teardown policy.

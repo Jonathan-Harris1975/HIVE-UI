@@ -392,3 +392,30 @@ test('after manual handoff, only the edited approved context leaves the viewer a
  await page.getByRole('button',{name:'Stop task and take control'}).tap()
  await expect(page.getByRole('button',{name:'Stop task and take control'})).toBeHidden()
 })
+
+test('standalone Android visual viewport keeps the entire bottom navigation inside the visible area', async ({page}) => {
+  await page.addInitScript(() => {
+    // Reproduce an installed Android window where CSS layout height exceeds visible height.
+    Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => window.innerHeight - 56 })
+  })
+  const calls = await fixture(page,true,true,200,false,true)
+  await page.goto(origin+tools+'.html')
+  const nav = page.getByRole('navigation',{name:'Quick navigation'})
+  async function verifyFooter() {
+    const visibleHeight = await page.evaluate(() => window.visualViewport.height)
+    const box = await nav.boundingBox()
+    expect(box && box.height).toBeGreaterThanOrEqual(52)
+    expect(box && box.y + box.height).toBeLessThanOrEqual(visibleHeight + 1)
+    expect(box && box.y + box.height).toBeGreaterThanOrEqual(visibleHeight - 2)
+    for (const link of await nav.getByRole('link').all()) await expect(link).toBeInViewport()
+  }
+  await verifyFooter()
+  await page.getByRole('textbox',{name:'Website address'}).fill('example.org')
+  await page.getByRole('button',{name:'Go in private browser'}).tap()
+  await expect(page.locator('#screen')).toHaveAttribute('src',/^blob:/)
+  await verifyFooter()
+  await page.setViewportSize({width:760,height:360})
+  await expect.poll(()=>calls.filter(([op])=>op==='resize').length).toBe(2)
+  await verifyFooter()
+  expect(calls.filter(([op])=>op==='open')).toHaveLength(1)
+})

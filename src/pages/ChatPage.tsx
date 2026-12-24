@@ -122,6 +122,7 @@ export function ChatPage() {
     [attachedFile, attachedLane, searchParams],
   )
   const hasAttachedFiles = attachedSources.length > 0
+  const [openSearchInitially] = useState(searchParams.get('search') === '1')
   const draft = searchParams.get('draft')
   const newConversationRequested = searchParams.get('new') === '1'
   const draftKey = chatDraftKey(currentConversationId, attachedSources)
@@ -161,6 +162,13 @@ export function ChatPage() {
   useEffect(() => {
     if (!showScrollButton) endRef.current?.scrollIntoView({ behavior: streaming ? 'auto' : 'smooth', block: 'end' })
   }, [messages, streaming, showScrollButton])
+
+  useEffect(() => {
+    if (searchParams.get('search') !== '1') return
+    const next = new URLSearchParams(searchParams)
+    next.delete('search')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams])
 
   useEffect(() => {
     if (!draft) return
@@ -517,10 +525,10 @@ export function ChatPage() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col" data-chat-workspace>
-      <PublicWebSearch key={String(webSearchEnabled)} enabled={webSearchEnabled} toolbarStart={
-        <button type="button" onClick={startNewConversation} disabled={streaming || conversationLoading}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-hive px-2 text-xs font-medium text-slate-200 hover:bg-hive-raised disabled:opacity-50">
-          <Plus className="h-4 w-4" aria-hidden="true" /> New chat
+      <PublicWebSearch enabled={webSearchEnabled} initialOpen={openSearchInitially} toolbarStart={
+        <button type="button" aria-label="New chat" title="New chat" onClick={startNewConversation} disabled={streaming || conversationLoading}
+          className="hive-chat-action">
+          <Plus className="h-4 w-4" aria-hidden="true" /><span>New chat</span>
         </button>
       } />
       <div className="chat-conversation-stage" data-empty={emptyConversation}>
@@ -538,8 +546,8 @@ export function ChatPage() {
             </div>
           ) : messages.length === 0 ? (
             <div className="chat-empty-state flex flex-col items-center px-1 py-3 text-center">
-              <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">What would you like to work on?</h2>
-              <p className="mt-2 max-w-sm text-sm leading-5 text-hive-muted">Ask a question, draft something or explore an idea.</p>
+              <h2 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">Start a conversation</h2>
+              <p className="mt-2 max-w-sm text-sm leading-5 text-hive-muted">Draft, analyse or ask a question.</p>
             </div>
           ) : (
             <div className="space-y-5 py-2">

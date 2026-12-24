@@ -22,8 +22,18 @@ for (const width of [320, 360, 768, 1280]) {
     await expect(page.getByRole('button', { name: 'Search the web' })).toBeInViewport()
     await expect(page.getByRole('link', { name: 'Choose files for chat' })).toBeInViewport()
     await expect(page.getByRole('button', { name: 'New chat', exact: true })).toBeInViewport()
+    const row = await page.locator('.hive-chat-toolbar').boundingBox()
+    for (const control of [
+      tabs.getByRole('link', { name: 'Private browser' }),
+      page.getByRole('button', { name: 'New chat', exact: true }),
+      page.getByRole('button', { name: 'Search the web', exact: true }),
+    ]) {
+      const box = await control.boundingBox()
+      expect(box && row && box.y >= row.y && box.y + box.height <= row.y + row.height + 1).toBe(true)
+    }
+
     await expect(page.getByRole('link', { name: 'Restricted workspace status: Off' })).toBeInViewport()
-    const welcome = await page.getByRole('heading', { name: 'What would you like to work on?' }).boundingBox()
+    const welcome = await page.getByRole('heading', { name: 'Start a conversation' }).boundingBox()
     const composer = await page.locator('.chat-composer').boundingBox()
     expect(welcome && composer && composer.y - welcome.y - welcome.height).toBeLessThan(125)
     const draft = page.getByRole('textbox', { name: 'Message HIVE' })
@@ -42,6 +52,9 @@ for (const width of [320, 360, 768, 1280]) {
     const quickNav = page.getByRole('navigation', { name: 'Quick navigation' })
     await expect(quickNav.getByRole('link', { name: 'Chat', exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(quickNav.getByRole('link', { name: 'Operations' })).toBeInViewport()
+    await expect(page.getByRole('link', { name: 'New chat', exact: true })).toBeInViewport()
+    await expect(page.getByRole('link', { name: 'Search the web', exact: true })).toBeInViewport()
+
     await page.getByRole('textbox', { name: 'Website address' }).fill('https://example.org')
     await expect(page.getByRole('button', { name: 'Go in private browser' })).toBeEnabled()
     await expect(page.getByRole('button', { name: 'Start an autonomous browser task' })).toBeInViewport()
