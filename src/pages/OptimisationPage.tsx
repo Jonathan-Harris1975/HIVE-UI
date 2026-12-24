@@ -81,10 +81,10 @@ export function OptimisationPage() {
   }
 
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 lg:p-8">
+    <div className="hive-console-page h-full overflow-y-auto">
       <div className="mx-auto max-w-6xl">
-        <section className="rounded-3xl border border-white/8 bg-hive-panel/75 p-5 sm:p-7">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <section className="hive-page-intro">
+          <div className="hive-page-toolbar">
             <div>
               <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
                 This page shows optimisation records that have actually been written to the HIVE ledger. It does not
@@ -95,7 +95,7 @@ export function OptimisationPage() {
             <button
               type="button"
               onClick={() => void loadAll()}
-              className="flex h-10 items-center justify-center gap-2 rounded-xl border border-white/8 bg-white/[0.04] px-4 text-xs font-medium text-slate-300 hover:bg-white/[0.07]"
+              className="hive-secondary-action"
             >
               <RefreshCcw className="h-4 w-4" /> Refresh
             </button>

@@ -732,12 +732,12 @@ export function FilesPage() {
     `/api/v1/files/r2/${encodeURIComponent(selectedLane)}/view?key=${encodeURIComponent(fileKey(file))}`;
 
   return (
-    <div className="h-full overflow-y-auto p-4 sm:p-6 lg:p-8">
+    <div className="hive-console-page h-full overflow-y-auto">
       <div className="mx-auto max-w-7xl">
-        <section className="rounded-3xl border border-white/8 bg-hive-panel/75 p-5 shadow-xl shadow-black/10 sm:p-7">
-          <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+        <section className="hive-page-intro">
+          <div className="hive-page-toolbar">
             <div>
-              <h2 className="mt-2 text-2xl font-semibold text-white">
+              <h2 className="hive-page-title">
                 Browse evidence across the HIVE ecosystem
               </h2>
               <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">

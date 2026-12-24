@@ -86,7 +86,9 @@ function gateTone(gates: Gate[]): string {
 }
 const decisionLabel = (decision?: string) => decision === 'ALLOW' ? 'Allowed' : decision === 'BLOCK' ? 'Blocked' : decision || 'Unknown'
 
-export function EcosystemProductionPanel({ renderRepositoryDetails, initialQuery = '' }: { renderRepositoryDetails?: (id: string) => ReactNode; initialQuery?: string }) {
+export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNeedsAttention, initialQuery = '' }: {
+  renderRepositoryDetails?: (id: string) => ReactNode; repositoryNeedsAttention?: (id: string) => boolean; initialQuery?: string
+}) {
   const [report, setReport] = useState<ProductionReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -155,39 +157,98 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, initialQuery
   const incomplete = report?.repositories.filter((item) => item.gate_evidence?.additional_workflows_complete !== true).length || 0
   const warnings = report?.repositories.reduce((total, item) => total + (item.gate_evidence?.additional_workflow_failures?.length || 0), 0) || 0
   const runtimeHealthy = current ? report!.repositories.filter((item) => item.runtime_state === 'GREEN').length : null
-  const repositoryIds = useMemo(() => {
-    const matches = GOVERNED_REPOSITORIES.filter((id) => {
-      const item = byId.get(id)
-      const textMatches = id.toLowerCase().includes(query.trim().toLowerCase())
-      const attention = current && Boolean(item) && (
-        item!.state !== 'GREEN'
-        || item!.runtime_state !== 'GREEN'
-        || item!.gate_evidence?.additional_workflows_complete !== true
-        || Boolean(item!.gate_evidence?.additional_workflow_failures?.length)
-      )
-      const statusMatches = filter === 'all'
-        || (filter === 'unknown' && !current)
-        || (filter === 'attention' && attention)
-        || (filter === 'ready' && current && !attention)
-      return textMatches && statusMatches
-    })
-    return matches.sort((left, right) => {
-      if (sortBy === 'name') return left.localeCompare(right)
-      const attentionRank = (id: string) => {
-        const item = byId.get(id)
-        return current && item && (
-          item.state !== 'GREEN'
-          || item.runtime_state !== 'GREEN'
-          || item.gate_evidence?.additional_workflows_complete !== true
-          || Boolean(item.gate_evidence?.additional_workflow_failures?.length)
-        ) ? 0 : 1
-      }
-      return attentionRank(left) - attentionRank(right) || left.localeCompare(right)
-    })
-  }, [byId, current, filter, query, sortBy])
+  const attentionRank = (id: string) => {
+    const item = byId.get(id)
+    if (!current || !item) return 1
+    const presentation = releasePresentation(item)
+    if (presentation.status === 'error' || item.runtime_state === 'BLOCKED') return 0
+    if (item.state !== 'GREEN' || item.runtime_state !== 'GREEN' || item.gate_evidence?.additional_workflows_complete !== true
+      || item.gate_evidence?.additional_workflow_failures?.length
+      || gateTone(Object.values(item.gate_evidence?.required_workflows || {})) !== 'ready'
+      || !item.gate_evidence?.deployment || gateTone([item.gate_evidence.deployment]) !== 'ready' || repositoryNeedsAttention?.(id)) return 1
+    return 2
+  }
+  const hasUnknownEvidence = (id: string) => {
+    const item = byId.get(id)
+    if (!current || !item) return true
+    return releasePresentation(item).status === 'unknown' || tone(item.runtime_state) === 'unknown'
+      || gateTone(Object.values(item.gate_evidence?.required_workflows || {})) === 'unknown'
+      || !item.gate_evidence?.deployment || gateTone([item.gate_evidence.deployment]) === 'unknown'
+  }
+  const repositoryIds = GOVERNED_REPOSITORIES.filter((id) => {
+    const textMatches = id.toLowerCase().includes(query.trim().toLowerCase())
+    const rank = attentionRank(id)
+    const statusMatches = filter === 'all' || (filter === 'unknown' && hasUnknownEvidence(id))
+      || (filter === 'attention' && current && rank < 2) || (filter === 'ready' && current && rank === 2)
+    return textMatches && statusMatches
+  }).sort((left, right) => sortBy === 'name' ? left.localeCompare(right) : attentionRank(left) - attentionRank(right) || left.localeCompare(right))
+  // Explicit search/filter/sort shows every matching result. Only the default
+  // attention-first overview condenses currently verified healthy repositories.
+  const groupReady = current && filter === 'all' && sortBy === 'attention' && !query.trim()
+  const readyIds = groupReady ? repositoryIds.filter(id => attentionRank(id) === 2) : []
+  const visibleIds = groupReady ? repositoryIds.filter(id => attentionRank(id) < 2) : repositoryIds
+  function renderCard(id: string) {
+    const item = byId.get(id)
+    const gates = item?.gate_evidence
+    const presentation = releasePresentation(item)
+    const ci = current ? gateTone(Object.values(gates?.required_workflows || {})) : 'unknown'
+    const deployment = current && gates?.deployment ? gateTone([gates.deployment]) : 'unknown'
+    const runtime = current ? tone(item?.runtime_state) : 'unknown'
+    return (
+      <article key={id} className="hive-repository-card min-w-0 border bg-hive-surface p-3 text-xs text-slate-400">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="font-semibold text-white">{id}</h4>
+          <StatusBadge status={current ? presentation.status : 'unknown'} label={current ? presentation.label : 'Unknown'} compact />
+        </div>
+        <div className="hive-gate-grid" aria-label={id + ' evidence summary'}>
+          {([['Runtime', runtime], ['CI', ci], ['Deploy', deployment]] as const).map(([label, status]) => (
+            <div key={label}><span>{label}</span><StatusBadge status={status} label={label + ' evidence: ' + status} /></div>
+          ))}
+        </div>
+        {current && repositoryNeedsAttention?.(id) && <p className="mt-2 text-amber-200">Snapshot or index evidence needs review.</p>}
+        {current && gates?.additional_workflows_complete !== true && (
+          <p className="mt-2 text-amber-200">Additional workflow discovery is incomplete.</p>
+        )}
+        {current && (gates?.additional_workflow_failures || []).map((failure) => (
+          <p key={failure.workflow} className="mt-2 break-words text-amber-200">{failure.workflow}: {failure.status}</p>
+        ))}
+        <details className="mt-2" open={expanded[id] ?? (id === initialQuery || (current && attentionRank(id) < 2))}
+          onToggle={(event) => {
+            const open = event.currentTarget.open
+            setExpanded((prior) => prior[id] === open ? prior : { ...prior, [id]: open })
+          }}>
+          <summary className="cursor-pointer py-2 text-slate-300">Detailed evidence</summary>
+        <p className="mt-2">Runtime: {current ? runtimeLabel(item?.runtime_state) : 'Not verified'}</p>
+        <p className="mt-1">Deployment: {current ? gates?.deployment?.status || 'Unknown' : 'Not verified'}</p>
+        {renderRepositoryDetails?.(id)}
+        {current && item?.runtime_state !== 'GREEN' && (
+          <div className="mt-2 text-amber-200">
+            <p>Health: {item?.health_status || 'Unknown'} · Readiness: {item?.readiness_status || 'Unknown'}</p>
+            <p className="mt-1 leading-5">{item?.readiness?.detail || item?.detail || 'Runtime evidence is not healthy or not verified.'}</p>
+            {item?.readiness?.http_status && <p>Readiness HTTP {item.readiness.http_status}</p>}
+          </div>
+        )}
+        {current && item?.state !== 'GREEN' && <p className="mt-2 leading-5">CI/deployment: {gateSummary(item)}</p>}
+        <details className="mt-2">
+          <summary className="cursor-pointer text-slate-300">Evidence and workflow receipts</summary>
+          {gates?.sha && <p className="mt-1 font-mono">Commit {gates.sha.slice(0, 12)}</p>}
+          {current && item?.state === 'GREEN' && <p className="mt-1 leading-5">CI/deployment: {gateSummary(item)}</p>}
+          {Object.entries(gates?.required_workflows || {}).map(([name, gate]) => (
+            <p key={name} className="mt-1">{name}: {gate.status || 'Unknown'}</p>
+          ))}
+
+          {!current && (gates?.additional_workflow_failures || []).map((failure) => (
+            <p key={failure.workflow} className="mt-2 break-words">Historical: {failure.workflow}: {failure.status}</p>
+          ))}
+          {!gates && <p className="mt-1">No current evidence received.</p>}
+        </details>
+        </details>
+      </article>
+    )
+  }
 
   return (
-    <section id="ecosystem-production-readiness" aria-label="Ecosystem production readiness" className="mt-4 rounded-2xl border border-white/8 bg-hive-panel/60 p-4 sm:p-5">
+    <section id="ecosystem-production-readiness" aria-label="Ecosystem production readiness" className="hive-console-panel mt-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-white">Production readiness and governed repositories</h3>
@@ -197,7 +258,7 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, initialQuery
           </p>
         </div>
         <button type="button" onClick={() => void load()} disabled={loading}
-          className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-200 disabled:opacity-50">
+          className="hive-secondary-action">
           {loading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}
           Refresh production evidence
         </button>
@@ -237,20 +298,20 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, initialQuery
           {warnings} additional workflow failure(s) need attention, separate from the required release gates.
         </p>
       )}
-      <div className="mt-4 grid gap-2 rounded-xl border border-white/8 bg-white/[0.02] p-3 sm:grid-cols-[minmax(180px,1fr)_auto_auto]">
+      <div className="hive-filter-grid mt-3">
         <label className="text-xs text-slate-400">Find repository
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search by repository name"
-            className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-hive-surface px-3 text-sm text-white placeholder:text-slate-500"
+            className="hive-console-field mt-1.5"
           />
         </label>
         <label className="text-xs text-slate-400">Show
           <select
             value={filter}
             onChange={(event) => setFilter(event.target.value as typeof filter)}
-            className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-hive-surface px-3 text-sm text-white sm:min-w-40"
+            className="hive-console-field mt-1.5"
           >
             <option value="all">All repositories</option><option value="attention">Needs attention</option><option value="ready">Ready</option><option value="unknown">Unknown</option>
           </select>
@@ -259,71 +320,36 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, initialQuery
           <select
             value={sortBy}
             onChange={(event) => setSortBy(event.target.value as typeof sortBy)}
-            className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-hive-surface px-3 text-sm text-white sm:min-w-40"
+            className="hive-console-field mt-1.5"
           >
             <option value="attention">Attention first</option><option value="name">Name</option>
           </select>
         </label>
-        <p role="status" aria-live="polite" className="text-xs text-slate-500 sm:col-span-3">Showing {repositoryIds.length} of {GOVERNED_REPOSITORIES.length} repositories</p>
+        <p role="status" aria-live="polite" className="text-xs text-slate-500 col-span-full">Showing {repositoryIds.length} of {GOVERNED_REPOSITORIES.length} repositories</p>
       </div>
-      <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-        {repositoryIds.map((id) => {
-          const item = byId.get(id)
-          const gates = item?.gate_evidence
-          const presentation = releasePresentation(item)
-          const ci = current ? gateTone(Object.values(gates?.required_workflows || {})) : 'unknown'
-          const deployment = current && gates?.deployment ? gateTone([gates.deployment]) : 'unknown'
-          const runtime = current ? tone(item?.runtime_state) : 'unknown'
-          return (
-            <article key={id} className="hive-repository-card border bg-hive-surface p-3 text-xs text-slate-400">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="font-semibold text-white">{id}</h4>
-                <StatusBadge status={current ? presentation.status : 'unknown'} label={current ? presentation.label : 'Unknown'} compact />
-              </div>
-              <div className="hive-gate-grid" aria-label={id + ' evidence summary'}>
-                {([['Runtime', runtime], ['CI', ci], ['Deploy', deployment]] as const).map(([label, status]) => (
-                  <div key={label}><span>{label}</span><StatusBadge status={status} label={label + ' evidence: ' + status} /></div>
-                ))}
-              </div>
-              <details className="mt-2" open={expanded[id] ?? (id === initialQuery || (current && item?.state !== 'GREEN'))}
-                onToggle={(event) => {
-                  const open = event.currentTarget.open
-                  setExpanded((prior) => prior[id] === open ? prior : { ...prior, [id]: open })
-                }}>
-                <summary className="cursor-pointer py-2 text-slate-300">Detailed evidence</summary>
-              <p className="mt-2">Runtime: {current ? runtimeLabel(item?.runtime_state) : 'Not verified'}</p>
-              <p className="mt-1">Deployment: {current ? gates?.deployment?.status || 'Unknown' : 'Not verified'}</p>
-              {renderRepositoryDetails?.(id)}
-              {current && item?.runtime_state !== 'GREEN' && (
-                <div className="mt-2 text-amber-200">
-                  <p>Health: {item?.health_status || 'Unknown'} · Readiness: {item?.readiness_status || 'Unknown'}</p>
-                  <p className="mt-1 leading-5">{item?.readiness?.detail || item?.detail || 'Runtime evidence is not healthy or not verified.'}</p>
-                  {item?.readiness?.http_status && <p>Readiness HTTP {item.readiness.http_status}</p>}
-                </div>
-              )}
-              {current && item?.state !== 'GREEN' && <p className="mt-2 leading-5">CI/deployment: {gateSummary(item)}</p>}
-              <details className="mt-2">
-                <summary className="cursor-pointer text-slate-300">Evidence and workflow warnings</summary>
-                {gates?.sha && <p className="mt-1 font-mono">Commit {gates.sha.slice(0, 12)}</p>}
-                {current && item?.state === 'GREEN' && <p className="mt-1 leading-5">CI/deployment: {gateSummary(item)}</p>}
-                {Object.entries(gates?.required_workflows || {}).map(([name, gate]) => (
-                  <p key={name} className="mt-1">{name}: {gate.status || 'Unknown'}</p>
-                ))}
-                {(gates?.additional_workflow_failures || []).map((failure) => (
-                  <p key={failure.workflow} className="mt-2 text-amber-200">{failure.workflow}: {failure.status}</p>
-                ))}
-                {!gates && <p className="mt-1">No current evidence received.</p>}
-              </details>
-              </details>
-            </article>
-          )
-        })}
-        {!repositoryIds.length && (
-          <p className="rounded-xl border border-white/8 bg-hive-surface p-4 text-sm text-slate-400 md:col-span-2 xl:col-span-4">
-            No repositories match these filters. Change the search or status filter.
-          </p>
-        )}
-      </div>
+      {visibleIds.length > 0 && (
+        <div className="hive-console-grid mt-3" role="group" aria-label={groupReady ? 'Repositories needing attention' : 'Matching repositories'}>
+          {groupReady && <h4 className="col-span-full text-sm font-semibold text-white">Needs attention</h4>}
+          {visibleIds.map(renderCard)}
+        </div>
+      )}
+      {groupReady && readyIds.length > 0 && (
+        <details className="ui-disclosure mt-3">
+          <summary>
+            <span>{readyIds.length} repositories with current evidence</span>
+            <StatusBadge status="ready" label="Current" compact />
+          </summary>
+          <div className="ui-disclosure-body hive-console-grid">{readyIds.map(renderCard)}</div>
+        </details>
+      )}
+      {groupReady && !visibleIds.length && readyIds.length > 0 && (
+        <p className="mt-2 text-xs text-hive-muted">No exceptions in the reported current evidence.</p>
+      )}
+      {!repositoryIds.length && (
+        <p className="mt-3 rounded-hive border border-white/8 bg-hive-surface p-3 text-sm text-slate-400">
+          No repositories match these filters. Change the search or status filter.
+        </p>
+      )}
     </section>
   )
 }

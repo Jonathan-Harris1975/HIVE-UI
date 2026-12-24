@@ -7,7 +7,7 @@ import { validGrowthMonth, type BrandReport, type CommercialReport, type MetricV
 const formatPounds = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' })
 const formatNumber = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 })
 const unavailable = 'Unavailable'
-const buttonClass = 'rounded-lg border border-white/15 px-3 py-2 text-sm text-slate-100 hover:bg-white/10 disabled:opacity-50'
+const buttonClass = 'hive-secondary-action'
 const sourceNames = { kdp: 'KDP', affiliate: 'Affiliate', costs: 'Costs', discovery: 'Discovery' } as const
 
 function metric(value: MetricValue | undefined, kind: 'count' | 'money' | 'percent' = 'count') {
@@ -28,9 +28,9 @@ function lastCompletedMonth() {
 
 function Totals({ items }: { items: [string, string][] }) {
   return (
-    <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    <dl className="hive-console-metrics">
       {items.map(([label, value]) => (
-        <div className="min-w-0 rounded-lg border border-white/8 px-3 py-2" key={label}>
+        <div className="min-w-0" key={label}>
           <dt className="text-sm text-slate-400">{label}</dt>
           <dd className="break-words font-medium text-white">{value}</dd>
         </div>
@@ -192,7 +192,7 @@ export function GrowthIntelligencePage() {
   }
 
   return (
-    <div className="space-y-5 p-4 sm:p-6">
+    <div className="hive-console-page mx-auto max-w-6xl space-y-4">
       <p className="text-sm leading-6 text-hive-muted">
         Read-only brand, commercial and audience evidence. Opening a report does not collect new data or send anything.
       </p>
@@ -204,7 +204,7 @@ export function GrowthIntelligencePage() {
             value={month}
             required
             onChange={(event) => setMonth(event.target.value)}
-            className="rounded-lg border border-white/15 bg-hive-surface px-3 py-2 text-white"
+            className="hive-console-field"
           />
         </label>
         <button className={buttonClass} disabled={!validGrowthMonth(month)}>View report</button>

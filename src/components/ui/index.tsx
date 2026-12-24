@@ -10,9 +10,9 @@ interface SectionProps {
 
 export function Section({ title, description, action, children, className = '' }: SectionProps) {
   return (
-    <section className={`space-y-4 ${className}`}>
+    <section className={`space-y-3 ${className}`}>
       {(title || description || action) && (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="hive-page-toolbar">
           <div>
             {title && <h3 className="text-base font-semibold text-slate-100">{title}</h3>}
             {description && <p className="mt-1 text-sm leading-6 text-hive-muted">{description}</p>}
@@ -27,7 +27,7 @@ export function Section({ title, description, action, children, className = '' }
 
 export function Card({ className = '', children, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={`rounded-hive-lg bg-hive-surface p-4 shadow-hive sm:p-5 ${className}`} {...props}>
+    <div className={`hive-console-panel ${className}`} {...props}>
       {children}
     </div>
   )
@@ -56,7 +56,7 @@ export function Button({ variant = 'secondary', className = '', children, ...pro
   return (
     <button
       className={[
-        'inline-flex min-h-10 items-center justify-center gap-2 rounded-hive px-3.5 text-sm font-semibold transition',
+        'inline-flex min-h-11 items-center justify-center gap-2 rounded-hive px-3.5 text-sm font-semibold transition',
         'disabled:cursor-not-allowed disabled:opacity-50',
         variants[variant],
         className,
