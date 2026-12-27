@@ -53,6 +53,9 @@ interface ReviewResult {
   outcome?: GitHubDecisionOutcome
 }
 
+const QUEUE_REFRESH_MS = 60_000
+const QUEUE_TIMEOUT_MS = 15_000
+
 type Decision = 'approve' | 'request_changes'
 
 const DEFAULT_REVIEW_NOTE: Record<Decision, string> = {
@@ -184,6 +187,8 @@ export function GitHubApprovalsPage() {
   const [writeScope, setWriteScope] = useState<GitHubQueueResponse['write_scope']>()
   const reviewInFlight = useRef(false)
   const refreshSequence = useRef(0)
+  const queuePoll = useRef<AbortController | null>(null)
+  const currentItems = useRef<GitHubReviewItem[]>([])
   const fallbackIntents = useRef<Record<string, DecisionIntent>>({})
   const restoredIntentKey = useRef<string | null>(null)
   const detailController = useRef<AbortController | null>(null)
@@ -208,6 +213,8 @@ export function GitHubApprovalsPage() {
 
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current
+    queuePoll.current?.abort()
+    queuePoll.current = null
     setLoading(true)
     setCheckedAt(null)
     setWriteScope(undefined)
@@ -236,6 +243,7 @@ export function GitHubApprovalsPage() {
         setError(queue.message || 'The live GitHub review queue is unavailable.')
         setItems([])
       } else {
+        currentItems.current = queue.items
         setItems(queue.items)
         setWriteScope(queue.write_scope)
         setQueueReady(true)
@@ -256,10 +264,73 @@ export function GitHubApprovalsPage() {
     void refresh()
     return () => {
       refreshSequence.current += 1
+      queuePoll.current?.abort()
       historySequence.current += 1
       detailController.current?.abort()
     }
   }, [refresh])
+
+  // Refresh the queue without tearing down current revision-bound review evidence.
+  // A changed head must never inherit the old confirmation or its saved intent.
+  useEffect(() => {
+    if (!owner || owner.enabled === false || loading || busy !== null) return
+    let active = true
+    let timeout = 0
+    async function recheck() {
+      if (!active || document.visibilityState !== 'visible' || queuePoll.current || reviewInFlight.current) return
+      const controller = new AbortController()
+      queuePoll.current = controller
+      const sequence = refreshSequence.current
+      timeout = window.setTimeout(() => controller.abort(), QUEUE_TIMEOUT_MS)
+      try {
+        const queue = await apiFetch<GitHubQueueResponse>('/v1/github-approvals?include_read_only=true', { signal: controller.signal })
+        if (!active || sequence !== refreshSequence.current) return
+        if (controller.signal.aborted) throw new Error('The live GitHub review queue refresh timed out.')
+        if (!queue.ok || !Array.isArray(queue.items)) throw new Error(queue.message || 'The live GitHub review queue is unavailable.')
+        const oldKeys = new Set(currentItems.current.map(exactReviewKey))
+        const newKeys = new Set(queue.items.map(exactReviewKey))
+        const changed = oldKeys.size !== newKeys.size || [...oldKeys].some(key => !newKeys.has(key))
+        currentItems.current = queue.items
+        setItems(queue.items)
+        setWriteScope(queue.write_scope)
+        setCheckedAt(queue.checked_at && Number.isFinite(Date.parse(queue.checked_at)) ? queue.checked_at : null)
+        setQueueReady(true)
+        setError(null)
+        if (changed) {
+          setExpanded(null)
+          setHistoryReady(false)
+          void refreshHistory()
+        }
+        if (pending && !newKeys.has(exactReviewKey(pending.item))) {
+          setReviewStale(true)
+          setReviewError('The pull request head changed or is no longer in the live review queue. Close this confirmation and review the current revision.')
+        }
+      } catch (caught) {
+        if (!active || sequence !== refreshSequence.current) return
+        setQueueReady(false)
+        setCheckedAt(null)
+        setError(caught instanceof Error ? caught.message : 'The live GitHub review queue could not be refreshed.')
+      } finally {
+        window.clearTimeout(timeout)
+        if (queuePoll.current === controller) queuePoll.current = null
+      }
+    }
+    const trigger = () => { void recheck() }
+    const timer = window.setInterval(trigger, QUEUE_REFRESH_MS)
+    document.addEventListener('visibilitychange', trigger)
+    window.addEventListener('focus', trigger)
+    window.addEventListener(GITHUB_APPROVAL_QUEUE_CHANGED, trigger)
+    return () => {
+      active = false
+      queuePoll.current?.abort()
+      queuePoll.current = null
+      window.clearTimeout(timeout)
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', trigger)
+      window.removeEventListener('focus', trigger)
+      window.removeEventListener(GITHUB_APPROVAL_QUEUE_CHANGED, trigger)
+    }
+  }, [owner, loading, busy, pending, refreshHistory])
 
   useEffect(() => {
     const awaitingOutcome = history.some(item => item.outcome?.merge?.state === 'queued'
@@ -369,6 +440,9 @@ export function GitHubApprovalsPage() {
       const result = await apiFetch<{ ok: boolean; detail?: GitHubReviewDetail; message?: string }>(`/v1/github-approvals/detail?${query}`, { signal: controller.signal })
       if (controller.signal.aborted) return
       const detail = result.detail
+      if (detail && detail.head_sha !== item.head_sha) {
+        window.dispatchEvent(new Event(GITHUB_APPROVAL_QUEUE_CHANGED))
+      }
       if (!result.ok || !detail || detail.schema_version !== 1
         || detail.repository !== item.repository || detail.number !== item.number
         || detail.head_sha !== item.head_sha || !/^[0-9a-f]{40}$/i.test(detail.base_sha)
@@ -398,7 +472,7 @@ export function GitHubApprovalsPage() {
     void loadDetail(item)
   }
 
-  const pendingStillCurrent = owner?.connected === true && pending !== null && items.some(
+  const pendingStillCurrent = queueReady && owner?.connected === true && pending !== null && items.some(
     (item) => exactReviewKey(item) === exactReviewKey(pending.item)
       && item.review_in_hive === true
       && (!isOwnPullRequest(item, owner) || (pending.decision === 'approve' && writeScope === 'governed')),
@@ -476,8 +550,8 @@ export function GitHubApprovalsPage() {
         <div>
           <p className="max-w-3xl text-sm leading-6 text-slate-300">
             Review open PRs carrying `autonomy:risk-approval-required`, `high-risk`, `risk:high`, `risk/high` or `risk-high`.
-            HIVE refreshes the PR, confirms the exact head SHA and checks CI immediately
-            before it submits an owner review.
+            The queue refreshes automatically every minute while visible and when you return to this page.
+            HIVE rechecks the exact head SHA and CI before submitting an owner review.
           </p>
           {owner?.connected && !loading && !error && (
             <p className="mt-3 text-sm text-slate-400" role="status">
