@@ -110,6 +110,24 @@ describe('Login / session flow', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('signed-out')
   })
 
+  it('keeps the wake screen visible and signs in automatically after a pending cold start', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: 'no session' }, { status: 401 }))
+      .mockResolvedValueOnce(jsonResponse({ ok: false, authenticated: false, code: 'hive_waking', hive_state: 'starting' }, { status: 202 }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true, authenticated: true }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true, status: 'healthy' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    render(<AuthProvider><Harness /></AuthProvider>)
+    await user.type(await screen.findByPlaceholderText(/enter access key/i), 'a-valid-key')
+    await user.click(screen.getByRole('button', { name: /unlock console/i }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Bringing your ecosystem online')
+    expect(screen.getByTestId('status')).toHaveTextContent('signed-out')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('signed-in'), { timeout: 3500 })
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/auth/login')).toHaveLength(2)
+  })
+
   it('disables the submit button while a login request is in flight', async () => {
     let resolveLogin: (value: Response) => void = () => {}
     const fetchMock = vi

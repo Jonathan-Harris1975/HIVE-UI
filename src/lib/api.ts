@@ -116,12 +116,33 @@ async function authFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   return payload as T
 }
 
-export function loginUi(accessKey: string): Promise<UiSessionResponse> {
-  return authFetch<UiSessionResponse>('/auth/login', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ access_key: accessKey }),
-  })
+export async function loginUi(accessKey: string): Promise<UiSessionResponse> {
+  const deadline = Date.now() + 150_000
+  while (Date.now() < deadline) {
+    const response = await sameOriginFetch('/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hive-login-wake': 'poll' },
+      body: JSON.stringify({ access_key: accessKey }),
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+    })
+    const payload = await parseResponsePayload(response)
+    // Only a verified gateway pending response can authorise another attempt.
+    // Never replay an ambiguous network failure or an AIMS resume failure.
+    if (response.status === 202 && responseCode(payload) === 'hive_waking') {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      await new Promise<void>(resolve => setTimeout(resolve, Math.min(2_000, remaining)))
+      continue
+    }
+    if (!response.ok) {
+      throw new ApiError(responseDetail(response, payload), response.status, payload,
+        response.headers.get('x-request-id'), responseCode(payload))
+    }
+    const session = payload as UiSessionResponse | null
+    if (response.status === 200 && session?.ok === true && session.authenticated === true) return session
+    throw new ApiError('HIVE returned an unexpected sign-in response.', response.status, payload)
+  }
+  throw new ApiError('HIVE is taking longer than expected to start. Please try again shortly.', 503, null, null, 'hive_wake_timeout')
 }
 
 export function getUiSession(): Promise<UiSessionResponse> {
