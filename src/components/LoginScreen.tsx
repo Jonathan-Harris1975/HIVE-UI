@@ -34,7 +34,7 @@ export function LoginScreen() {
             <LoaderCircle className="mb-4 h-5 w-5 motion-safe:animate-spin text-hive-muted" aria-hidden="true" />
             <h1 className="text-hive-lg font-semibold text-hive-text">Bringing your ecosystem online</h1>
             <p className="mt-2 max-w-sm text-hive-sm leading-6 text-hive-muted">
-              Verifying access and preparing the console. It opens automatically when the connection is ready.
+              Verifying access and preparing the console. If HIVE is asleep, this can take up to a couple of minutes. It opens automatically when the connection is ready.
             </p>
           </div>
         )}
