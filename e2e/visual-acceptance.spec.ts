@@ -146,8 +146,9 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
       const attentionLamp = overview.locator('.hive-evidence-list [title="Degraded"]')
       await expect(attentionLamp).toHaveCount(1)
       await expect(attentionLamp.locator('.signal-lamp')).toHaveCSS('border-top-color', 'rgb(82, 104, 124)')
-      await expect(attentionLamp.locator('.signal-lamp')).toHaveCSS('border-top-left-radius', '3px')
-      await expect(attentionLamp.locator('[data-active="true"]')).toHaveCSS('background-color', 'rgb(252, 211, 77)')
+      await expect(attentionLamp.locator('.signal-lamp')).toHaveCSS('border-top-left-radius', '999px')
+      await expect(attentionLamp.locator('[data-active="true"]')).toHaveCSS('border-top-left-radius', '50%')
+      await expect(attentionLamp.locator('[data-active="true"]')).toHaveCSS('background-color', 'rgb(255, 207, 50)')
       await expect(attentionLamp).toHaveCSS('color', 'rgb(252, 211, 77)')
       await expect(attentionLamp.getByText('Degraded', { exact: true })).toBeVisible()
       await test.info().attach('synthetic-command-centre-' + width + '.png', {
