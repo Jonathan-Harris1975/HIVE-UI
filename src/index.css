@@ -382,22 +382,22 @@ input::placeholder, textarea::placeholder { opacity: 1; }
 /* Signal lamps: restrained hi-fi / studio-console hardware, not flashing alerts. */
 .signal-lamp {
   display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto;
-  padding: 3px; border: 1px solid #52687c; border-radius: 3px;
+  padding: 3px; border: 1px solid #52687c; border-radius: 999px;
   background: var(--color-hive-canvas);
   vertical-align: middle; line-height: 1;
 }
 .signal-lamp > span {
   display: block; width: 9px; height: 9px; flex: 0 0 9px;
-  box-sizing: border-box; border-radius: 1px; background: #121d2b; border: 1px solid #71839a;
+  box-sizing: border-box; border-radius: 50%; background: #121d2b; border: 1px solid #71839a;
 }
 .signal-lamp > span[data-active="true"] {
   background: currentColor; border-color: currentColor;
-  box-shadow: none;
+  box-shadow: 0 0 5px currentColor;
 }
 /* Saturated LED lenses; text retains the existing readable semantic colours. */
-.signal-lamp[data-tone="bg-rose-300"] { color: var(--color-hive-danger); }
-.signal-lamp[data-tone="bg-amber-300"] { color: var(--color-hive-warning); }
-.signal-lamp[data-tone="bg-emerald-300"] { color: var(--color-hive-success); }
+.signal-lamp[data-tone="bg-rose-300"] { color: #ff5267; }
+.signal-lamp[data-tone="bg-amber-300"] { color: #ffcf32; }
+.signal-lamp[data-tone="bg-emerald-300"] { color: #36e78c; }
 .signal-lamp[data-tone="bg-cyan-300"] { color: var(--color-hive-muted); }
 .signal-lamp[data-tone="bg-violet-300"] { color: var(--color-hive-muted); }
 .signal-lamp[data-tone="bg-slate-500"] { color: var(--color-hive-muted); }
@@ -405,7 +405,7 @@ input::placeholder, textarea::placeholder { opacity: 1; }
 @media (forced-colors: active) {
   .signal-lamp { border-color: CanvasText; background: Canvas; }
   .signal-lamp > span { border-color: GrayText; background: Canvas; }
-  .signal-lamp > span[data-active="true"] { background: CanvasText; border-color: CanvasText; outline: 1px solid CanvasText; }
+  .signal-lamp > span[data-active="true"] { background: CanvasText; border-color: CanvasText; outline: 1px solid CanvasText; box-shadow: none; }
 }
 
 /* Compact command-centre controls and consistent hardware-panel geometry. */

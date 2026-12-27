@@ -333,7 +333,7 @@ async function ensureServiceAwake(env: Env, requestId: string): Promise<{ ok: bo
   return { ok: false, owner: false, state: after === 'unknown' ? before : after }
 }
 
-async function wakeHiveForLogin(env: Env, requestId: string): Promise<{ ok: boolean; state: KoyebServiceState }> {
+async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Promise<{ ok: boolean; state: KoyebServiceState }> {
   // Koyeb wakes Scale-to-Zero services on HTTP traffic; manual scaling can override that policy.
   const backend = validateBackendBaseUrl(env.HIVE_API_BASE_URL)
   if (!backend) {
@@ -342,8 +342,9 @@ async function wakeHiveForLogin(env: Env, requestId: string): Promise<{ ok: bool
   }
 
   const readyUrl = new URL('/readyz', backend)
-  const deadline = Date.now() + HIVE_LOGIN_WAKE_TIMEOUT_MS
   const probeTimeoutMs = backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)
+  const wakeWindowMs = poll ? Math.min(probeTimeoutMs, 10_000) : HIVE_LOGIN_WAKE_TIMEOUT_MS
+  const deadline = Date.now() + wakeWindowMs
   let retryDelayMs = 500
   let attempts = 0
   let lastStatus: number | undefined
@@ -366,9 +367,11 @@ async function wakeHiveForLogin(env: Env, requestId: string): Promise<{ ok: bool
 
       lastStatus = response.status
       await response.body?.cancel()
-      if (!isRetryableUpstreamStatus(response.status) && response.status !== 429) break
+      if (!isRetryableUpstreamStatus(response.status) && ![408, 429, 500].includes(response.status)) break
+      if (poll) return { ok: false, state: 'starting' }
     } catch (error) {
       lastError = error instanceof Error ? error.name : 'network_error'
+      if (poll) return { ok: false, state: 'starting' }
     }
 
     const timeLeftMs = deadline - Date.now()
@@ -380,7 +383,7 @@ async function wakeHiveForLogin(env: Env, requestId: string): Promise<{ ok: bool
   console.error('HIVE login wake/readiness request failed', {
     request_id: requestId,
     attempts,
-    elapsed_ms: HIVE_LOGIN_WAKE_TIMEOUT_MS - Math.max(0, deadline - Date.now()),
+    elapsed_ms: wakeWindowMs - Math.max(0, deadline - Date.now()),
     ...(lastStatus ? { status: lastStatus } : {}),
     ...(lastError ? { error: lastError } : {}),
   })
@@ -602,7 +605,14 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     try { await clearLoginFailures(env, request) } catch {
       return errorResponse('login_rate_limiter_unavailable', 'Login protection is temporarily unavailable.', 503, requestId)
     }
-    const hiveLifecycle = await wakeHiveForLogin(env, requestId)
+    // Browser clients opt into a bounded readiness poll rather than holding one
+    // HTTP request open across the entire Koyeb cold start. No session or AIMS
+    // power action is issued for an intermediate response.
+    const poll = request.headers.get('x-hive-login-wake') === 'poll'
+    const hiveLifecycle = await wakeHiveForLogin(env, requestId, poll)
+    if (poll && hiveLifecycle.state === 'starting') {
+      return jsonResponse({ ok: false, authenticated: false, code: 'hive_waking', hive_state: 'starting' }, 202, requestId, { 'retry-after': '2' })
+    }
     if (!hiveLifecycle.ok) {
       return errorResponse('hive_wake_failed', 'HIVE is not ready yet. Try again shortly.', 503, requestId)
     }

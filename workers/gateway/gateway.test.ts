@@ -928,3 +928,43 @@ test('private browser enters the real HIVE gateway and logout revokes its privat
   expect(broker.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/open','/revoke','/open'])
   expect(broker.mock.calls.every(([req]) => !req.headers.has('cookie'))).toBe(true)
 })
+
+test('cold-start poll reports pending without session or AIMS action, then completes when ready', async () => {
+  const env = {
+    HIVE_UI_ACCESS_KEY: 'test-ui-access-key',
+    HIVE_UI_SESSION_SECRET: 'test-only-session-signing-secret',
+    HIVE_API_BASE_URL: 'https://backend.example',
+    LOGIN_RATE_LIMITER: {
+      idFromName: () => 'rate-test',
+      get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }),
+    },
+    KOYEB_TOKEN: 'test-operations-token',
+    KOYEB_SERVICE_ID_AIMS: 'test-aims',
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  const upstream = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response('starting', { status: 503 }))
+    .mockRejectedValueOnce(new DOMException('probe timed out', 'TimeoutError'))
+    .mockResolvedValueOnce(Response.json({ ready: true }))
+    .mockResolvedValueOnce(Response.json({ status: 'healthy' }))
+  const login = () => gateway.fetch(new Request('https://hive.example/api/auth/login', {
+    method: 'POST',
+    headers: { origin: 'https://hive.example', 'content-type': 'application/json', 'x-hive-login-wake': 'poll' },
+    body: JSON.stringify({ access_key: 'test-ui-access-key' }),
+  }), env)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const pending = await login()
+    expect(pending.status).toBe(202)
+    expect(pending.headers.get('set-cookie')).toBeNull()
+    expect(pending.headers.get('retry-after')).toBe('2')
+    expect(await pending.json()).toMatchObject({ authenticated: false, code: 'hive_waking', hive_state: 'starting' })
+    expect(upstream).toHaveBeenCalledTimes(attempt + 1)
+  }
+  const ready = await login()
+  expect(ready.status).toBe(200)
+  expect(ready.headers.get('set-cookie')).toContain('__Host-hive_session=')
+  expect(await ready.json()).toMatchObject({ authenticated: true, hive_state: 'healthy' })
+  expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
+    'https://backend.example/readyz', 'https://backend.example/readyz', 'https://backend.example/readyz',
+    'https://app.koyeb.com/v1/services/test-aims',
+  ])
+})
