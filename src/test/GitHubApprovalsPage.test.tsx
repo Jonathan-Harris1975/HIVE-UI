@@ -210,6 +210,50 @@ describe('GitHub high-risk review page', () => {
     expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(1)
   })
 
+  it('refreshes the current head on focus without transferring an open approval', async () => {
+    const updated = { ...item, head_sha: 'c'.repeat(40) }
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce({ ok: true, items: [updated] })
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    const dialog = screen.getByRole('dialog')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /confirm approval/i })).toBeEnabled())
+    window.dispatchEvent(new Event('focus'))
+    expect(await within(dialog).findByText(/head changed or is no longer in the live review queue/i)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: /confirm approval/i })).toBeDisabled()
+    await user.keyboard('{Escape}')
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    expect(within(screen.getByRole('dialog')).getByText(updated.head_sha)).toBeInTheDocument()
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(0)
+  })
+
+  it('keeps an unchanged in-progress confirmation intact on a live refresh', async () => {
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue).mockResolvedValueOnce(queue)
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: /confirm approval/i })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3))
+    expect(confirm).toBeEnabled()
+    expect(evidenceFetch.mock.calls.filter(([path]) => path.includes('/detail?'))).toHaveLength(1)
+  })
+
+  it('disables confirmation when the live queue refresh fails', async () => {
+    apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce({ ok: false, message: 'GitHub queue unavailable' })
+    const user = userEvent.setup()
+    render(<GitHubApprovalsPage />)
+    await user.click(await screen.findByRole('button', { name: /^approve$/i }))
+    const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: /confirm approval/i })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(confirm).toBeDisabled())
+    expect(apiFetch.mock.calls.filter(([path]) => path === '/v1/github-approvals/decision')).toHaveLength(0)
+  })
+
   it('does not show success without GitHub review and durable audit evidence', async () => {
     apiFetch.mockResolvedValueOnce(connected).mockResolvedValueOnce(queue)
       .mockResolvedValueOnce({ ok: true, decision: 'approve' })
