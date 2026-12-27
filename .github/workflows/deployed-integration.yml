@@ -36,6 +36,7 @@ jobs:
       - name: Validate exact deployment SHA
         env:
           SELECTED_MAIN_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           printf 'HIVE_APPROVAL_SCOPE_EVIDENCE_PATH=%s/hive-approval-scope.json\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -46,6 +47,10 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$EXPECTED_DEPLOYMENT_SHA" != "$SELECTED_MAIN_SHA" ]]; then
             echo "Manual verification must target the current main SHA selected for this run" >&2
             exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+            test "$EXPECTED_DEPLOYMENT_SHA" = "$current_sha"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,3 +118,4 @@ jobs:
           name: deployed-integration-attestation-${{ env.EXPECTED_DEPLOYMENT_SHA }}
           path: deployed-integration-attestation.json
           retention-days: 90
+
