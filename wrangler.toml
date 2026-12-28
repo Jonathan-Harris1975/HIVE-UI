@@ -86,3 +86,9 @@ new_sqlite_classes = ["PrivateBrowserTest"]
 binding = "HIVE_PRIVATE_BROWSER_BROKER"
 service = "hive-public-browser-runtime"
 entrypoint = "PrivateBrowserBinding"
+
+# Persist the private, route-less SAGE service binding across governed deployments.
+# Ingress selection and distinct credentials remain operator-controlled.
+[[services]]
+binding = "HIVE_SAGE_INGRESS"
+service = "sage-edge"
