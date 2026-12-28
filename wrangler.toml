@@ -92,3 +92,12 @@ entrypoint = "PrivateBrowserBinding"
 [[services]]
 binding = "HIVE_SAGE_INGRESS"
 service = "sage-edge"
+
+# Always-online, route-less UI session custody (selection remains operator-controlled).
+[[durable_objects.bindings]]
+name = "HIVE_SESSION_CUSTODY"
+class_name = "HiveSessionCustody"
+
+[[migrations]]
+tag = "hive-session-custody-v1"
+new_sqlite_classes = ["HiveSessionCustody"]
