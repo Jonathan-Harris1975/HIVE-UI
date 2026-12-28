@@ -7,8 +7,13 @@ independent of HIVE. MAST #338's HIVE pause refusal is unchanged.
 
 ## Operation and configuration
 
-The route-less `HIVE_SESSION_CUSTODY` SQLite Durable Object is declared in
-wrangler.toml and uses a single named identity for all HIVE-UI sessions.
+The route-less `HIVE_SESSION_CUSTODY` SQLite Durable Object binding is declared in
+wrangler.toml and uses a separate fixed named object in the already migrated
+LoginRateLimiter class. The dispatcher enforces exact object ID and internal
+host for each protocol; rate-limiter state and custody state cannot be accessed
+through each other. Reusing the existing migrated class avoids a new Durable
+Object migration, which Cloudflare preview uploads cannot apply. The custody
+object is one authoritative identity for all HIVE-UI sessions.
 Selection is operator-controlled `HIVE_SESSION_CUSTODY_ENABLED=true`; absent
 or explicitly false preserves existing authentication. Invalid selected
 configuration fails closed. The dedicated `HIVE_SESSION_CUSTODY_TOKEN` must be

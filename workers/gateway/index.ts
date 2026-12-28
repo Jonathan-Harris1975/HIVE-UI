@@ -36,8 +36,10 @@ import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
 import { hiveIngress, type HiveSageIngressEnv } from './hive-sage-ingress'
-import { recordSessionCustody, sessionCustodyConfigured, sessionCustodySelected, type SessionCustodyEnv } from './session-custody'
-export { HiveSessionCustody } from './session-custody'
+import {
+  HiveSessionCustody, HIVE_SESSION_CUSTODY_OBJECT_NAME, HIVE_SESSION_CUSTODY_ORIGIN,
+  recordSessionCustody, sessionCustodyConfigured, sessionCustodySelected, type SessionCustodyEnv,
+} from './session-custody'
 import { handleTextBeeKdpOtpWebhook } from './textbee-webhook'
 import { validGrowthMonth } from '../../shared/growth-intelligence'
 import { readGrowthIntelligence } from './growth-intelligence'
@@ -1436,10 +1438,22 @@ async function serveAssets(request: Request, env: Env): Promise<Response> {
 }
 
 export class LoginRateLimiter {
-  constructor(private readonly state: DurableObjectState) {}
+  constructor(private readonly state: DurableObjectState, private readonly env: Env) {}
 
   async fetch(request: Request): Promise<Response> {
-    if (new URL(request.url).pathname !== '/attempt') return new Response('Not found', { status: 404 })
+    const url = new URL(request.url)
+    // Cloudflare preview uploads cannot apply new DO class migrations. Use
+    // the already migrated SQLite class, a separate fixed object identity,
+    // and an exact host boundary. Neither protocol may access the other's state.
+    const custodyId = this.env.HIVE_SESSION_CUSTODY?.idFromName(HIVE_SESSION_CUSTODY_OBJECT_NAME)
+    const custodyObject = !!custodyId && this.state.id.toString() === custodyId.toString()
+    if (url.origin === HIVE_SESSION_CUSTODY_ORIGIN) {
+      if (!custodyObject) return new Response('Not found', { status: 404 })
+      return new HiveSessionCustody(this.state, this.env).fetch(request)
+    }
+    if (custodyObject || url.origin !== 'https://login-rate-limiter' || url.pathname !== '/attempt' || url.search) {
+      return new Response('Not found', { status: 404 })
+    }
     const now = Date.now()
     let attempt = await this.state.storage.get<LoginAttempt>('attempt')
     if (attempt && attempt.resetAt <= now) {

@@ -16,8 +16,10 @@ export interface SessionCustodyEnv {
   HIVE_SAGE_WAKE_TOKEN?: string
 }
 
-const HOST = 'https://hive-session-custody.internal'
-const KEY = 'hive-ui-session-custody-v1'
+export const HIVE_SESSION_CUSTODY_ORIGIN = 'https://hive-session-custody.internal'
+export const HIVE_SESSION_CUSTODY_OBJECT_NAME = 'hive-ui-session-custody-v1'
+const HOST = HIVE_SESSION_CUSTODY_ORIGIN
+const KEY = HIVE_SESSION_CUSTODY_OBJECT_NAME
 const TOKEN = /^[A-Za-z0-9_-]{43,128}$/
 const HEX = /^[a-f0-9]{64}$/
 const FENCE = /^[a-f0-9]{32}$/
