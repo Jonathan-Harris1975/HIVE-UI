@@ -1,4 +1,5 @@
 import { publicSearchProvider, publicSearchAvailable, publicSearchInput, publicSearchResults, webSearchMaxBody, webSearchPath } from '../../shared/public-web-search'
+import type { HiveUpstreamFetch } from './hive-sage-ingress'
 import { validateBackendBaseUrl } from './upstream'
 
 async function readBoundedJson(message: Request | Response, max: number, signal: AbortSignal): Promise<unknown> {
@@ -42,7 +43,7 @@ async function readBoundedJson(message: Request | Response, max: number, signal:
 
 export async function handlePublicWebSearch(
   request: Request, status: boolean, enabled: string | undefined,
-  backend: string | undefined, adminToken: string | undefined,
+  backend: string | undefined, adminToken: string | undefined, fetcher: HiveUpstreamFetch = fetch,
 ): Promise<Response> {
   const base = enabled === 'true' ? validateBackendBaseUrl(backend) : null
   const token = adminToken?.trim()
@@ -57,7 +58,7 @@ export async function handlePublicWebSearch(
   if (signal.aborted) return status ? json({ available: false }) : json({ ok: false, code: 'web_search_unverified' }, 502)
   if (!status && !query) return json({ ok: false, code: 'web_search_query_invalid' }, 400)
   try {
-    const upstream = await fetch(new URL(webSearchPath + (status ? '/status' : ''), base).href, {
+    const upstream = await fetcher(new URL(webSearchPath + (status ? '/status' : ''), base).href, {
       method: status ? 'GET' : 'POST',
       signal, redirect: 'manual', cache: 'no-store',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(status ? {} : { 'Content-Type': 'application/json' }) },

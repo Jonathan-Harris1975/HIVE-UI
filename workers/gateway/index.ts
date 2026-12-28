@@ -35,6 +35,7 @@ import { ownerEntryReserved, vaultOwnerEntry, type VaultOwnerEntryEnv } from './
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
+import { hiveIngress, type HiveSageIngressEnv } from './hive-sage-ingress'
 import { handleTextBeeKdpOtpWebhook } from './textbee-webhook'
 import { validGrowthMonth } from '../../shared/growth-intelligence'
 import { readGrowthIntelligence } from './growth-intelligence'
@@ -50,7 +51,7 @@ import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fix
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv {
+interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv {
   HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?: string
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
@@ -128,6 +129,7 @@ const REQUEST_HEADER_DENYLIST = new Set([
   'x-forwarded-proto',
   'x-hive-ui-key',
   'x-hive-github-owner-token',
+  'x-sage-hive-ingress-token',
 ])
 
 const RESPONSE_HEADER_DENYLIST = new Set([
@@ -335,7 +337,8 @@ async function ensureServiceAwake(env: Env, requestId: string): Promise<{ ok: bo
 
 async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Promise<{ ok: boolean; state: KoyebServiceState }> {
   // Koyeb wakes Scale-to-Zero services on HTTP traffic; manual scaling can override that policy.
-  const backend = validateBackendBaseUrl(env.HIVE_API_BASE_URL)
+  const ingress = hiveIngress(env)
+  const backend = validateBackendBaseUrl(ingress.base)
   if (!backend) {
     console.error('HIVE login wake failed: backend origin is not configured', { request_id: requestId })
     return { ok: false, state: 'down' }
@@ -350,13 +353,36 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Prom
   let lastStatus: number | undefined
   let lastError: string | undefined
 
+  if (ingress.selected) {
+    if (!env.HIVE_ADMIN_TOKEN?.trim()) return { ok: false, state: 'down' }
+    try {
+      const wake = await ingress.fetcher(new URL('/_sage/wake', backend), {
+        method: 'POST', headers: { accept: 'application/json', authorization: `Bearer ${env.HIVE_ADMIN_TOKEN.trim()}`, 'x-request-id': requestId },
+        signal: AbortSignal.timeout(Math.min(probeTimeoutMs, wakeWindowMs)),
+      })
+      // Receipt admits a wake; it cannot establish application readiness.
+      if (![200, 202].includes(wake.status)) {
+        await wake.body?.cancel()
+        return { ok: false, state: 'down' }
+      }
+      const receipt = await wake.json() as { ok?: unknown; state?: unknown }
+      if (!receipt || receipt.ok !== true || !['healthy', 'starting'].includes(String(receipt.state))) {
+        return { ok: false, state: 'down' }
+      }
+    } catch {
+      // Uncertain mutation isn't retried within this request.
+      return { ok: false, state: 'down' }
+    }
+  }
+
   while (Date.now() < deadline) {
     const remainingMs = deadline - Date.now()
     attempts += 1
     try {
-      const response = await fetch(readyUrl.toString(), {
+      const response = await ingress.fetcher(readyUrl.toString(), {
         method: 'GET',
-        headers: { accept: 'application/json', 'cache-control': 'no-store' },
+        headers: { accept: 'application/json', 'cache-control': 'no-store', ...(ingress.selected ? { authorization: `Bearer ${env.HIVE_ADMIN_TOKEN.trim()}`, 'x-request-id': requestId } : {}) },
+        redirect: 'manual',
         cache: 'no-store',
         signal: AbortSignal.timeout(Math.min(probeTimeoutMs, remainingMs)),
       })
@@ -1056,7 +1082,8 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     if (!isStatus && request.headers.get('origin') !== url.origin) {
       return errorResponse('cross_origin_denied', 'Same-origin public search is required.', 403, requestId)
     }
-    const response = await handlePublicWebSearch(request, isStatus, env.HIVE_WEB_SEARCH_ENABLED, env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN)
+    const ingress = hiveIngress(env)
+    const response = await handlePublicWebSearch(request, isStatus, env.HIVE_WEB_SEARCH_ENABLED, ingress.base, env.HIVE_ADMIN_TOKEN, ingress.fetcher)
     return new Response(response.body, { status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId) })
   }
   if (restrictedNamespace === redactedGatewayBase.slice(1)) {
@@ -1075,9 +1102,11 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
       return errorResponse('cross_origin_denied', 'Same-origin analysis is required.', 403, requestId)
     }
     const enabled = action.startsWith('paid/') ? env.HIVE_REDACTED_ANALYSIS_PAID_ENABLED : env.HIVE_REDACTED_ANALYSIS_ENABLED
+    const ingress = hiveIngress(env)
     const response = await handleRedactedAnalysis(
-      request, action, enabled, env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN,
+      request, action, enabled, ingress.base, env.HIVE_ADMIN_TOKEN,
       action === 'analyse' ? Math.max(20_000, backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)) : backendTimeoutMs(env.HIVE_API_TIMEOUT_MS),
+      ingress.fetcher,
     )
     return new Response(response.body, {
       status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId),
@@ -1091,7 +1120,8 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     if (request.method !== 'GET') {
       return errorResponse('method_not_allowed', 'Use GET for restricted workspace status.', 405, requestId, { allow: 'GET' })
     }
-    const reason = await readRestrictedStatus(env.HIVE_API_BASE_URL, env.HIVE_ADMIN_TOKEN, request)
+    const ingress = hiveIngress(env)
+    const reason = await readRestrictedStatus(ingress.base, env.HIVE_ADMIN_TOKEN, request, ingress.fetcher)
     return jsonResponse({ schema: 'restricted-workspace/v1', enabled: false, mode: 'off', reason },
       200, requestId, { 'cache-control': 'no-store' })
   }
@@ -1156,7 +1186,8 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   }
 
   const requestOrigin = new URL(request.url).origin
-  const backends = configuredBackends(env.HIVE_API_BASE_URL, env.HIVE_API_FALLBACK_URLS, requestOrigin)
+  const ingress = hiveIngress(env)
+  const backends = configuredBackends(ingress.base, ingress.fallbacks, requestOrigin)
   if (!backends.length) {
     return errorResponse('proxy_not_configured', 'No valid HIVE backend origin is configured.', 503, requestId)
   }
@@ -1192,7 +1223,7 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     try {
       const upstreamHeaders = buildUpstreamHeaders(request, adminToken, requestId)
       if (ownerToken) upstreamHeaders.set('x-hive-github-owner-token', ownerToken)
-      const upstream = await fetch(upstreamUrl.toString(), {
+      const upstream = await ingress.fetcher(upstreamUrl.toString(), {
         method: request.method,
         headers: upstreamHeaders,
         redirect: 'manual',
