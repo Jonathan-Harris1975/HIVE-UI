@@ -69,3 +69,40 @@ test('denies redirects and off-contract routes without public fallback', async (
   await expect(ingress.fetcher('https://hive.sage.internal/readyz')).rejects.toThrow('redirect denied')
   expect(binding.fetch).toHaveBeenCalledTimes(1)
 })
+
+test('wake binding forwards a dedicated credential only on its exact route and not the HIVE admin bearer', async () => {
+  const wake = 'w'.repeat(43)
+  const admin = 'a'.repeat(256)
+  const binding = { fetch: vi.fn(async (request: Request) => {
+    if (new URL(request.url).pathname === '/_sage/wake') {
+      expect(request.headers.get('authorization')).toBe('Bearer ' + wake)
+      expect(request.headers.get('x-sage-hive-ingress-token')).toBe(token)
+      expect(request.headers.has('x-hive-github-owner-token')).toBe(false)
+      expect(request.headers.has('cookie')).toBe(false)
+    } else {
+      expect(request.headers.get('authorization')).toBe('Bearer ' + admin)
+    }
+    return Response.json({ ok: true, state: 'starting' })
+  }) }
+  const ingress = hiveIngress({ ...env, HIVE_ADMIN_TOKEN: admin, HIVE_SAGE_WAKE_TOKEN: wake, HIVE_SAGE_INGRESS: binding as unknown as Fetcher })
+  await ingress.fetcher('https://hive.sage.internal/_sage/wake', {
+    method: 'POST', headers: { authorization: 'Bearer ' + admin, 'x-hive-github-owner-token': 'owner', cookie: 'secret' },
+  })
+  await ingress.fetcher('https://hive.sage.internal/readyz', { headers: { authorization: 'Bearer ' + admin } })
+  expect(binding.fetch).toHaveBeenCalledTimes(2)
+})
+
+test('missing, malformed, reused ingress or backend credential cannot be used to wake HIVE', async () => {
+  const admin = 'a'.repeat(43)
+  const binding = { fetch: vi.fn(async () => Response.json({ ok: true })) }
+  const publicFetch = vi.spyOn(globalThis, 'fetch')
+  for (const wake of [undefined, 'short', 'w'.repeat(129), ' '.repeat(43), token, admin]) {
+    const ingress = hiveIngress({ ...env, HIVE_ADMIN_TOKEN: admin, HIVE_SAGE_WAKE_TOKEN: wake, HIVE_SAGE_INGRESS: binding as unknown as Fetcher })
+    expect(ingress.base).toBe('https://hive.sage.internal') // normal signed-in reads retain their independent route
+    await expect(ingress.fetcher('https://hive.sage.internal/_sage/wake', {
+      method: 'POST', headers: { authorization: 'Bearer ' + admin },
+    })).rejects.toThrow('wake unavailable')
+  }
+  expect(binding.fetch).not.toHaveBeenCalled()
+  expect(publicFetch).not.toHaveBeenCalled()
+})

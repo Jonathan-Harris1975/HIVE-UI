@@ -3,7 +3,10 @@
 The gateway is staged off by default. Do not switch until SAGE's route-less
 service binding and private HIVE transport have passed authenticated live
 acceptance. Set binding HIVE_SAGE_INGRESS to the SAGE edge service; inject a
-distinct server-only HIVE_SAGE_INGRESS_TOKEN (43–128 URL-safe characters).
+distinct server-only HIVE_SAGE_INGRESS_TOKEN and HIVE_SAGE_WAKE_TOKEN
+(43–128 URL-safe characters each). The wake token must be distinct from
+both the ingress token and HIVE_ADMIN_TOKEN; SAGE must verify the wake-only
+secret independently. The admin bearer is still used for application readiness.
 Only then set HIVE_SAGE_INGRESS_ENABLED=true using governed configuration.
 A selected but unconfigured or malformed setting fails closed. The adapter
 never performs public DNS lookup or fallback when selected.
@@ -15,7 +18,8 @@ remain authoritative. Private browser broker/WebSockets, TextBee-to-AIMS
 callback, AIMS growth and local UI services are unchanged. AIMS is not routed
 through HIVE.
 
-Authenticated login invokes POST /_sage/wake with no request body only after
+Authenticated login invokes POST /_sage/wake with no request body and only
+the dedicated wake bearer, never the HIVE admin bearer, after
 the access-key/rate-limiter gate. SAGE must durably fence duplicate resume
 operations, distinguish standby/starting/healthy, and reconcile uncertain
 provider outcomes before another mutation. An admitted 200/202 receipt

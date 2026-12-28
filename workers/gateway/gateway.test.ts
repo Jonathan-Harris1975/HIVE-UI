@@ -971,11 +971,12 @@ test('cold-start poll reports pending without session or AIMS action, then compl
 
 test('SAGE login admits owner wake and separately proves readiness without hitting the public HIVE origin', async () => {
   let ready = false
+  const admin = 'a'.repeat(256)
   const binding = vi.fn(async (request: Request) => {
     expect(request.headers.get('x-sage-hive-ingress-token')).toBe('z'.repeat(43))
-    expect(request.headers.get('authorization')).toBe('Bearer test-admin')
-    expect(request.headers.has('cookie')).toBe(false)
     const path = new URL(request.url).pathname
+    expect(request.headers.get('authorization')).toBe(path === '/_sage/wake' ? 'Bearer ' + 'w'.repeat(43) : 'Bearer ' + admin)
+    expect(request.headers.has('cookie')).toBe(false)
     if (path === '/_sage/wake') return Response.json({ ok: true, state: 'starting' }, { status: 202 })
     if (path === '/readyz') return Response.json({ ready }, { status: ready ? 200 : 503 })
     return new Response(null, { status: 404 })
@@ -984,9 +985,10 @@ test('SAGE login admits owner wake and separately proves readiness without hitti
     HIVE_UI_ACCESS_KEY: 'test-ui-access-key',
     HIVE_UI_SESSION_SECRET: 'test-only-session-signing-secret',
     HIVE_API_BASE_URL: 'https://backend.example',
-    HIVE_ADMIN_TOKEN: 'test-admin',
+    HIVE_ADMIN_TOKEN: admin,
     HIVE_SAGE_INGRESS_ENABLED: 'true',
     HIVE_SAGE_INGRESS_TOKEN: 'z'.repeat(43),
+    HIVE_SAGE_WAKE_TOKEN: 'w'.repeat(43),
     HIVE_SAGE_INGRESS: { fetch: binding },
     LOGIN_RATE_LIMITER: {
       idFromName: () => 'rate-test',
@@ -1003,6 +1005,12 @@ test('SAGE login admits owner wake and separately proves readiness without hitti
   }), env)
   expect((await login('wrong')).status).toBe(401)
   expect(binding).not.toHaveBeenCalled()
+  const savedWake = env.HIVE_SAGE_WAKE_TOKEN
+  delete env.HIVE_SAGE_WAKE_TOKEN
+  expect((await login('test-ui-access-key')).status).toBe(503)
+  expect(binding).not.toHaveBeenCalled()
+  expect(upstream).not.toHaveBeenCalled()
+  env.HIVE_SAGE_WAKE_TOKEN = savedWake
   const pending = await login('test-ui-access-key')
   expect(pending.status).toBe(202)
   expect(pending.headers.get('set-cookie')).toBeNull()
