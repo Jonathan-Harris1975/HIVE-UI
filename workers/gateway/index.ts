@@ -357,7 +357,8 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Prom
     if (!env.HIVE_ADMIN_TOKEN?.trim()) return { ok: false, state: 'down' }
     try {
       const wake = await ingress.fetcher(new URL('/_sage/wake', backend), {
-        method: 'POST', headers: { accept: 'application/json', authorization: `Bearer ${env.HIVE_ADMIN_TOKEN.trim()}`, 'x-request-id': requestId },
+        // The private ingress adapter injects the dedicated wake credential; never send the HIVE admin bearer on this route.
+        method: 'POST', headers: { accept: 'application/json', 'x-request-id': requestId },
         signal: AbortSignal.timeout(Math.min(probeTimeoutMs, wakeWindowMs)),
       })
       // Receipt admits a wake; it cannot establish application readiness.
