@@ -3,6 +3,7 @@ import {
   redactedTextIssue, verifiedRedactedReadiness, type RedactedReason,
 } from '../../shared/redacted-analysis'
 
+import type { HiveUpstreamFetch } from './hive-sage-ingress'
 import { validateBackendBaseUrl } from './upstream'
 const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
 
@@ -80,10 +81,10 @@ function hiveTarget(request: Request, backend: string | undefined, adminToken: s
 
 type HiveTarget = NonNullable<ReturnType<typeof hiveTarget>>
 
-async function hiveReadiness(target: HiveTarget, upstreamTimeoutMs: number): Promise<boolean> {
+async function hiveReadiness(target: HiveTarget, upstreamTimeoutMs: number, fetcher: HiveUpstreamFetch): Promise<boolean> {
   return bounded(upstreamTimeoutMs, false, async signal => {
     // Use only the existing HIVE primary. Never carry browser metadata or follow a redirect.
-    const response = await fetch(new URL(redactedGatewayBase + '/readiness', target.base).href, {
+    const response = await fetcher(new URL(redactedGatewayBase + '/readiness', target.base).href, {
       method: 'GET', headers: { Accept: 'application/json', Authorization: `Bearer ${target.bearer}` },
       redirect: 'manual', signal, cache: 'no-store',
     })
@@ -97,7 +98,7 @@ async function hiveReadiness(target: HiveTarget, upstreamTimeoutMs: number): Pro
 
 export async function handleRedactedAnalysis(
   request: Request, action: 'readiness' | 'analyse' | 'paid/availability' | 'paid/analyse', enabled: string | undefined,
-  backend: string | undefined, adminToken: string | undefined, upstreamTimeoutMs: number,
+  backend: string | undefined, adminToken: string | undefined, upstreamTimeoutMs: number, fetcher: HiveUpstreamFetch = fetch,
 ): Promise<Response> {
   const target = enabled === 'true' ? hiveTarget(request, backend, adminToken) : null
   if (action === 'paid/availability') {
@@ -105,7 +106,7 @@ export async function handleRedactedAnalysis(
     return json({ available: target !== null, mode: paidRedactedMode })
   }
   if (action === 'readiness') {
-    const ready = target !== null && await hiveReadiness(target, upstreamTimeoutMs)
+    const ready = target !== null && await hiveReadiness(target, upstreamTimeoutMs, fetcher)
     return json({ enabled: ready, mode: ready ? 'redacted_only' : 'off',
       reason: ready ? 'ready' : target ? 'unverified' : 'disabled' })
   }
@@ -118,12 +119,12 @@ export async function handleRedactedAnalysis(
   const issue = redactedTextIssue(text)
   if (issue !== null) return failure(issue, 400)
 
-  if (!paid && !await hiveReadiness(target, upstreamTimeoutMs)) return failure('unverified', 503)
+  if (!paid && !await hiveReadiness(target, upstreamTimeoutMs, fetcher)) return failure('unverified', 503)
   return bounded(upstreamTimeoutMs, failure('processor_unavailable', 503), async signal => {
     // Exactly one analysis request. An uncertain outcome is not retried.
     const path = paid ? paidRedactedAnalysePath : redactedGatewayBase + '/analyse'
     const payload = { schema: redactedSchema, acknowledged: true, text, ...(paid ? { mode: paidRedactedMode } : {}) }
-    const response = await fetch(new URL(path, target.base).href, {
+    const response = await fetcher(new URL(path, target.base).href, {
       method: 'POST', redirect: 'manual', signal, cache: 'no-store',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${target.bearer}` },
       body: JSON.stringify(payload),

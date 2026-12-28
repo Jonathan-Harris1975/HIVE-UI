@@ -968,3 +968,49 @@ test('cold-start poll reports pending without session or AIMS action, then compl
     'https://app.koyeb.com/v1/services/test-aims',
   ])
 })
+
+test('SAGE login admits owner wake and separately proves readiness without hitting the public HIVE origin', async () => {
+  let ready = false
+  const binding = vi.fn(async (request: Request) => {
+    expect(request.headers.get('x-sage-hive-ingress-token')).toBe('z'.repeat(43))
+    expect(request.headers.get('authorization')).toBe('Bearer test-admin')
+    expect(request.headers.has('cookie')).toBe(false)
+    const path = new URL(request.url).pathname
+    if (path === '/_sage/wake') return Response.json({ ok: true, state: 'starting' }, { status: 202 })
+    if (path === '/readyz') return Response.json({ ready }, { status: ready ? 200 : 503 })
+    return new Response(null, { status: 404 })
+  })
+  const env = {
+    HIVE_UI_ACCESS_KEY: 'test-ui-access-key',
+    HIVE_UI_SESSION_SECRET: 'test-only-session-signing-secret',
+    HIVE_API_BASE_URL: 'https://backend.example',
+    HIVE_ADMIN_TOKEN: 'test-admin',
+    HIVE_SAGE_INGRESS_ENABLED: 'true',
+    HIVE_SAGE_INGRESS_TOKEN: 'z'.repeat(43),
+    HIVE_SAGE_INGRESS: { fetch: binding },
+    LOGIN_RATE_LIMITER: {
+      idFromName: () => 'rate-test',
+      get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }),
+    },
+    KOYEB_TOKEN: 'test-operations-token',
+    KOYEB_SERVICE_ID_AIMS: 'test-aims',
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ status: 'healthy' }))
+  const login = (key: string) => gateway.fetch(new Request('https://hive.example/api/auth/login', {
+    method: 'POST',
+    headers: { origin: 'https://hive.example', 'content-type': 'application/json', 'x-hive-login-wake': 'poll' },
+    body: JSON.stringify({ access_key: key }),
+  }), env)
+  expect((await login('wrong')).status).toBe(401)
+  expect(binding).not.toHaveBeenCalled()
+  const pending = await login('test-ui-access-key')
+  expect(pending.status).toBe(202)
+  expect(pending.headers.get('set-cookie')).toBeNull()
+  expect(upstream).not.toHaveBeenCalled()
+  ready = true
+  const admitted = await login('test-ui-access-key')
+  expect(admitted.status).toBe(200)
+  expect(admitted.headers.get('set-cookie')).toContain('__Host-hive_session=')
+  expect(binding.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/_sage/wake', '/readyz', '/_sage/wake', '/readyz'])
+  expect(upstream.mock.calls.map(([url]) => String(url))).toEqual(['https://app.koyeb.com/v1/services/test-aims'])
+})

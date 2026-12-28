@@ -1,0 +1,71 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { hiveIngress } from './hive-sage-ingress'
+
+afterEach(() => vi.restoreAllMocks())
+const token = 'z'.repeat(43)
+const env = {
+  HIVE_API_BASE_URL: 'https://public.example',
+  HIVE_API_FALLBACK_URLS: 'https://fallback.example',
+  HIVE_SAGE_INGRESS_ENABLED: 'true',
+  HIVE_SAGE_INGRESS_TOKEN: token,
+}
+test('selected mode cannot fall back when binding or token is missing or malformed', async () => {
+  const publicFetch = vi.spyOn(globalThis, 'fetch')
+  for (const value of [env, { ...env, HIVE_SAGE_INGRESS_ENABLED: 'TRUE' }, { ...env, HIVE_SAGE_INGRESS_TOKEN: 'short' }]) {
+    const ingress = hiveIngress(value)
+    expect(ingress.selected).toBe(true)
+    expect(ingress.base).toBeUndefined()
+    expect(ingress.fallbacks).toBeUndefined()
+    await expect(ingress.fetcher('https://public.example')).rejects.toThrow()
+  }
+  expect(publicFetch).not.toHaveBeenCalled()
+})
+test('direct origin mode is retained only when explicitly off or unset', () => {
+  for (const enabled of [undefined, '', 'false']) {
+    const ingress = hiveIngress({ ...env, HIVE_SAGE_INGRESS_ENABLED: enabled })
+    expect(ingress.selected).toBe(false)
+    expect(ingress.base).toBe(env.HIVE_API_BASE_URL)
+    expect(ingress.fallbacks).toBe(env.HIVE_API_FALLBACK_URLS)
+  }
+})
+test('private binding preserves stream, binary upload, query and application auth, strips caller metadata', async () => {
+  const publicFetch = vi.spyOn(globalThis, 'fetch')
+  const stream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: result\n\n')); c.close() } })
+  const binding = { fetch: vi.fn(async (request: Request) => {
+    expect(request.url).toBe('https://hive.sage.internal/v1/chat/with-file?x=1')
+    expect(request.redirect).toBe('manual')
+    expect(request.headers.get('authorization')).toBe('Bearer backend')
+    expect(request.headers.get('x-sage-hive-ingress-token')).toBe(token)
+    expect(request.headers.get('content-type')).toBe('application/octet-stream')
+    expect(request.headers.has('cookie')).toBe(false)
+    expect(request.headers.has('x-hive-github-owner-token')).toBe(false)
+    expect(Array.from(new Uint8Array(await request.arrayBuffer()))).toEqual([0, 255, 8])
+    return new Response(stream, { headers: { 'content-type': 'text/event-stream' } })
+  }) }
+  const ingress = hiveIngress({ ...env, HIVE_SAGE_INGRESS: binding as unknown as Fetcher })
+  const response = await ingress.fetcher(ingress.base + '/v1/chat/with-file?x=1', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer backend',
+      'content-type': 'application/octet-stream',
+      cookie: 'private',
+      'x-hive-github-owner-token': 'untrusted',
+      'x-sage-hive-ingress-token': 'wrong',
+    },
+    body: new Uint8Array([0, 255, 8]),
+  })
+  expect(response.body).toBe(stream)
+  expect(await response.text()).toBe('data: result\n\n')
+  expect(publicFetch).not.toHaveBeenCalled()
+  expect(binding.fetch).toHaveBeenCalledTimes(1)
+})
+test('denies redirects and off-contract routes without public fallback', async () => {
+  const binding = { fetch: vi.fn(async () => Response.redirect('https://public.example')) }
+  const ingress = hiveIngress({ ...env, HIVE_SAGE_INGRESS: binding as unknown as Fetcher })
+  for (const path of ['https://public.example/v1/chat', 'https://hive.sage.internal/_sage/wake', 'https://hive.sage.internal/v1/%2fsecret', 'https://hive.sage.internal/private']) {
+    await expect(ingress.fetcher(path)).rejects.toThrow()
+  }
+  expect(binding.fetch).not.toHaveBeenCalled()
+  await expect(ingress.fetcher('https://hive.sage.internal/readyz')).rejects.toThrow('redirect denied')
+  expect(binding.fetch).toHaveBeenCalledTimes(1)
+})

@@ -1,16 +1,17 @@
 import { restrictedCapabilityPath, restrictedOffReason } from '../../shared/restricted-workspace'
+import type { HiveUpstreamFetch } from './hive-sage-ingress'
 import { validateBackendBaseUrl } from './upstream'
 
 const maxBytes = 2048
 const timeoutMs = 4000
 
-export async function readRestrictedStatus(backend: string | undefined, bearer: string | undefined, request: Request) {
+export async function readRestrictedStatus(backend: string | undefined, bearer: string | undefined, request: Request, fetcher: HiveUpstreamFetch = fetch) {
   const base = validateBackendBaseUrl(backend)
   if (!base || base.origin === new URL(request.url).origin || !bearer?.trim()) {
     return 'policy_unavailable'
   }
   try {
-    const response = await fetch(new URL(restrictedCapabilityPath, base), {
+    const response = await fetcher(new URL(restrictedCapabilityPath, base), {
       method: 'GET',
       headers: { accept: 'application/json', authorization: `Bearer ${bearer.trim()}` },
       // Workers before the redirect-error compatibility flag reject 'error'
