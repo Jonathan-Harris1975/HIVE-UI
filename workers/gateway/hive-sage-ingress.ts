@@ -11,7 +11,7 @@ export interface HiveSageIngressEnv {
 export type HiveUpstreamFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
 const origin = 'https://hive.sage.internal'
 const tokenPattern = /^[A-Za-z0-9_-]{43,128}$/
-const wakeHeadersAllowed = new Set(["accept", "x-request-id"])
+const wakeHeadersAllowed = new Set(['accept', 'x-request-id'])
 const headersAllowed = new Set([
   'accept', 'authorization', 'cache-control', 'content-type', 'content-encoding',
   'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since',
