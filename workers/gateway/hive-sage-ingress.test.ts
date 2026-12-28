@@ -44,7 +44,15 @@ test('private binding preserves stream, binary upload, query and application aut
   }) }
   const ingress = hiveIngress({ ...env, HIVE_SAGE_INGRESS: binding as unknown as Fetcher })
   const response = await ingress.fetcher(ingress.base + '/v1/chat/with-file?x=1', {
-    method: 'POST', headers: { authorization: 'Bearer backend', 'content-type': 'application/octet-stream', cookie: 'private', 'x-hive-github-owner-token': 'untrusted', 'x-sage-hive-ingress-token': 'wrong' }, body: new Uint8Array([0, 255, 8]),
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer backend',
+      'content-type': 'application/octet-stream',
+      cookie: 'private',
+      'x-hive-github-owner-token': 'untrusted',
+      'x-sage-hive-ingress-token': 'wrong',
+    },
+    body: new Uint8Array([0, 255, 8]),
   })
   expect(response.body).toBe(stream)
   expect(await response.text()).toBe('data: result\n\n')
