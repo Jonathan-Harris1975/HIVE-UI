@@ -1095,3 +1095,60 @@ test('wake-only staged route uses one durable claim then read-only legacy readin
   expect(logout.status).toBe(200)
   expect(upstream.mock.calls.every(([url]) => String(url) === 'https://backend.example/readyz')).toBe(true)
 })
+
+test.each([
+  [{ ok: false, status: 'wake_unconfigured' }, 503],
+  [{ ok: false, code: 'wake_unconfigured' }, 503],
+  [{ ok: false, status: 'temporarily_unavailable' }, 202],
+  [null, 202],
+])('exact SAGE disabled envelope is terminal, ambiguous 503 is readiness-only: %j', async (body, expected) => {
+  const binding = vi.fn(async () => body === null ? new Response('unverified', { status: 503 }) : Response.json(body, { status: 503 }))
+  const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ready: false }, { status: 503 }))
+  const env = {
+    HIVE_UI_SESSION_SECRET: 'test-only-session-signing-secret', HIVE_UI_ACCESS_KEY: 'test-ui-access-key',
+    HIVE_ADMIN_TOKEN: 'fixture-admin-token', HIVE_API_BASE_URL: 'https://backend.example',
+    HIVE_SAGE_INGRESS_ENABLED: 'false', HIVE_SAGE_WAKE_ENABLED: 'true',
+    HIVE_SAGE_INGRESS_TOKEN: 'z'.repeat(43), HIVE_SAGE_WAKE_TOKEN: 'w'.repeat(43),
+    HIVE_SAGE_INGRESS: { fetch: binding },
+    LOGIN_RATE_LIMITER: {
+      idFromName: () => 'fixture',
+      get: () => ({ fetch: (url: string) => Response.json(url.endsWith('/claim') ? { claimed: true } : { blocked: false, retryAfter: 0 }) }),
+    },
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  const login = (mode: string) => gateway.fetch(new Request('https://hive.example/api/auth/login', {
+    method: 'POST', headers: { origin: 'https://hive.example', 'content-type': 'application/json',
+      'x-hive-login-wake': mode, 'x-hive-login-attempt': '10000000-0000-4000-8000-000000000004' },
+    body: JSON.stringify({ access_key: 'test-ui-access-key' }),
+  }), env)
+  const start = await login('start')
+  expect(start.status).toBe(expected)
+  expect(start.headers.get('set-cookie')).toBeNull()
+  expect(upstream).not.toHaveBeenCalled()
+  expect(binding).toHaveBeenCalledTimes(1)
+  if (expected === 202) {
+    expect((await login('poll')).status).toBe(202)
+    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(binding).toHaveBeenCalledTimes(1)
+  }
+})
+
+test('legacy Invalid host header is terminal; never bypass host validation or retry the public origin', async () => {
+  const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Invalid host header', { status: 400 }))
+  const binding = vi.fn()
+  const env = {
+    HIVE_UI_SESSION_SECRET: 'test-only-session-signing-secret', HIVE_UI_ACCESS_KEY: 'test-ui-access-key',
+    HIVE_API_BASE_URL: 'https://backend.example', HIVE_SAGE_INGRESS_ENABLED: 'false', HIVE_SAGE_INGRESS: { fetch: binding },
+    LOGIN_RATE_LIMITER: {
+      idFromName: () => 'fixture', get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }),
+    },
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  const result = await gateway.fetch(new Request('https://hive.example/api/auth/login', {
+    method: 'POST', headers: { origin: 'https://hive.example', 'content-type': 'application/json',
+      'x-hive-login-wake': 'start', 'x-hive-login-attempt': '10000000-0000-4000-8000-000000000005' },
+    body: JSON.stringify({ access_key: 'test-ui-access-key' }),
+  }), env)
+  expect(result.status).toBe(503)
+  expect(result.headers.get('set-cookie')).toBeNull()
+  expect(upstream).toHaveBeenCalledTimes(1)
+  expect(binding).not.toHaveBeenCalled()
+})
