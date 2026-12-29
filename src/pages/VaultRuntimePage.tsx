@@ -38,6 +38,9 @@ export function VaultRuntimePage() {
   const [availability, setAvailability] = useState<Availability | null>(null)
   const [state, setState] = useState<WakeState | 'idle'>('idle')
   const [busy, setBusy] = useState(false)
+  const [reviewAttempt, setReviewAttempt] = useState<string | null>(null)
+  const reviewRequired = useRef(false)
+  const [waitingForWindow, setWaitingForWindow] = useState(false)
   const [detail, setDetail] = useState('Vault services are started only when explicitly requested.')
   const active = useRef<AbortController | null>(null)
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -51,7 +54,7 @@ export function VaultRuntimePage() {
   }, [])
 
   async function prepare() {
-    if (active.current || availability !== 'available') return
+    if (active.current || availability !== 'available' || reviewRequired.current || waitingForWindow) return
     const controller = new AbortController()
     const signal = controller.signal
     active.current = controller
@@ -60,7 +63,29 @@ export function VaultRuntimePage() {
     setState('starting')
     setDetail('Verifying the enrolled owner and preparing the private runtimes.')
     let attempt = crypto.randomUUID().replaceAll('-', '')
+    let wakeAttempted = false
     const deadline = Date.now() + 300_000
+    let firstVerifiedAttemptAt: number | null = null
+    // A terminal or uncertain attempt is not permission to create another ID.
+    // SAGE independently retains the original durable pointer across page loads.
+    const hold = (message: string, status: WakeState = 'blocked') => {
+      reviewRequired.current = true
+      setReviewAttempt(attempt)
+      setState(status)
+      setDetail(message + ' Review the original attempt before any new preparation. No wake request will be replayed and no file operation is authorised.')
+    }
+    const verifiedReadyExpired = () => {
+      setState('blocked')
+      const newAttemptNotBefore = (firstVerifiedAttemptAt ?? deadline) + 300_000
+      if (Date.now() < newAttemptNotBefore) {
+        setWaitingForWindow(true)
+        setDetail('Readiness proof has expired. Wait for the original preparation window to close before requesting preparation again.')
+        expiry.current = setTimeout(verifiedReadyExpired, newAttemptNotBefore - Date.now())
+      } else {
+        setWaitingForWindow(false)
+        setDetail('Readiness proof has expired. Request preparation again before using Vault.')
+      }
+    }
     try {
       const auth = await request('/authorize', signal, { action: 'authorize-vault-prepare', requestId: attempt })
       if (auth.status !== 200 || auth.data?.requestId !== attempt || auth.data?.state !== 'authorized') {
@@ -71,52 +96,58 @@ export function VaultRuntimePage() {
       }
       let result: Wake | null
       try {
+        wakeAttempted = true
         const started = await request('/prepare', signal, { requestId: attempt })
         result = wakeReply(started.data)
         if (!result && ([400, 401, 403, 404, 409].includes(started.status) || started.data?.reason === 'vault_wake_disabled')) {
-          setState('blocked'); setDetail('This preparation was denied. No wake will be replayed or file operation authorised.'); return
+          hold('This preparation was denied.'); return
         }
       } catch {
         // A lost start response is uncertain. Never repeat the mutating POST.
         result = null
       }
-      if (result) attempt = result.requestId
+      if (result) { attempt = result.requestId; firstVerifiedAttemptAt = Date.now() }
       while (!signal.aborted && Date.now() < deadline) {
         if (result?.state === 'ready') {
           const validUntil = Date.parse(result.observedAt || '') + 60_000
           if (!Number.isFinite(validUntil) || validUntil <= Date.now()) {
-            setState('blocked'); setDetail('Readiness proof has expired. Request preparation again.'); return
+            hold('A current readiness proof could not be verified.'); return
           }
           setState('ready')
           setDetail('Vault is ready. Existing encrypted-file approvals will recheck the verified owner and current readiness.')
-          expiry.current = setTimeout(() => {
-            setState('blocked'); setDetail('Readiness proof has expired. Request preparation again before using Vault.')
-          }, validUntil - Date.now())
+          expiry.current = setTimeout(verifiedReadyExpired, validUntil - Date.now())
           return
         }
-        if (result?.state === 'blocked' || result?.state === 'unknown') {
-          setState(result.state)
-          setDetail('Vault readiness could not be established. No new file operation is authorised.')
+        if (result?.state === 'blocked') {
+          hold(result.reason === 'vault-attempt-expired'
+            ? 'The original Vault preparation expired without verified readiness.'
+            : 'Vault preparation is blocked without verified readiness.')
           return
         }
-        setState('starting')
-        setDetail('Waiting for authenticated transport and crypto readiness. No file is being transferred.')
+        // In-window unknown outcomes are read-only observations, not retries.
+        setState(result?.state === 'unknown' ? 'unknown' : 'starting')
+        setDetail(result?.state === 'unknown'
+          ? 'Readiness is uncertain. Checking this same attempt only; no wake is being repeated.'
+          : 'Waiting for authenticated transport and crypto readiness. No file is being transferred.')
         await sleep(signal, Math.min(2_000, Math.max(0, deadline - Date.now())))
         if (signal.aborted || Date.now() >= deadline) break
         try {
           const status = await request('/status/' + attempt, signal)
           result = wakeReply(status.data)
+          if (result && firstVerifiedAttemptAt === null) firstVerifiedAttemptAt = Date.now()
           if (!result && [401, 403, 404].includes(status.status)) {
-            setState('blocked'); setDetail('This exact attempt could not be verified. No wake request was replayed.'); return
+            hold('This exact attempt could not be verified.'); return
           }
         } catch { result = null }
       }
       if (!signal.aborted) {
-        setState('unknown')
-        setDetail('Readiness was not proved in the allotted time. No wake request was replayed and no file operation is authorised.')
+        hold('Readiness was not proved in the allotted time.', 'unknown')
       }
     } catch {
-      if (!signal.aborted) { setState('unknown'); setDetail('Owner preparation could not be verified. No automatic retry was made.') }
+      if (!signal.aborted) {
+        if (wakeAttempted) hold('Owner preparation could not be verified.', 'unknown')
+        else { setState('unknown'); setDetail('Owner verification could not be completed. No wake was attempted. Try owner verification again.') }
+      }
     } finally {
       if (active.current === controller) { active.current = null; if (!signal.aborted) setBusy(false) }
     }
@@ -145,12 +176,13 @@ export function VaultRuntimePage() {
                   : availability === 'reauth' ? 'Sign out and back into HIVE to renew the private session.'
                     : availability === 'owner_required' ? 'Connect the enrolled owner account before requesting Vault preparation.' : detail}
               </p>
+              {reviewAttempt && <p className="mt-2 break-all text-xs leading-5 text-hive-muted">Original attempt reference: <code>{reviewAttempt}</code></p>}
               {availability === 'owner_required' && <Link to="/github-approvals" className="mt-3 inline-block text-sm text-cyan-200 underline">Connect GitHub owner</Link>}
               {availability === 'available' && <button
                 className="mt-4 flex items-center gap-2 rounded-hive-md border border-cyan-300/20 bg-cyan-300/8 px-4 py-2 text-sm text-cyan-100 disabled:opacity-50"
-                type="button" onClick={() => void prepare()} disabled={busy || state === 'ready'}>
+                type="button" onClick={() => void prepare()} disabled={busy || state === 'ready' || reviewAttempt !== null || waitingForWindow}>
                 {busy ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
-                {busy ? 'Preparing Vault' : 'Prepare private Vault'}
+                {busy ? 'Preparing Vault' : reviewAttempt ? 'Review required' : waitingForWindow ? 'Waiting for preparation window' : 'Prepare private Vault'}
               </button>}
             </div>
           </div>
