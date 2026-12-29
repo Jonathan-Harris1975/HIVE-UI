@@ -23,7 +23,7 @@ it('shows an explicit unknown loading state before evidence arrives', () => {
 
 it('filters repository cards to the attention items', async () => {
   const value = report()
-  value.repositories[1].state = 'BLOCKED'
+  value.repositories.find(item => item.repository_id === 'HIVE-UI')!.state = 'BLOCKED'
   request.mockResolvedValue(value)
   render(<EcosystemProductionPanel />)
   await screen.findByText('Release decision: Allowed')
@@ -31,15 +31,15 @@ it('filters repository cards to the attention items', async () => {
   const section = screen.getByLabelText('Ecosystem production readiness')
   expect(within(section).getByRole('heading', { name: 'HIVE-UI' })).toBeInTheDocument()
   expect(within(section).queryByRole('heading', { name: 'HIVE' })).not.toBeInTheDocument()
-  expect(within(section).getByText('Showing 1 of 8 repositories')).toBeInTheDocument()
+  expect(within(section).getByText('Showing 1 of 9 repositories')).toBeInTheDocument()
 })
 
-it('shows production gates for all eight repositories independently of snapshots', async () => {
+it('shows production gates for all nine repositories independently of snapshots', async () => {
   request.mockResolvedValue(report())
   render(<EcosystemProductionPanel />)
   await screen.findByText('Release decision: Allowed')
-  fireEvent.click(screen.getByText('8 repositories with current evidence'))
-  expect(screen.getAllByRole('article')).toHaveLength(8)
+  fireEvent.click(screen.getByText('9 repositories with current evidence'))
+  expect(screen.getAllByRole('article')).toHaveLength(9)
   expect(request).toHaveBeenCalledWith('/v1/system/production-manager', expect.anything())
 })
 
@@ -47,7 +47,7 @@ it('renders governed snapshot details in the corresponding production card', asy
   request.mockResolvedValue(report())
   render(<EcosystemProductionPanel renderRepositoryDetails={(id) => <span>Snapshot for {id}</span>} />)
   await screen.findByText('Release decision: Allowed')
-  fireEvent.click(screen.getByText('8 repositories with current evidence'))
+  fireEvent.click(screen.getByText('9 repositories with current evidence'))
   for (const id of GOVERNED_REPOSITORIES) {
     const card = screen.getByRole('heading', { name: id }).closest('article')
     expect(card).not.toBeNull()
@@ -57,28 +57,28 @@ it('renders governed snapshot details in the corresponding production card', asy
 
 it('shows Ok for green runtimes and dot-only indicators without hiding warnings', async () => {
   const value = report()
-  value.repositories[1].runtime_state = 'BLOCKED'
-  value.repositories[1].state = 'BLOCKED'
+  value.repositories.find(item => item.repository_id === 'HIVE-UI')!.runtime_state = 'BLOCKED'
+  value.repositories.find(item => item.repository_id === 'HIVE-UI')!.state = 'BLOCKED'
   request.mockResolvedValue(value)
   render(<EcosystemProductionPanel />)
   await screen.findByText('Release decision: Allowed')
-  expect(screen.getAllByText('Runtime: Ok')).toHaveLength(7)
+  expect(screen.getAllByText('Runtime: Ok')).toHaveLength(8)
   expect(screen.getByText('Runtime: Blocked')).toBeInTheDocument()
   const section = screen.getByLabelText('Ecosystem production readiness')
-  fireEvent.click(screen.getByText('7 repositories with current evidence'))
+  fireEvent.click(screen.getByText('8 repositories with current evidence'))
   const cards = within(section).getAllByRole('article')
   const readyLabels = cards.flatMap((card) => within(card).queryAllByText('Ready'))
   const blockedLabels = cards.flatMap((card) => within(card).queryAllByText('Blocked'))
-  expect(readyLabels).toHaveLength(7)
+  expect(readyLabels).toHaveLength(8)
   expect(blockedLabels).toHaveLength(1)
   expect([...readyLabels, ...blockedLabels].every((label) =>
     label.parentElement?.querySelector('[aria-hidden="true"]'),
   )).toBe(true)
 })
 
-it('does not certify an incomplete eight-repository report', async () => {
+it('does not certify an incomplete nine-repository report', async () => {
   const value = report()
-  value.repositories.pop()
+  value.repositories = value.repositories.filter(item => item.repository_id !== 'SAGE')
   request.mockResolvedValue(value)
   render(<EcosystemProductionPanel />)
   await screen.findByText(/Evidence is stale or incomplete/)
@@ -172,7 +172,7 @@ it('does not present a partial additional-workflow scan as complete', async () =
   for (const item of value.repositories) item.gate_evidence!.additional_workflows_complete = false
   request.mockResolvedValue(value)
   render(<EcosystemProductionPanel />)
-  await screen.findByText(/Additional workflow discovery is incomplete for 8 repositories/)
+  await screen.findByText(/Additional workflow discovery is incomplete for 9 repositories/)
 })
 
 
@@ -193,7 +193,7 @@ it.each([
   }
   request.mockResolvedValue(value)
   render(<EcosystemProductionPanel />)
-  await screen.findByText('Runtime health: 8/8 healthy')
+  await screen.findByText('Runtime health: 9/9 healthy')
   for (const id of GOVERNED_REPOSITORIES) {
     const card = screen.getByRole('heading', { name: id }).closest('article')!
     expect(within(card).getByText(label)).toBeVisible()
@@ -214,10 +214,10 @@ it('counts only genuinely healthy services and expires old or missing health evi
 
 it('keeps snapshot gaps and workflow warnings outside the collapsed verified group', async () => {
   const value = report()
-  value.repositories[1].gate_evidence.additional_workflows_complete = false
+  value.repositories.find(item => item.repository_id === 'HIVE-UI')!.gate_evidence.additional_workflows_complete = false
   request.mockResolvedValue(value)
   render(<EcosystemProductionPanel repositoryNeedsAttention={id => id === 'RAMS'} />)
-  await screen.findByText('6 repositories with current evidence')
+  await screen.findByText('7 repositories with current evidence')
   const attention = screen.getByRole('group', { name: 'Repositories needing attention' })
   expect(within(attention).getByRole('heading', { name: 'HIVE-UI' })).toBeVisible()
   expect(within(attention).getByRole('heading', { name: 'RAMS' })).toBeVisible()
@@ -230,13 +230,13 @@ it('keeps snapshot gaps and workflow warnings outside the collapsed verified gro
 
 it('finds unverified per-repository gates even when the aggregate is current', async () => {
   const value = report()
-  value.repositories[2].state = 'DEGRADED'
-  value.repositories[2].gate_evidence.required_workflows.CI.status = 'missing'
+  value.repositories.find(item => item.repository_id === 'AIMS')!.state = 'DEGRADED'
+  value.repositories.find(item => item.repository_id === 'AIMS')!.gate_evidence.required_workflows.CI.status = 'missing'
   request.mockResolvedValue(value)
   render(<EcosystemProductionPanel />)
   await screen.findByText('Release decision: Allowed')
   fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'unknown' } })
   expect(screen.getByRole('heading', { name: /^AIMS$/ })).toBeVisible()
-  expect(screen.getByText('Showing 1 of 8 repositories')).toBeInTheDocument()
+  expect(screen.getByText('Showing 1 of 9 repositories')).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'HIVE' })).not.toBeInTheDocument()
 })

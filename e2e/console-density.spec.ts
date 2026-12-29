@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 test('repository and connector exceptions remain visible while current evidence stays compact across devices', async ({ page }) => {
   test.skip(Boolean(process.env.HIVE_UI_E2E_BASE_URL), 'Local fixture only')
-  const ids = ['HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'Website']
+  const ids = ['SAGE', 'HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'Website']
   const now = new Date().toISOString()
   const healthy = { configured: true, authenticated: true, healthy: true, capabilities: ['read'], rate_limit: null, error: null, diagnostics: null }
   await page.route('**/api/**', async route => {
@@ -32,7 +32,7 @@ test('repository and connector exceptions remain visible while current evidence 
   })
   await page.goto('/repositories')
   const readiness = page.getByRole('region', { name: 'Ecosystem production readiness' })
-  const verified = readiness.getByText('7 repositories with current evidence', { exact: true })
+  const verified = readiness.getByText('8 repositories with current evidence', { exact: true })
   await expect(verified).toBeVisible()
   await expect(readiness.getByRole('heading', { name: 'RAMS' })).toBeVisible()
   await expect(readiness.getByText(/LongWorkflowNameWithoutSpaces/)).toBeVisible()

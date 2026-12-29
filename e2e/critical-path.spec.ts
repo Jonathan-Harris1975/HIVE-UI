@@ -44,7 +44,7 @@ function approvalScopeReceipt(ownerResponse: unknown, queueResponse: unknown, de
     backend: { ok: queue.ok === true, write_scope: scope, live_github_read: queue.source === 'live_github_api',
       repositories_checked: repositoriesChecked, checked_at: checkedAt },
     verified: owner.ok === true && owner.enabled === true && connected !== null && queue.ok === true
-      && scope === 'governed' && queue.source === 'live_github_api' && repositoriesChecked === 8
+      && scope === 'governed' && queue.source === 'live_github_api' && repositoriesChecked === 9
       && checkedAt !== null && sourceSha !== null,
     owner_journey_proof: false,
     review_submitted: false,
@@ -54,7 +54,7 @@ function approvalScopeReceipt(ownerResponse: unknown, queueResponse: unknown, de
 test.describe('HIVE approval scope evidence contract', () => {
   const sha = 'a'.repeat(40)
   const owner = { ok: true, enabled: true, connected: false }
-  const queue = { ok: true, write_scope: 'governed', source: 'live_github_api', repositories_checked: 8,
+  const queue = { ok: true, write_scope: 'governed', source: 'live_github_api', repositories_checked: 9,
     checked_at: '2026-12-13T16:00:00+00:00' }
 
   test('keeps a strict nonsecret allowlist and makes no owner-journey claim', () => {
@@ -72,7 +72,7 @@ test.describe('HIVE approval scope evidence contract', () => {
       expect(approvalScopeReceipt(changedOwner, queue, sha).verified).toBe(false)
     }
     for (const changedQueue of [{ ...queue, ok: false }, { ...queue, write_scope: 'pilot' },
-      { ...queue, write_scope: 'read_only' }, { ...queue, repositories_checked: 7 },
+      { ...queue, write_scope: 'read_only' }, { ...queue, repositories_checked: 8 },
       { ...queue, source: 'cached' }, { ...queue, checked_at: '2026-12-13T16:00:00' }, null]) {
       expect(approvalScopeReceipt(owner, changedQueue, sha).verified).toBe(false)
     }
@@ -252,7 +252,7 @@ test.describe('HIVE-UI deployed gateway', () => {
       const weekly = await page.request.get('/api/v1/system/lifecycle-reports/current', { timeout: 20_000 })
       expect(weekly.status()).toBe(200)
       const overview = await weekly.json()
-      expect(overview.available === true && overview.report?.repositories?.length === 8).toBe(true)
+      expect(overview.available === true && overview.report?.repositories?.length === 9).toBe(true)
       const repositoryReport = await page.request.get(
         overview.report.repositories.find((row: { repository: string }) => row.repository === 'HIVE').report_url,
         { timeout: 20_000 },
@@ -351,7 +351,7 @@ test.describe('HIVE-UI deployed gateway', () => {
       const scopeJson = JSON.stringify(approvalScope, null, 2) + '\n'
       await testInfo.attach('github-approval-scope', { body: Buffer.from(scopeJson), contentType: 'application/json' })
       console.info('Authenticated GitHub approval scope:', JSON.stringify(approvalScope))
-      expect(approvalScope.verified, 'Live approval enablement and all-eight governed backend scope must be evidenced').toBe(true)
+      expect(approvalScope.verified, 'Live approval enablement and all-nine governed backend scope must be evidenced').toBe(true)
       if (process.env.HIVE_APPROVAL_SCOPE_EVIDENCE_PATH) {
         await writeFile(process.env.HIVE_APPROVAL_SCOPE_EVIDENCE_PATH, scopeJson, { encoding: 'utf8', mode: 0o600 })
       }

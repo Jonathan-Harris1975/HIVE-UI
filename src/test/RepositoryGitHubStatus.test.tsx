@@ -20,10 +20,10 @@ const result = (merged = false) => ({ ok: true, repositories: GOVERNED_REPOSITOR
 
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers() })
 
-it('presents all eight and refreshes an ordinary open PR to the exact merged commit', async () => {
+it('presents all nine and refreshes an ordinary open PR to the exact merged commit', async () => {
   send.mockResolvedValueOnce(result()).mockResolvedValueOnce(result(true))
   render(<RepositoryGitHubStatus initialRepository="RAMS" />)
-  await screen.findByText('8/8 repositories currently observed.')
+  await screen.findByText('9/9 repositories currently observed.')
   expect(screen.getByRole('link', { name: '#573 Update dependency tqdm' })).toHaveAttribute('href', 'https://github.com/Jonathan-Harris1975/RAMS/pull/573')
   expect(screen.getByText(/^Open · Head/)).toBeVisible()
   expect(screen.queryByText(/Merge bbbbbbbb/)).not.toBeInTheDocument()
@@ -37,11 +37,11 @@ it('fails closed for invalid, duplicate, or stale evidence without hiding health
   const source = result(true)
   source.repositories[0].observed_at = new Date(Date.now() - 500_000).toISOString()
   source.repositories[1].repository = 'unexpected/other'
-  source.repositories[4].pull_requests[0].merge_sha = null
+  source.repositories.find(item => item.repository_id === 'RAMS')!.pull_requests[0].merge_sha = null
   source.repositories.push(source.repositories[2])
   send.mockResolvedValueOnce(source)
   render(<RepositoryGitHubStatus initialRepository="RAMS" />)
-  await screen.findByText('4/8 repositories currently observed.')
+  await screen.findByText('5/9 repositories currently observed.')
   expect(screen.getByText('RAMS · Unknown')).toBeVisible()
   expect(screen.queryByText(/^Merged · Head/)).not.toBeInTheDocument()
   expect(screen.getByText('Website · Observed')).toBeVisible()

@@ -8,7 +8,7 @@ test('mobile live repo status replaces an admitted-looking open PR only when Git
     const request = new URL(route.request().url())
     if (request.pathname.endsWith('/auth/session')) return route.fulfill({ json: { ok: true, authenticated: true } })
     if (request.pathname.endsWith('/system/github-repository-status')) {
-      return route.fulfill({ json: { ok: true, repositories: ['HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'Website'].map((id) => ({
+      return route.fulfill({ json: { ok: true, repositories: ['SAGE', 'HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'Website'].map((id) => ({
         repository_id: id,
         repository: 'Jonathan-Harris1975/' + (id === 'Website' ? 'jonathan-harris-website' : id),
         status: 'observed',
@@ -27,7 +27,7 @@ test('mobile live repo status replaces an admitted-looking open PR only when Git
   await expect(page.getByRole('region', { name: 'Operational activity' })).toHaveCount(0)
   await expect(page.getByRole('region', { name: /Weekly maintenance reports/ })).toHaveCount(0)
   const section = page.getByRole('region', { name: 'Live GitHub pull requests' })
-  await expect(section.getByText('8/8 repositories currently observed.')).toBeVisible()
+  await expect(section.getByText('9/9 repositories currently observed.')).toBeVisible()
   await expect(section.getByText(/^Open · Head/)).toBeVisible()
   await expect(section.getByText(/^Merged · Head/)).toHaveCount(0)
   merged = true

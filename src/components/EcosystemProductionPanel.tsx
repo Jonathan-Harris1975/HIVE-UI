@@ -253,7 +253,7 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNe
         <div>
           <h3 className="text-sm font-semibold text-white">Production readiness and governed repositories</h3>
           <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">
-            One view of runtime, release evidence and governed snapshots for all eight repositories.
+            One view of runtime, release evidence and governed snapshots for all governed repositories.
             A current snapshot describes indexed code; it does not certify production delivery.
           </p>
         </div>

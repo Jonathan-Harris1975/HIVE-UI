@@ -34,7 +34,7 @@ describe('weekly repository HTML route', () => {
   const path = '/v1/system/lifecycle-reports/repository-html'
   const valid = `${path}?year=2026&week=49&repository=HIVE`
 
-  it.each(['HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'jonathan-harris-website'])(
+  it.each(['SAGE', 'HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'jonathan-harris-website'])(
     'canonicalises the persisted %s report link',
     (repository) => {
       const canonical = `${path}?year=2026&week=49&repository=${repository}`

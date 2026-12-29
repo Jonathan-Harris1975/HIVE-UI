@@ -1,4 +1,5 @@
 export const GOVERNED_REPOSITORIES: readonly string[] = [
+  'SAGE',
   'HIVE',
   'HIVE-UI',
   'AIMS',

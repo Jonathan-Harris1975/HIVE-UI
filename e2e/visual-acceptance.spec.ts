@@ -376,7 +376,7 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     const sha = 'b'.repeat(40)
     const r2Key = 'repository-evidence/synthetic-owner/weekly-lifecycle-report-' + 'a'.repeat(72) + '.json'
     const historyKey = 'repository-lifecycle/history/' + 'd'.repeat(72) + '.json'
-    const repositories = ['HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'jonathan-harris-website']
+    const repositories = ['SAGE', 'HIVE', 'HIVE-UI', 'AIMS', 'AIMS-UI', 'RAMS', 'MAST', 'IRS', 'jonathan-harris-website']
     const reportPath = '/v1/system/lifecycle-reports/repository-html?year=2026&week=49&repository='
     const checkName = 'repository_evidence_reconciliation_' + 'c'.repeat(48)
     await page.setViewportSize({ width: 390, height: 844 })
@@ -476,8 +476,8 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await checkControlNames(page, 'Synthetic Ops expanded at 320 px')
 
     const weeklySection = page.getByRole('region', { name: /Weekly maintenance reports/ })
-    await expect(weeklySection.getByRole('link', { name: /Open report for/ })).toHaveCount(8)
-    await expect(weeklySection.getByText('Verified at observation', { exact: true })).toHaveCount(8)
+    await expect(weeklySection.getByRole('link', { name: /Open report for/ })).toHaveCount(9)
+    await expect(weeklySection.getByText('Verified at observation', { exact: true })).toHaveCount(9)
     const hiveRow = weeklySection.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Open report for HIVE', exact: true }) })
     await expect(hiveRow).toContainText('Deployment: Verified at observation')
     await expect(hiveRow).toContainText('Required CI/security: Not verified')
