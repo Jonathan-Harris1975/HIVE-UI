@@ -118,17 +118,31 @@ async function authFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export async function loginUi(accessKey: string): Promise<UiSessionResponse> {
   const deadline = Date.now() + 150_000
+  const attempt = crypto.randomUUID()
+  let mode: 'start' | 'poll' = 'start'
   while (Date.now() < deadline) {
-    const response = await sameOriginFetch('/auth/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hive-login-wake': 'poll' },
-      body: JSON.stringify({ access_key: accessKey }),
-      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
-    })
+    let response: Response
+    try {
+      response = await sameOriginFetch('/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hive-login-wake': mode, 'x-hive-login-attempt': attempt },
+        body: JSON.stringify({ access_key: accessKey }),
+        signal: AbortSignal.timeout(Math.max(1, Math.min(12_000, deadline - Date.now()))),
+      })
+    } catch (error) {
+      // Once submitted, never automatically replay the mutating start even if
+      // its response was lost. Poll only the same attempt's application readiness.
+      if (!(error instanceof ApiError) || error.code !== 'network_unreachable') throw error
+      mode = 'poll'
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      await new Promise<void>(resolve => setTimeout(resolve, Math.min(2_000, remaining)))
+      continue
+    }
     const payload = await parseResponsePayload(response)
-    // Only a verified gateway pending response can authorise another attempt.
-    // Never replay an ambiguous network failure or an AIMS resume failure.
+    // A verified pending receipt only authorises a read-only readiness poll.
     if (response.status === 202 && responseCode(payload) === 'hive_waking') {
+      mode = 'poll'
       const remaining = deadline - Date.now()
       if (remaining <= 0) break
       await new Promise<void>(resolve => setTimeout(resolve, Math.min(2_000, remaining)))

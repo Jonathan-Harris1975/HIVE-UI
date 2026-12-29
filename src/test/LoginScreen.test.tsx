@@ -121,7 +121,7 @@ describe('Login / session flow', () => {
     render(<AuthProvider><Harness /></AuthProvider>)
     await user.type(await screen.findByPlaceholderText(/enter access key/i), 'a-valid-key')
     await user.click(screen.getByRole('button', { name: /unlock console/i }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Bringing your ecosystem online')
+    expect(await screen.findByRole('status')).toHaveTextContent('Bringing HIVE online')
     expect(screen.getByTestId('status')).toHaveTextContent('signed-out')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('signed-in'), { timeout: 3500 })
