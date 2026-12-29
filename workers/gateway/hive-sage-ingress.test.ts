@@ -20,13 +20,19 @@ test('selected mode cannot fall back when binding or token is missing or malform
   }
   expect(publicFetch).not.toHaveBeenCalled()
 })
-test('direct origin mode is retained only when explicitly off or unset', () => {
-  for (const enabled of [undefined, '', 'false']) {
-    const ingress = hiveIngress({ ...env, HIVE_SAGE_INGRESS_ENABLED: enabled })
-    expect(ingress.selected).toBe(false)
-    expect(ingress.base).toBe(env.HIVE_API_BASE_URL)
-    expect(ingress.fallbacks).toBe(env.HIVE_API_FALLBACK_URLS)
+test('disabled, missing or malformed selection cannot reach legacy public origins even when binding is present', async () => {
+  const publicFetch = vi.spyOn(globalThis, 'fetch')
+  const binding = { fetch: vi.fn(async () => Response.json({ ok: true })) }
+  for (const enabled of [undefined, '', 'false', 'TRUE', 'true ']) {
+    const ingress = hiveIngress({ ...env, HIVE_SAGE_INGRESS_ENABLED: enabled, HIVE_SAGE_INGRESS: binding as unknown as Fetcher })
+    expect(ingress.selected).toBe(true)
+    expect(ingress.base).toBeUndefined()
+    expect(ingress.fallbacks).toBeUndefined()
+    await expect(ingress.fetcher('https://public.example/v1/chat')).rejects.toThrow('unavailable')
+    await expect(ingress.fetcher('https://hive.sage.internal/readyz')).rejects.toThrow('unavailable')
   }
+  expect(binding.fetch).not.toHaveBeenCalled()
+  expect(publicFetch).not.toHaveBeenCalled()
 })
 test('private binding preserves stream, binary upload, query and application auth, strips caller metadata', async () => {
   const publicFetch = vi.spyOn(globalThis, 'fetch')

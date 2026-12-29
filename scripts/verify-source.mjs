@@ -52,7 +52,7 @@ for (const required of [
   'HIVE_COMMS_HANDOFF_SECRET',
   'LOGIN_RATE_LIMITER',
   'backend_write_outcome_unknown',
-  'HIVE_API_FALLBACK_URLS',
+  'hiveIngress(env)',
   'HIVE_API_TIMEOUT_MS',
   'AbortSignal.timeout',
   "script-src-attr 'none'",
@@ -102,6 +102,16 @@ if (/^\s*HIVE_SAGE_INGRESS_ENABLED\s*=/m.test(wranglerSource)) {
   throw new Error('HIVE SAGE ingress selection must remain operator-controlled, not committed in vars.')
 }
 
+if (/^\s*HIVE_API_(?:BASE_URL|FALLBACK_URLS)\s*=/m.test(wranglerSource)) {
+  throw new Error('HIVE production ingress must not configure a direct or fallback origin.')
+}
+
+const ingressSource = await readFile('workers/gateway/hive-sage-ingress.ts', 'utf8')
+if (/env\.HIVE_API_(?:BASE_URL|FALLBACK_URLS)|\bfetch\(input,/m.test(ingressSource)
+  || !ingressSource.includes("env.HIVE_SAGE_INGRESS_ENABLED === 'true'")
+  || !ingressSource.includes('binding.fetch(new Request(')) {
+  throw new Error('HIVE ingress must use only the explicitly enabled SAGE service binding.')
+}
 const durableObjectBinding = wranglerSource.match(/\[\[durable_objects\.bindings\]\]([\s\S]*?)(?=\n\[\[|$)/)?.[1] ?? ''
 if (!/name\s*=\s*"LOGIN_RATE_LIMITER"/.test(durableObjectBinding) || !/class_name\s*=\s*"LoginRateLimiter"/.test(durableObjectBinding)) {
   throw new Error('wrangler.toml must bind LOGIN_RATE_LIMITER to the LoginRateLimiter Durable Object class.')

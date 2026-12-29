@@ -5,6 +5,7 @@ export interface HiveSageIngressEnv {
   HIVE_SAGE_INGRESS_TOKEN?: string
   HIVE_SAGE_WAKE_TOKEN?: string
   HIVE_ADMIN_TOKEN?: string
+  /** Legacy values may still exist in deployed env; never consult them. */
   HIVE_API_BASE_URL?: string
   HIVE_API_FALLBACK_URLS?: string
 }
@@ -20,14 +21,8 @@ const headersAllowed = new Set([
 ])
 
 export function hiveIngress(env: HiveSageIngressEnv) {
-  const selected = env.HIVE_SAGE_INGRESS_ENABLED !== undefined && env.HIVE_SAGE_INGRESS_ENABLED !== ''
-    && env.HIVE_SAGE_INGRESS_ENABLED !== 'false'
   const token = env.HIVE_SAGE_INGRESS_TOKEN
   const binding = env.HIVE_SAGE_INGRESS
-  if (!selected) return {
-    selected, base: env.HIVE_API_BASE_URL, fallbacks: env.HIVE_API_FALLBACK_URLS,
-    fetcher: ((input, init) => fetch(input, init)) as HiveUpstreamFetch,
-  }
   const configured = env.HIVE_SAGE_INGRESS_ENABLED === 'true' && !!binding
     && typeof token === 'string' && tokenPattern.test(token)
   const fetcher: HiveUpstreamFetch = async (input, init = {}) => {
@@ -61,5 +56,5 @@ export function hiveIngress(env: HiveSageIngressEnv) {
     }
     return response
   }
-  return { selected, base: configured ? origin : undefined, fallbacks: undefined, fetcher }
+  return { selected: true as const, base: configured ? origin : undefined, fallbacks: undefined, fetcher }
 }

@@ -1,3 +1,4 @@
+import { fixturePrivateIngress } from './hive-private-fixture.test-helper'
 import { expect, test, vi, afterEach } from 'vitest'
 import gateway from './index'
 import { PrivateBrowserTest } from './browser-control-live-fixture'
@@ -6,7 +7,7 @@ import { createSessionToken, sessionCookie, verifySessionToken } from './securit
 const secret = 'test-private-browser-gateway-secret'
 const origin = 'https://hive.jonathan-harris.online'
 const root = '/api/private-browser-fixture'
-const envType = { HIVE_UI_SESSION_SECRET: secret, HIVE_API_BASE_URL: 'https://hive-backend.example' }
+const envType = { HIVE_UI_SESSION_SECRET: secret, ...fixturePrivateIngress }
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -72,6 +73,7 @@ test('real UI-key login grants fixture access without claiming HIVE lifecycle ow
     ...envType,
     HIVE_PRIVATE_BROWSER_TEST_ENABLED: 'true',
     HIVE_UI_ACCESS_KEY: 'fixture-ui-test-access',
+    HIVE_ADMIN_TOKEN: 'fixture-only-admin-bearer',
     KOYEB_TOKEN: 'fixture-koyeb-test-access',
     KOYEB_SERVICE_ID_AIMS: 'fixture-aims-test-id',
     LOGIN_RATE_LIMITER: { idFromName: () => 'fixture', get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }) },

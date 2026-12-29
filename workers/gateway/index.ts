@@ -60,8 +60,6 @@ interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGa
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
   HIVE_UI_BUILD_BRANCH?: string
-  HIVE_API_BASE_URL: string
-  HIVE_API_FALLBACK_URLS?: string
   HIVE_API_TIMEOUT_MS?: string
   HIVE_WEB_SEARCH_ENABLED?: string
   HIVE_PRIVATE_BROWSER_TEST_ENABLED?: string
@@ -341,7 +339,7 @@ async function ensureServiceAwake(env: Env, requestId: string): Promise<{ ok: bo
 }
 
 async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Promise<{ ok: boolean; state: KoyebServiceState }> {
-  // Koyeb wakes Scale-to-Zero services on HTTP traffic; manual scaling can override that policy.
+  // The SAGE wake-only credential admits private-service lifecycle recovery.
   const ingress = hiveIngress(env)
   const backend = validateBackendBaseUrl(ingress.base)
   if (!backend) {
@@ -358,8 +356,8 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Prom
   let lastStatus: number | undefined
   let lastError: string | undefined
 
-  if (ingress.selected) {
-    if (!env.HIVE_ADMIN_TOKEN?.trim()) return { ok: false, state: 'down' }
+  if (!env.HIVE_ADMIN_TOKEN?.trim()) return { ok: false, state: 'down' }
+  {
     try {
       const wake = await ingress.fetcher(new URL('/_sage/wake', backend), {
         // The private ingress adapter injects the dedicated wake credential; never send the HIVE admin bearer on this route.
@@ -387,7 +385,7 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Prom
     try {
       const response = await ingress.fetcher(readyUrl.toString(), {
         method: 'GET',
-        headers: { accept: 'application/json', 'cache-control': 'no-store', ...(ingress.selected ? { authorization: `Bearer ${env.HIVE_ADMIN_TOKEN.trim()}`, 'x-request-id': requestId } : {}) },
+        headers: { accept: 'application/json', 'cache-control': 'no-store', authorization: `Bearer ${env.HIVE_ADMIN_TOKEN.trim()}`, 'x-request-id': requestId },
         redirect: 'manual',
         cache: 'no-store',
         signal: AbortSignal.timeout(Math.min(probeTimeoutMs, remainingMs)),

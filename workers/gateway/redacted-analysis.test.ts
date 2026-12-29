@@ -1,3 +1,4 @@
+import { fixturePrivateIngress } from './hive-private-fixture.test-helper'
 import { afterEach, expect, test, vi } from 'vitest'
 import gateway from './index'
 import { createSessionToken, sessionCookie } from './security'
@@ -5,7 +6,7 @@ import { redactedSchema } from '../../shared/redacted-analysis'
 
 const origin = 'https://hive.example'
 const base = '/api/v1/system/redacted-analysis'
-const backend = 'https://hive-primary.stub.invalid'
+const backend = 'https://hive.sage.internal'
 const bearer = 'fixture-only-hive-edge-bearer'
 const signing = 'test-only-session-signing-fixture'
 const ready = { schema: redactedSchema, enabled: true, mode: 'redacted_only', reason: 'ready' }
@@ -27,7 +28,7 @@ function setup() {
   const env = {
     HIVE_UI_SESSION_SECRET: signing,
     HIVE_REDACTED_ANALYSIS_ENABLED: 'true',
-    HIVE_API_BASE_URL: backend,
+    ...fixturePrivateIngress,
     HIVE_API_FALLBACK_URLS: 'https://must-not-reach-fallback.stub.invalid',
     HIVE_ADMIN_TOKEN: bearer,
   } as unknown as Parameters<typeof gateway.fetch>[1]
@@ -45,10 +46,10 @@ test('default off or invalid primary HIVE configuration makes both operations in
   for (const settings of [
     { ...env, HIVE_REDACTED_ANALYSIS_ENABLED: undefined },
     { ...env, HIVE_REDACTED_ANALYSIS_ENABLED: 'TRUE' },
-    { ...env, HIVE_API_BASE_URL: '' },
-    { ...env, HIVE_API_BASE_URL: 'http://hive-primary.stub.invalid' },
-    { ...env, HIVE_API_BASE_URL: backend + '/unapproved' },
-    { ...env, HIVE_API_BASE_URL: origin },
+    { ...env, HIVE_SAGE_INGRESS_ENABLED: undefined },
+    { ...env, HIVE_SAGE_INGRESS_ENABLED: 'false' },
+    { ...env, HIVE_SAGE_INGRESS_TOKEN: 'bad' },
+    { ...env, HIVE_SAGE_INGRESS: undefined },
     { ...env, HIVE_ADMIN_TOKEN: ' ' },
   ]) {
     const response = await gateway.fetch(await signed(base + '/readiness'), settings)
@@ -117,12 +118,12 @@ test('only the primary HIVE operator bridge receives a fixed payload and server-
   expect(probe!.body).toBeUndefined()
   expect(probe!.signal?.aborted).toBe(false)
   expect(probe!.cache).toBe('no-store')
-  expect(Object.fromEntries(new Headers(probe!.headers))).toEqual({ accept: 'application/json', authorization: 'Bearer ' + bearer })
+  expect(Object.fromEntries(new Headers(probe!.headers))).toEqual({ accept: 'application/json', authorization: 'Bearer ' + bearer, 'x-sage-hive-ingress-token': 'z'.repeat(43) })
   expect(analysis!.redirect).toBe('manual')
   expect(analysis!.signal?.aborted).toBe(false)
   expect(analysis!.cache).toBe('no-store')
   expect(Object.fromEntries(new Headers(analysis!.headers))).toEqual({
-    accept: 'application/json', authorization: 'Bearer ' + bearer, 'content-type': 'application/json',
+    accept: 'application/json', authorization: 'Bearer ' + bearer, 'content-type': 'application/json', 'x-sage-hive-ingress-token': 'z'.repeat(43),
   })
   expect(JSON.parse(String(analysis!.body))).toEqual(reviewed)
 })

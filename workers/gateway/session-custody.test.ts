@@ -1,3 +1,4 @@
+import { fixturePrivateIngress } from './hive-private-fixture.test-helper'
 import { afterEach, expect, test, vi } from 'vitest'
 import { HiveSessionCustody, recordSessionCustody, type SessionCustodyEnv } from './session-custody'
 import { createSessionToken } from './security'
@@ -130,7 +131,7 @@ test('gateway login enrolls before issuing cookie, old stateless cookie and revo
   })
   const gatewayEnv = {
     ...env, HIVE_UI_ACCESS_KEY: 'test-ui-access-key', HIVE_ADMIN_TOKEN: 'test-admin-token',
-    HIVE_API_BASE_URL: 'https://hive-backend.example', KOYEB_TOKEN: 'test-operations-token', KOYEB_SERVICE_ID_AIMS: 'test-aims',
+    ...fixturePrivateIngress, KOYEB_TOKEN: 'test-operations-token', KOYEB_SERVICE_ID_AIMS: 'test-aims',
     LOGIN_RATE_LIMITER: { idFromName: () => 'limit', get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }) },
   } as unknown as Parameters<typeof gateway.fetch>[1]
   const origin = 'https://hive.example'

@@ -49,8 +49,12 @@ export default {
     const advertised = request.headers.get('x-test-primary')
     const allowedPrimaries = new Set(['redirect.stub.invalid', 'analysis-redirect.stub.invalid'])
     const selected = allowedPrimaries.has(advertised) ? advertised : 'normal.stub.invalid'
+    const selectedBinding = selected === 'redirect.stub.invalid' ? env.REDIRECT_BINDING
+      : selected === 'analysis-redirect.stub.invalid' ? env.ANALYSIS_REDIRECT_BINDING : env.NORMAL_BINDING
     return gateway.fetch(request, { ...env,
-      HIVE_API_BASE_URL: 'https://' + selected, HIVE_API_FALLBACK_URLS: 'https://fallback.stub.invalid',
+      HIVE_API_BASE_URL: 'https://stale-public.stub.invalid', HIVE_API_FALLBACK_URLS: 'https://fallback.stub.invalid',
+      HIVE_SAGE_INGRESS_ENABLED: request.headers.get('x-test-ingress') === 'off' ? 'false' : 'true',
+      HIVE_SAGE_INGRESS: selectedBinding, HIVE_SAGE_INGRESS_TOKEN: 'z'.repeat(43),
       HIVE_REDACTED_ANALYSIS_ENABLED: request.headers.get('x-test-enable') === '1' ? 'true' : undefined,
     })
   },
@@ -58,9 +62,9 @@ export default {
 `)
     await writeFile(join(dir, 'outbound.mjs'), `
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url)
-    if (['must-not-follow.invalid', 'fallback.stub.invalid'].includes(url.hostname)) {
+    if (url.hostname !== 'hive.sage.internal' || request.headers.get('x-sage-hive-ingress-token') !== 'z'.repeat(43)) {
       console.error('fixture-redirect-or-fallback-target-reached')
       return Response.json(${JSON.stringify(verifiedOff)})
     }
@@ -74,12 +78,12 @@ export default {
       }
       if (request.method === 'GET' && url.pathname.endsWith('/readiness') && !request.body) {
         console.log('fixture-redacted-readiness')
-        if (url.hostname === 'redirect.stub.invalid') return Response.redirect('https://must-not-follow.invalid/target', 301)
+        if (env.FIXTURE_MODE === 'redirect') return Response.redirect('https://must-not-follow.invalid/target', 301)
         return Response.json(${JSON.stringify(redactedReady)})
       }
       if (request.method === 'POST' && url.pathname.endsWith('/analyse')) {
         console.log('fixture-redacted-analysis')
-        if (url.hostname === 'analysis-redirect.stub.invalid') return Response.redirect('https://must-not-follow.invalid/target', 307)
+        if (env.FIXTURE_MODE === 'analysis-redirect') return Response.redirect('https://must-not-follow.invalid/target', 307)
         if (request.headers.get('content-type') !== 'application/json'
             || JSON.stringify(await request.json()) !== ${JSON.stringify(JSON.stringify(redactedInput))}) {
           return new Response(null, { status: 422 })
@@ -93,12 +97,18 @@ export default {
         || request.headers.get('accept') !== 'application/json' || request.headers.has('cookie')) {
       return new Response(null, { status: 422 })
     }
-    if (url.hostname === 'redirect.stub.invalid') {
+    if (env.FIXTURE_MODE === 'redirect') {
       return Response.redirect('https://must-not-follow.invalid/target', 302)
     }
     return Response.json({ ...${JSON.stringify(verifiedOff)}, ignoredFixture: true })
   },
 }
+`)
+    await writeFile(join(dir, 'forbidden-outbound.mjs'), `
+export default { async fetch() {
+  console.error('fixture-redirect-or-fallback-target-reached')
+  return new Response(null, { status: 500 })
+} }
 `)
     await writeFile(join(dir, 'fixture.capnp'), `
 using Workerd = import "/workerd/workerd.capnp";
@@ -106,14 +116,22 @@ const config :Workerd.Config = (
   services = [
     (name = "gateway", worker = (
       modules = [(name = "gateway.mjs", esModule = embed "gateway.mjs")],
-      compatibilityDate = "${compatibilityDate}", globalOutbound = "fixture-outbound",
+      compatibilityDate = "${compatibilityDate}", globalOutbound = "forbidden-outbound",
       bindings = [
         (name = "HIVE_UI_SESSION_SECRET", text = "workerd-fixture-only-session-signing-key"),
-        (name = "HIVE_ADMIN_TOKEN", text = "fixture-hive-bearer")
+        (name = "HIVE_ADMIN_TOKEN", text = "fixture-hive-bearer"),
+        (name = "NORMAL_BINDING", service = "fixture-normal"),
+        (name = "REDIRECT_BINDING", service = "fixture-redirect"),
+        (name = "ANALYSIS_REDIRECT_BINDING", service = "fixture-analysis-redirect")
       ]
     )),
-    (name = "fixture-outbound", worker = (
+    ${['normal','redirect','analysis-redirect'].map(mode => `(name = "fixture-${mode}", worker = (
       modules = [(name = "outbound.mjs", esModule = embed "outbound.mjs")],
+      compatibilityDate = "${compatibilityDate}", globalOutbound = "internet",
+      bindings = [(name = "FIXTURE_MODE", text = "${mode}")]
+    )),`).join('\n')}
+    (name = "forbidden-outbound", worker = (
+      modules = [(name = "forbidden-outbound.mjs", esModule = embed "forbidden-outbound.mjs")],
       compatibilityDate = "${compatibilityDate}", globalOutbound = "internet"
     )),
     (name = "internet", network = (allow = []))
@@ -152,6 +170,8 @@ const config :Workerd.Config = (
     const cookie = session.headers.get('set-cookie')?.split(';', 1)[0]
     assert.ok(cookie)
     assert.equal((await fetch(base + capability, { signal: AbortSignal.timeout(5000) })).status, 401)
+    const disabledIngress = await fetch(base + capability, { headers: { cookie, 'x-test-ingress': 'off' }, signal: AbortSignal.timeout(5000) })
+    assert.deepEqual(await disabledIngress.json(), denied)
     const ready = await fetch(base + capability, { headers: { cookie }, signal: AbortSignal.timeout(5000) })
     assert.equal(ready.status, 200)
     assert.deepEqual(await ready.json(), verifiedOff)

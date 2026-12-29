@@ -1,6 +1,6 @@
 # HIVE private SAGE ingress
 
-The gateway is staged off by default. Do not switch until SAGE's route-less
+This release is private-only, and must not deploy until SAGE's route-less
 service binding and private HIVE transport have passed authenticated live
 acceptance. The checked-in wrangler.toml persists HIVE_SAGE_INGRESS to
 sage-edge on deployment; the operator-controlled selection remains outside
@@ -10,8 +10,7 @@ distinct server-only HIVE_SAGE_INGRESS_TOKEN and HIVE_SAGE_WAKE_TOKEN
 both the ingress token and HIVE_ADMIN_TOKEN; SAGE must verify the wake-only
 secret independently. The admin bearer is still used for application readiness.
 Only then set HIVE_SAGE_INGRESS_ENABLED=true using governed configuration.
-A selected but unconfigured or malformed setting fails closed. The adapter
-never performs public DNS lookup or fallback when selected.
+Unset, false, malformed or unconfigured ingress fails closed, even with stale legacy origin variables. The adapter never performs public DNS lookup or fallback. After verified live acceptance, remove HIVE_API_BASE_URL and HIVE_API_FALLBACK_URLS from deployed variables (keep_vars preserves them); they are ignored by this release. Governed rollback requires the previous verified release and its reviewed configuration, not an automatic public fallback.
 
 The binding accepts the synthetic host https://hive.sage.internal and the
 unchanged HIVE path/query; HIVE admin bearer plus SAGE caller identity are
