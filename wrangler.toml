@@ -92,3 +92,9 @@ entrypoint = "PrivateBrowserBinding"
 [[services]]
 binding = "HIVE_SAGE_INGRESS"
 service = "sage-edge"
+
+# Separate named object in the already migrated SQLite class; prevents
+# preview uploads from needing a new migration. Selection remains operator-controlled.
+[[durable_objects.bindings]]
+name = "HIVE_SESSION_CUSTODY"
+class_name = "LoginRateLimiter"

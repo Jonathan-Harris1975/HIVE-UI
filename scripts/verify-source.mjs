@@ -106,6 +106,14 @@ const durableObjectBinding = wranglerSource.match(/\[\[durable_objects\.bindings
 if (!/name\s*=\s*"LOGIN_RATE_LIMITER"/.test(durableObjectBinding) || !/class_name\s*=\s*"LoginRateLimiter"/.test(durableObjectBinding)) {
   throw new Error('wrangler.toml must bind LOGIN_RATE_LIMITER to the LoginRateLimiter Durable Object class.')
 }
+const durableBindings = [...wranglerSource.matchAll(/\[\[durable_objects\.bindings\]\]([\s\S]*?)(?=\n\[\[|$)/g)].map(match => match[1])
+const custodyBindings = durableBindings.filter(binding => /^\s*name\s*=\s*"HIVE_SESSION_CUSTODY"\s*$/m.test(binding))
+if (custodyBindings.length !== 1 || !/^\s*class_name\s*=\s*"LoginRateLimiter"\s*$/m.test(custodyBindings[0])) {
+  throw new Error('wrangler.toml must persist the route-less HIVE session custody Durable Object.')
+}
+if (/^\s*HIVE_SESSION_CUSTODY_ENABLED\s*=/m.test(wranglerSource)) {
+  throw new Error('HIVE session custody selection must remain operator-controlled.')
+}
 const durableObjectMigrations = [...wranglerSource.matchAll(/\[\[migrations\]\]([\s\S]*?)(?=\n\[\[|$)/g)].map((match) => match[1])
 const hasLoginLimiterMigration = durableObjectMigrations.some((migration) => (
   /new_sqlite_classes\s*=\s*\[[^\]]*"LoginRateLimiter"[^\]]*\]/.test(migration)
