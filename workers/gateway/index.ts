@@ -324,8 +324,11 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false, start
       // A receipt admits a wake; it does not prove application readiness.
       if (![200, 202].includes(wake.status)) {
         const uncertain = wake.status === 408 || wake.status === 429 || wake.status >= 500
-        const rejected = wake.status === 503
-          && (await wake.json().catch(() => null) as { code?: unknown } | null)?.code === 'wake_unconfigured'
+        const envelope = wake.status === 503
+          ? await wake.json().catch(() => null) as { code?: unknown; status?: unknown } | null : null
+        // SAGE's exact disabled response uses status; accept the older code
+        // alias too, but unknown/truncated 503 remains an uncertain outcome.
+        const rejected = envelope?.status === 'wake_unconfigured' || envelope?.code === 'wake_unconfigured'
         if (!wake.bodyUsed) await wake.body?.cancel()
         return { ok: false, state: poll && uncertain && !rejected ? 'starting' : 'down' }
       }
