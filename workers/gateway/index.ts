@@ -36,6 +36,10 @@ import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
 import { hiveIngress, type HiveSageIngressEnv } from './hive-sage-ingress'
+import {
+  HiveSessionCustody, HIVE_SESSION_CUSTODY_OBJECT_NAME, HIVE_SESSION_CUSTODY_ORIGIN,
+  recordSessionCustody, sessionCustodyConfigured, sessionCustodySelected, type SessionCustodyEnv,
+} from './session-custody'
 import { handleTextBeeKdpOtpWebhook } from './textbee-webhook'
 import { validGrowthMonth } from '../../shared/growth-intelligence'
 import { readGrowthIntelligence } from './growth-intelligence'
@@ -51,7 +55,7 @@ import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fix
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv {
+interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv, SessionCustodyEnv {
   HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?: string
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
@@ -263,9 +267,10 @@ async function readLoginKey(request: Request): Promise<string | null> {
   }
 }
 
-async function readSession(request: Request, secret: string): Promise<SessionPayload | null> {
+async function readSession(request: Request, secret: string, env: Env): Promise<SessionPayload | null> {
   const token = readCookie(request, SESSION_COOKIE_NAME)
-  return verifySessionToken(token, secret)
+  const session = await verifySessionToken(token, secret)
+  return session && await recordSessionCustody(env, 'check', session) ? session : null
 }
 
 async function readSessionForLogout(request: Request, secret: string): Promise<SessionPayload | null> {
@@ -511,7 +516,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       || !configuredKey || !sessionSecret || !env.HIVE_GITHUB_OAUTH_CLIENT_ID?.trim() || !env.HIVE_GITHUB_OAUTH_CLIENT_SECRET?.trim() || !env.HIVE_GITHUB_OWNER_LOGIN?.trim()) {
       return errorResponse('github_owner_auth_not_configured', 'GitHub owner authorisation is not configured.', 503, requestId, { 'set-cookie': clearGitHubOAuthStateCookie() })
     }
-    const session = await readSession(request, sessionSecret)
+    const session = await readSession(request, sessionSecret, env)
     if (!session) {
       return errorResponse(
         'github_oauth_session_invalid',
@@ -636,6 +641,9 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     // HTTP request open across the entire Koyeb cold start. No session or AIMS
     // power action is issued for an intermediate response.
     const poll = request.headers.get('x-hive-login-wake') === 'poll'
+    if (!sessionCustodyConfigured(env)) {
+      return errorResponse('session_custody_unavailable', 'HIVE session custody is temporarily unavailable.', 503, requestId)
+    }
     const hiveLifecycle = await wakeHiveForLogin(env, requestId, poll)
     if (poll && hiveLifecycle.state === 'starting') {
       return jsonResponse({ ok: false, authenticated: false, code: 'hive_waking', hive_state: 'starting' }, 202, requestId, { 'retry-after': '2' })
@@ -658,6 +666,12 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       Math.floor(Date.now() / 1000),
       true,
     )
+    if (!await recordSessionCustody(env, 'admit', payload)) {
+      // The owner's wake request may be queued, but a frozen or uncertain
+      // session inventory must never issue a new signed-in browser cookie.
+      if (poll) return jsonResponse({ ok: false, authenticated: false, code: 'hive_waking', hive_state: 'starting' }, 202, requestId, { 'retry-after': '2' })
+      return errorResponse('session_custody_unavailable', 'HIVE session custody is temporarily unavailable.', 503, requestId)
+    }
     return jsonResponse(
       {
         ok: true,
@@ -683,7 +697,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
 
   if (path.startsWith('auth/github/')) {
     if (!isSameOriginRequest(request)) return errorResponse('cross_origin_denied', 'Cross-origin GitHub authorisation requests are not allowed.', 403, requestId)
-    const session = await readSession(request, sessionSecret)
+    const session = await readSession(request, sessionSecret, env)
     if (!session) {
       return errorResponse(
         'ui_session_invalid',
@@ -764,10 +778,12 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     if (request.method !== 'GET') {
       return errorResponse('method_not_allowed', 'Use GET to inspect the UI session.', 405, requestId, { allow: 'GET' })
     }
-    const session = await readSession(request, sessionSecret)
+    const session = await readSession(request, sessionSecret, env)
     if (!session) {
       const signedExpiredSession = await readSessionForLogout(request, sessionSecret)
-      if (signedExpiredSession) await releaseSessionServices(env, signedExpiredSession, requestId)
+      if (signedExpiredSession && signedExpiredSession.idle_exp <= Math.floor(Date.now() / 1000)) {
+        await releaseSessionServices(env, signedExpiredSession, requestId)
+      }
       return errorResponse('ui_session_invalid', 'The HIVE UI session is missing or expired.', 401, requestId, {
         'x-hive-auth-state': 'session-invalid',
         'set-cookie': clearSessionCookie(),
@@ -795,7 +811,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     if (!isSameOriginRequest(request)) {
       return errorResponse('cross_origin_denied', 'Cross-origin activity requests are not allowed.', 403, requestId)
     }
-    const session = await readSession(request, sessionSecret)
+    const session = await readSession(request, sessionSecret, env)
     if (!session) {
       return errorResponse('ui_session_invalid', 'The HIVE UI session is missing or expired.', 401, requestId, {
         'x-hive-auth-state': 'session-invalid',
@@ -804,6 +820,9 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     }
     const idleTimeoutSeconds = parseIdleTimeout(env.HIVE_UI_IDLE_TIMEOUT_SECONDS)
     const refreshed = await refreshSessionToken(sessionSecret, session, idleTimeoutSeconds)
+    if (!await recordSessionCustody(env, 'refresh', refreshed.payload)) {
+      return errorResponse('session_custody_unavailable', 'HIVE session custody is temporarily unavailable.', 503, requestId)
+    }
     const maxAge = Math.max(1, refreshed.payload.exp - Math.floor(Date.now() / 1000))
     return jsonResponse(
       {
@@ -827,6 +846,9 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       return errorResponse('cross_origin_denied', 'Cross-origin logout requests are not allowed.', 403, requestId)
     }
     const session = await readSessionForLogout(request, sessionSecret)
+    // Always clear the device's cookie. A lost authoritative revoke keeps its
+    // lease until natural signed-cookie expiry and therefore prevents unsafe pause.
+    const custodyReleased = !session || await recordSessionCustody(env, 'revoke', session)
     const testStub = session?.browser_fixture_operator === true ? browserTestStub(env) : undefined
     let browserTestRelease = 'not-configured'
     if (testStub) {
@@ -843,7 +865,9 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     logoutHeaders.append('set-cookie', clearGitHubOwnerTokenCookie())
     logoutHeaders.append('set-cookie', clearGitHubOAuthStateCookie())
     return jsonResponse(
-      { ok: true, authenticated: false, hive_release: releases.hive, aims_release: releases.aims, browser_test_release: browserTestRelease, private_browser_release: privateBrowserRelease },
+      { ok: true, authenticated: false, hive_release: releases.hive, aims_release: releases.aims,
+        browser_test_release: browserTestRelease, private_browser_release: privateBrowserRelease,
+        ...(sessionCustodySelected(env) ? { session_custody: custodyReleased ? 'revoked' : 'unconfirmed' } : {}) },
       200,
       requestId,
       logoutHeaders,
@@ -860,7 +884,7 @@ async function handleCommsHandoff(request: Request, env: Env, requestId: string)
 
   const sessionSecret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
   if (!sessionSecret) return errorResponse('ui_session_secret_not_configured', 'HIVE UI session signing is not configured.', 503, requestId)
-  const session = await readSession(request, sessionSecret)
+  const session = await readSession(request, sessionSecret, env)
   if (!session) {
     return errorResponse('ui_session_invalid', 'The HIVE UI session is missing or expired.', 401, requestId, {
       'x-hive-auth-state': 'session-invalid',
@@ -972,7 +996,7 @@ async function routeBrowserTest(request: Request, env: Env, requestId: string): 
     return errorResponse('cross_origin_denied', 'Same-origin browser testing is required.', 403, requestId)
   }
   const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
-  const session = secret.length >= 24 ? await readSession(request, secret) : null
+  const session = secret.length >= 24 ? await readSession(request, secret, env) : null
   if (!session) return errorResponse('ui_session_invalid', 'Sign in to use the browser test.', 401, requestId)
   const stub = env.HIVE_PRIVATE_BROWSER_TEST_ENABLED === 'true' && session.browser_fixture_operator === true ? browserTestStub(env) : undefined
   if (!stub) return status ? jsonResponse({ available: false }, 200, requestId) : errorResponse('browser_test_off', 'The operator browser test is off.', 503, requestId)
@@ -1005,7 +1029,7 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
       return errorResponse('vault_approval_path_denied', 'Unknown vault approval route.', 404, requestId)
     }
     const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
-    const authenticated = secret.length >= 24 ? await readSession(request, secret) : null
+    const authenticated = secret.length >= 24 ? await readSession(request, secret, env) : null
     const result = await ownerBrowserApproval(request, env, authenticated?.hive_owner ? authenticated : null, operation)
     const headers = hardenHeaders(new Headers(result.headers), requestId)
     if (headers.get('content-type') === 'application/octet-stream') headers.set('cache-control', 'no-store, max-age=0, no-transform')
@@ -1017,7 +1041,7 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   try { testPath = decodeURIComponent(new URL(request.url).pathname).toLowerCase() } catch { /* handled below */ }
   if (testPath === privateBrowserRoot || testPath.startsWith(privateBrowserRoot + '/')) {
     const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
-    const session = secret.length >= 24 ? await readSession(request, secret) : null
+    const session = secret.length >= 24 ? await readSession(request, secret, env) : null
     return privateBrowserGateway(request, env, session, secret)
   }
   if (testPath === fixtureRoot || testPath.startsWith(fixtureRoot + '/')) return routeBrowserTest(request, env, requestId)
@@ -1059,10 +1083,12 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   if (!sessionSecret) {
     return errorResponse('ui_session_secret_not_configured', 'HIVE UI session signing is not configured.', 503, requestId)
   }
-  const session = await readSession(request, sessionSecret)
+  const session = await readSession(request, sessionSecret, env)
   if (!session) {
     const signedExpiredSession = await readSessionForLogout(request, sessionSecret)
-    if (signedExpiredSession) await releaseSessionServices(env, signedExpiredSession, requestId)
+    if (signedExpiredSession && signedExpiredSession.idle_exp <= Math.floor(Date.now() / 1000)) {
+        await releaseSessionServices(env, signedExpiredSession, requestId)
+      }
     return errorResponse('ui_session_invalid', 'The HIVE UI session is missing or expired.', 401, requestId, {
       'x-hive-auth-state': 'session-invalid',
       'set-cookie': clearSessionCookie(),
@@ -1412,10 +1438,22 @@ async function serveAssets(request: Request, env: Env): Promise<Response> {
 }
 
 export class LoginRateLimiter {
-  constructor(private readonly state: DurableObjectState) {}
+  constructor(private readonly state: DurableObjectState, private readonly env: Env) {}
 
   async fetch(request: Request): Promise<Response> {
-    if (new URL(request.url).pathname !== '/attempt') return new Response('Not found', { status: 404 })
+    const url = new URL(request.url)
+    // Cloudflare preview uploads cannot apply new DO class migrations. Use
+    // the already migrated SQLite class, a separate fixed object identity,
+    // and an exact host boundary. Neither protocol may access the other's state.
+    const custodyId = this.env.HIVE_SESSION_CUSTODY?.idFromName(HIVE_SESSION_CUSTODY_OBJECT_NAME)
+    const custodyObject = !!custodyId && this.state.id.toString() === custodyId.toString()
+    if (url.origin === HIVE_SESSION_CUSTODY_ORIGIN) {
+      if (!custodyObject) return new Response('Not found', { status: 404 })
+      return new HiveSessionCustody(this.state, this.env).fetch(request)
+    }
+    if (custodyObject || url.origin !== 'https://login-rate-limiter' || url.pathname !== '/attempt' || url.search) {
+      return new Response('Not found', { status: 404 })
+    }
     const now = Date.now()
     let attempt = await this.state.storage.get<LoginAttempt>('attempt')
     if (attempt && attempt.resetAt <= now) {
@@ -1455,7 +1493,7 @@ export default {
     }
     if (ownerEntryReserved(url.pathname)) {
       const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
-      const session = secret.length >= 24 ? await readSession(request, secret) : null
+      const session = secret.length >= 24 ? await readSession(request, secret, env) : null
       const separate = env.HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?.trim()
       const continuation = separate && separate !== secret && separate !== env.HIVE_GITHUB_OAUTH_CLIENT_SECRET ? {
         secret: separate, read: readCookie, seal: encryptGitHubOwnerToken, equal: secureStringEqual,
@@ -1466,7 +1504,7 @@ export default {
     }
     if (url.pathname === ownerApprovalPage) {
       const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
-      const session = secret.length >= 24 ? await readSession(request, secret) : null
+      const session = secret.length >= 24 ? await readSession(request, secret, env) : null
       return vaultOwnerPage(request, env, session?.hive_owner ? session : null)
     }
     if (url.pathname === '/health') return handleHealth(request, env)

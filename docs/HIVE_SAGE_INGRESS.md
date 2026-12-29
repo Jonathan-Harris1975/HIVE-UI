@@ -2,7 +2,9 @@
 
 The gateway is staged off by default. Do not switch until SAGE's route-less
 service binding and private HIVE transport have passed authenticated live
-acceptance. Set binding HIVE_SAGE_INGRESS to the SAGE edge service; inject a
+acceptance. The checked-in wrangler.toml persists HIVE_SAGE_INGRESS to
+sage-edge on deployment; the operator-controlled selection remains outside
+committed vars. Inject a
 distinct server-only HIVE_SAGE_INGRESS_TOKEN and HIVE_SAGE_WAKE_TOKEN
 (43–128 URL-safe characters each). The wake token must be distinct from
 both the ingress token and HIVE_ADMIN_TOKEN; SAGE must verify the wake-only
