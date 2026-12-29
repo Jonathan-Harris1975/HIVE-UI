@@ -169,3 +169,169 @@ test('the migrated DO class dispatches custody only on its exact object ID and n
   expect((await selectedObject.fetch(new Request('https://login-rate-limiter/attempt'))).status).toBe(404)
   expect(await (await selectedObject.fetch(status())).json()).toMatchObject({ scope: 'ui-session-only', provider_pause_safe: false })
 })
+
+const jointRoot = 'https://hive-power.sage.internal/_sage/hive-power/session/'
+const jointReceipt = () => Response.json({ ok: true, scope: 'ui-session-only', provider_pause_safe: false },
+  { headers: { 'cache-control': 'no-store' } })
+type JointLease = { sidHash: string; expiresAt: number; idleUntil: number }
+
+// Simulates only the binding contract. SAGE itself owns transactional state,
+// concurrency and the durable provider fence; this UI fixture cannot certify it.
+function integratedFixture() {
+  const { state, object: legacy, env: original } = fixture()
+  const leases = new Map<string, JointLease>()
+  let gateOpen = true
+  let failResponse: Response | null = null
+  const joint = vi.fn(async (request: Request) => {
+    expect(request.method).toBe('POST')
+    expect(request.redirect).toBe('manual')
+    expect(request.headers.get('authorization')).toBe('Bearer ' + sessionToken)
+    expect(request.headers.get('cookie')).toBeNull()
+    expect(request.headers.get('x-sage-hive-ingress-token')).toBeNull()
+    expect(new URL(request.url).search).toBe('')
+    expect(request.url.startsWith(jointRoot)).toBe(true)
+    const action = request.url.slice(jointRoot.length)
+    expect(['admit', 'check', 'refresh', 'revoke']).toContain(action)
+    const lease = await request.json() as JointLease
+    expect(Object.keys(lease).sort()).toEqual(['expiresAt', 'idleUntil', 'sidHash'])
+    expect(lease.sidHash).toMatch(/^[a-f0-9]{64}$/)
+    if (failResponse) return failResponse
+    const found = leases.get(lease.sidHash)
+    if (action === 'revoke') {
+      leases.delete(lease.sidHash)
+      return jointReceipt()
+    }
+    if (!gateOpen) return new Response(null, { status: 409 })
+    if (action === 'admit' && !found) {
+      leases.set(lease.sidHash, lease)
+      return jointReceipt()
+    }
+    if (!found || found.expiresAt !== lease.expiresAt) return new Response(null, { status: 401 })
+    if (action === 'refresh') {
+      leases.set(lease.sidHash, { ...found, idleUntil: Math.max(found.idleUntil, lease.idleUntil) })
+      return jointReceipt()
+    }
+    if (action === 'check' && lease.idleUntil <= found.idleUntil) return jointReceipt()
+    return new Response(null, { status: 409 })
+  })
+  const env: SessionCustodyEnv = {
+    ...original, HIVE_POWER_CUSTODY_ENABLED: 'true', HIVE_SAGE_INGRESS: { fetch: joint } as unknown as Fetcher,
+  }
+  const object = new HiveSessionCustody(state.durable, env)
+  const binding = {
+    idFromName: (name: string) => name,
+    get: () => ({ fetch: (url: string, init: RequestInit) => object.fetch(new Request(url, init)) }),
+  } as unknown as DurableObjectNamespace
+  env.HIVE_SESSION_CUSTODY = binding
+  const internal = (action: string, body: Record<string, unknown>, auth = drainToken) =>
+    object.fetch(new Request(host + '/' + action, {
+      method: 'POST', headers: { authorization: 'Bearer ' + auth, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }))
+  return { object, legacy, original, state, env, leases, joint, internal,
+    freeze: () => { gateOpen = false }, open: () => { gateOpen = true },
+    setFailure: (response: Response) => { failResponse = response } }
+}
+
+test('integrated adaptor refuses old local leases and never uses the legacy local state or power authority', async () => {
+  const f = integratedFixture()
+  const old = (await createSessionToken(signing, 3600, 300)).payload
+  expect(await recordSessionCustody(f.original, 'admit', old)).toBe(true)
+  const prior = structuredClone([...f.state.data.entries()])
+  expect(await recordSessionCustody(f.env, 'check', old)).toBe(false)
+  const fresh = (await createSessionToken(signing, 3600, 300)).payload
+  expect(await recordSessionCustody(f.env, 'admit', fresh)).toBe(true)
+  expect(await recordSessionCustody(f.env, 'check', fresh)).toBe(true)
+  const refresh = { ...fresh, idle_exp: fresh.idle_exp + 30 }
+  expect(await recordSessionCustody(f.env, 'refresh', refresh)).toBe(true)
+  expect(await recordSessionCustody(f.env, 'check', refresh)).toBe(true)
+  expect(await recordSessionCustody(f.env, 'refresh', { ...refresh, exp: fresh.exp + 1 })).toBe(false)
+  expect(await recordSessionCustody(f.env, 'revoke', fresh)).toBe(true)
+  expect(await recordSessionCustody(f.env, 'check', fresh)).toBe(false)
+  expect([...f.state.data.entries()]).toEqual(prior)
+  expect(JSON.stringify([...f.leases.entries()])).not.toContain(fresh.sid)
+  const called = f.joint.mock.calls.length
+  expect((await f.internal('status', {})).status).toBe(404)
+  expect((await f.internal('freeze-session-admission', { expectedRevision: 1, token: freezeToken })).status).toBe(404)
+  expect((await f.internal('release-before-provider-pause', {
+    expectedRevision: 1, token: freezeToken, providerMutationKnownNotSent: true,
+  })).status).toBe(404)
+  expect(f.joint).toHaveBeenCalledTimes(called)
+})
+
+test('integrated mode cannot downgrade to local admission on absent binding, wrong mode, wrong role or malformed receipt', async () => {
+  const f = integratedFixture()
+  const session = (await createSessionToken(signing, 3600, 300)).payload
+  expect(await recordSessionCustody({ ...f.env, HIVE_SESSION_CUSTODY_ENABLED: 'false' }, 'admit', session)).toBe(false)
+  expect(await recordSessionCustody({ ...f.env, HIVE_POWER_CUSTODY_ENABLED: 'TRUE' }, 'admit', session)).toBe(false)
+  expect(await recordSessionCustody({ ...f.env, HIVE_SAGE_INGRESS: undefined }, 'admit', session)).toBe(false)
+  expect(await recordSessionCustody({ ...f.env, HIVE_SESSION_CUSTODY_TOKEN: drainToken }, 'admit', session)).toBe(false)
+  expect((await f.internal('admit', { sidHash: 'a'.repeat(64), expiresAt: session.exp, idleUntil: session.idle_exp })).status).toBe(401)
+  expect((await f.internal('admit', { sidHash: 'a'.repeat(64), expiresAt: session.exp, idleUntil: session.idle_exp, rawId: 'forbidden' }, sessionToken)).status).toBe(400)
+  expect(f.joint).not.toHaveBeenCalled()
+  for (const response of [
+    Response.json({ ok: true, scope: 'ui-session-only', provider_pause_safe: true }, { headers: { 'cache-control': 'no-store' } }),
+    Response.json({ ok: true, scope: 'ui-session-only', provider_pause_safe: false, extra: true }, { headers: { 'cache-control': 'no-store' } }),
+    Response.json({ ok: true, scope: 'ui-session-only', provider_pause_safe: false }),
+    Response.redirect('https://example.invalid/', 302),
+  ]) {
+    f.setFailure(response)
+    expect(await recordSessionCustody(f.env, 'admit', session)).toBe(false)
+  }
+  expect(f.joint).toHaveBeenCalledTimes(4)
+  expect(f.state.data.size).toBe(0)
+})
+
+test('gateway login remains one wake claim while unified admission is closed; fresh cookie only after joint readiness', async () => {
+  const f = integratedFixture()
+  const attempt = '10000000-0000-4000-8000-000000000001'
+  const wakeCalls = vi.fn(async () => Response.json({ ok: true }, { status: 202 }))
+  const binding = vi.fn(async (request: Request) => {
+    if (request.url === 'https://hive.sage.internal/_sage/wake') return wakeCalls()
+    return f.joint(request)
+  })
+  f.env.HIVE_SAGE_INGRESS = { fetch: binding } as unknown as Fetcher
+  let claim = false
+  let ready = false
+  const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    expect(String(input)).toBe('https://hive-backend.example/readyz')
+    return Response.json({ ready }, { status: ready ? 200 : 503 })
+  })
+  const gatewayEnv = {
+    ...f.env, HIVE_UI_ACCESS_KEY: 'test-ui-access-key', HIVE_ADMIN_TOKEN: 'test-admin-token',
+    HIVE_API_BASE_URL: 'https://hive-backend.example',
+    HIVE_SAGE_WAKE_ENABLED: 'true', HIVE_SAGE_INGRESS_ENABLED: 'false',
+    HIVE_SAGE_INGRESS_TOKEN: 'z'.repeat(43), HIVE_SAGE_WAKE_TOKEN: 'w'.repeat(43),
+    LOGIN_RATE_LIMITER: { idFromName: () => 'fixture', get: () => ({ fetch: (url: string) => {
+      if (url.endsWith('/claim')) { const was = claim; claim = true; return Response.json({ claimed: !was }) }
+      return Response.json({ blocked: false, retryAfter: 0 })
+    } }) },
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  Object.assign(f.env, { HIVE_SAGE_INGRESS_TOKEN: 'z'.repeat(43), HIVE_SAGE_WAKE_TOKEN: 'w'.repeat(43) })
+  const route = (path: string, cookie?: string, request?: RequestInit) => gateway.fetch(new Request('https://hive.example' + path, {
+    ...request, headers: { origin: 'https://hive.example', ...(cookie ? { cookie } : {}), ...request?.headers },
+  }), gatewayEnv)
+  const login = (mode: string) => route('/api/auth/login', undefined, { method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hive-login-wake': mode, 'x-hive-login-attempt': attempt },
+    body: JSON.stringify({ access_key: 'test-ui-access-key' }),
+  })
+  f.freeze()
+  const old = (await createSessionToken(signing, 3600, 300)).token
+  expect((await route('/api/auth/session', '__Host-hive_session=' + old)).status).toBe(401)
+  expect((await login('start')).status).toBe(202)
+  expect(wakeCalls).toHaveBeenCalledTimes(1)
+  expect((await login('poll')).status).toBe(202)
+  ready = true
+  const frozen = await login('poll')
+  expect(frozen.status).toBe(202)
+  expect(frozen.headers.get('set-cookie')).toBeNull()
+  f.open()
+  const admitted = await login('poll')
+  expect(admitted.status).toBe(200)
+  const cookie = admitted.headers.get('set-cookie')!.split(';')[0]
+  expect((await route('/api/auth/session', cookie)).status).toBe(200)
+  expect((await route('/api/auth/activity', cookie, { method: 'POST' })).status).toBe(200)
+  expect((await route('/api/auth/logout', cookie, { method: 'POST' })).status).toBe(200)
+  expect((await route('/api/auth/session', cookie)).status).toBe(401)
+  expect(wakeCalls).toHaveBeenCalledTimes(1)
+  expect(upstream.mock.calls.every(([url]) => String(url).endsWith('/readyz'))).toBe(true)
+})
