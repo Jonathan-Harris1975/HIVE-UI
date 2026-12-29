@@ -2,9 +2,12 @@ import { secureStringEqual, type SessionPayload } from './security'
 
 /**
  * Always-online, route-less UI session custody. This namespace is not a
- * provider pause authority. A separate backend work fence is still required.
+ * provider pause authority. Integrated mode adapts session custody to SAGE’s
+ * authoritative joint session/work gate; it never forwards provider control.
  */
 export interface SessionCustodyEnv {
+  HIVE_POWER_CUSTODY_ENABLED?: string
+  HIVE_SAGE_INGRESS?: Fetcher
   HIVE_SESSION_CUSTODY_ENABLED?: string
   HIVE_SESSION_CUSTODY?: DurableObjectNamespace
   HIVE_SESSION_CUSTODY_TOKEN?: string
@@ -20,6 +23,7 @@ export const HIVE_SESSION_CUSTODY_ORIGIN = 'https://hive-session-custody.interna
 export const HIVE_SESSION_CUSTODY_OBJECT_NAME = 'hive-ui-session-custody-v1'
 const HOST = HIVE_SESSION_CUSTODY_ORIGIN
 const KEY = HIVE_SESSION_CUSTODY_OBJECT_NAME
+const POWER_SESSION_ORIGIN = 'https://hive-power.sage.internal/_sage/hive-power/session/'
 const TOKEN = /^[A-Za-z0-9_-]{43,128}$/
 const HEX = /^[a-f0-9]{64}$/
 const FENCE = /^[a-f0-9]{32}$/
@@ -29,8 +33,13 @@ type Custody = { version: 1; revision: number; frozenToken: string | null; sessi
 type SessionAction = 'admit' | 'check' | 'refresh' | 'revoke'
 type PowerAction = 'status' | 'freeze-session-admission' | 'release-before-provider-pause'
 
+function powerCustodySelected(env: SessionCustodyEnv): boolean {
+  return env.HIVE_POWER_CUSTODY_ENABLED !== undefined && env.HIVE_POWER_CUSTODY_ENABLED !== ''
+    && env.HIVE_POWER_CUSTODY_ENABLED !== 'false'
+}
+
 export function sessionCustodySelected(env: SessionCustodyEnv): boolean {
-  return env.HIVE_SESSION_CUSTODY_ENABLED !== undefined && env.HIVE_SESSION_CUSTODY_ENABLED !== ''
+  return powerCustodySelected(env) || env.HIVE_SESSION_CUSTODY_ENABLED !== undefined && env.HIVE_SESSION_CUSTODY_ENABLED !== ''
     && env.HIVE_SESSION_CUSTODY_ENABLED !== 'false'
 }
 
@@ -43,7 +52,10 @@ function credential(env: SessionCustodyEnv, role: 'session' | 'power'): string |
   return value
 }
 export function sessionCustodyConfigured(env: SessionCustodyEnv): boolean {
-  return !sessionCustodySelected(env) || (env.HIVE_SESSION_CUSTODY_ENABLED === 'true' && !!env.HIVE_SESSION_CUSTODY && credential(env, 'session') !== null)
+  return !sessionCustodySelected(env) || (env.HIVE_SESSION_CUSTODY_ENABLED === 'true'
+    && !!env.HIVE_SESSION_CUSTODY && credential(env, 'session') !== null
+    && (!powerCustodySelected(env) || env.HIVE_POWER_CUSTODY_ENABLED === 'true'
+      && typeof env.HIVE_SAGE_INGRESS?.fetch === 'function'))
 }
 function nowSeconds() { return Math.floor(Date.now() / 1000) }
 function integer(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 }
@@ -91,6 +103,7 @@ export async function recordSessionCustody(env: SessionCustodyEnv, action: Sessi
       await response.body?.cancel()
       return false
     }
+    if (powerCustodySelected(env)) return await exactSessionReceipt(response)
     const result = await response.json() as { ok?: unknown; scope?: unknown }
     return result?.ok === true && result.scope === 'ui-session-only'
   } catch {
@@ -99,7 +112,7 @@ export async function recordSessionCustody(env: SessionCustodyEnv, action: Sessi
   }
 }
 
-async function readRequestBody(request: Request): Promise<string> {
+async function readRequestBody(request: Request | Response): Promise<string> {
   if (!request.body) return ''
   const reader = request.body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -130,6 +143,39 @@ function reply(ok: boolean, status = 200, extra: Record<string, unknown> = {}) {
   })
 }
 
+// The SAGE response is an admission receipt, never evidence of provider-pause safety.
+async function exactSessionReceipt(response: Response): Promise<boolean> {
+  if (response.status !== 200 || response.headers.has('location')
+    || response.headers.get('content-type')?.split(';')[0] !== 'application/json'
+    || !response.headers.get('cache-control')?.includes('no-store')) {
+    await response.body?.cancel()
+    return false
+  }
+  try {
+    const result = JSON.parse(await readRequestBody(response))
+    return !!result && typeof result === 'object' && !Array.isArray(result)
+      && exactKeys(result, ['ok', 'scope', 'provider_pause_safe'])
+      && result.ok === true && result.scope === 'ui-session-only'
+      && result.provider_pause_safe === false
+  } catch { return false }
+}
+
+async function forwardPowerSession(env: SessionCustodyEnv, action: SessionAction, lease: Lease): Promise<Response> {
+  const token = credential(env, 'session')
+  const binding = env.HIVE_SAGE_INGRESS
+  if (!sessionCustodyConfigured(env) || !token || !binding) return reply(false, 503)
+  // Construct the exact body anew, with no browser cookie, raw ID, original headers
+  // or caller-chosen URL. Read and mutation uncertainty is never retried here.
+  try {
+    const response = await binding.fetch(new Request(POWER_SESSION_ORIGIN + action, {
+      method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ sidHash: lease.sidHash, expiresAt: lease.expiresAt, idleUntil: lease.idleUntil }),
+      redirect: 'manual', signal: AbortSignal.timeout(3000),
+    }))
+    return await exactSessionReceipt(response) ? reply(true) : reply(false, 503)
+  } catch { return reply(false, 503) }
+}
+
 export class HiveSessionCustody {
   constructor(private readonly state: DurableObjectState, private readonly env: SessionCustodyEnv) {}
 
@@ -155,6 +201,16 @@ export class HiveSessionCustody {
     if (!exactKeys(input, action === 'status' ? [] : action === 'freeze-session-admission'
       ? ['expectedRevision', 'token'] : action === 'release-before-provider-pause'
         ? ['expectedRevision', 'token', 'providerMutationKnownNotSent'] : ['sidHash', 'expiresAt', 'idleUntil'])) return reply(false, 400)
+
+    // In unified mode the existing private DO is only a session adapter. Its
+    // old inventory (even empty or frozen) cannot certify the SAGE D1 ledger,
+    // and never grants separate pause authority. Invalid selected configuration
+    // also fails closed instead of falling back to legacy local state.
+    if (powerCustodySelected(this.env)) {
+      if (role !== 'session') return reply(false, 404)
+      if (!validLease(input)) return reply(false, 400)
+      return forwardPowerSession(this.env, action as SessionAction, input)
+    }
 
     // Durable Object storage transaction serializes concurrent admissions, refresh,
     // revocation and a future session-only freeze across browser/Worker isolates.
