@@ -248,3 +248,22 @@ describe('API helpers', () => {
     await expect(apiFetch('/v1/unreachable')).rejects.toMatchObject({ status: 0 })
   })
 })
+
+it('does not replay the initial wake following an ambiguous browser fetch failure', async () => {
+  vi.useFakeTimers()
+  try {
+    const mock = vi.fn()
+      .mockRejectedValueOnce(new DOMException('Wake response lost', 'TimeoutError'))
+      .mockResolvedValueOnce(jsonResponse({ ok: false, authenticated: false, code: 'hive_waking', hive_state: 'starting' }, 202))
+      .mockResolvedValueOnce(jsonResponse({ ok: true, authenticated: true }))
+    vi.stubGlobal('fetch', mock)
+    const login = loginUi('access-key')
+    await vi.advanceTimersByTimeAsync(5_000)
+    await expect(login).resolves.toMatchObject({ authenticated: true })
+    const attempts = mock.mock.calls.map(([, init]) => new Headers((init as RequestInit).headers))
+    expect(attempts.map(headers => headers.get('x-hive-login-wake'))).toEqual(['start', 'poll', 'poll'])
+    expect(new Set(attempts.map(headers => headers.get('x-hive-login-attempt'))).size).toBe(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})

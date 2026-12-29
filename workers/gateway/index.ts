@@ -32,10 +32,11 @@ import {
 import { isPrivilegedBrowserPath } from './proxy-policy'
 import { ownerApprovalOperation, ownerApprovalPage, ownerBrowserApproval, vaultOwnerPage, type VaultOwnerBrowserEnv } from './vault-owner-browser'
 import { ownerEntryReserved, vaultOwnerEntry, type VaultOwnerEntryEnv } from './vault-owner-entry'
+import { authorizedVaultReadySession, vaultRuntimeGateway, vaultRuntimeReserved, type VaultRuntimeEnv } from './vault-runtime-gateway'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
-import { hiveIngress, type HiveSageIngressEnv } from './hive-sage-ingress'
+import { hiveIngress, hiveWakeIngress, type HiveSageIngressEnv } from './hive-sage-ingress'
 import {
   HiveSessionCustody, HIVE_SESSION_CUSTODY_OBJECT_NAME, HIVE_SESSION_CUSTODY_ORIGIN,
   recordSessionCustody, sessionCustodyConfigured, sessionCustodySelected, type SessionCustodyEnv,
@@ -55,7 +56,7 @@ import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fix
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv, SessionCustodyEnv {
+interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv, SessionCustodyEnv, VaultRuntimeEnv {
   HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?: string
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
@@ -104,6 +105,20 @@ const UI_VERSION = HIVE_UI_VERSION
 const LOGIN_WINDOW_MS = 10 * 60 * 1000
 const LOGIN_MAX_FAILURES = 5
 const HIVE_LOGIN_WAKE_TIMEOUT_MS = 95_000
+const HIVE_WAKE_CLAIM_OBJECT = 'hive-login-wake-v1'
+const HIVE_WAKE_CLAIM_ORIGIN = 'https://hive-login-wake'
+const HIVE_WAKE_ATTEMPT = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+async function claimLoginWake(env: Env, attempt: string): Promise<boolean> {
+  const stub = env.LOGIN_RATE_LIMITER.get(env.LOGIN_RATE_LIMITER.idFromName(HIVE_WAKE_CLAIM_OBJECT))
+  const response = await stub.fetch(HIVE_WAKE_CLAIM_ORIGIN + '/claim', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ attempt }),
+  })
+  if (!response.ok) throw new Error('Wake claim unavailable')
+  const receipt = await response.json() as { claimed?: unknown }
+  if (typeof receipt.claimed !== 'boolean') throw new Error('Invalid wake claim')
+  return receipt.claimed
+}
 
 const REQUEST_HEADER_DENYLIST = new Set([
   'accept-encoding',
@@ -277,69 +292,8 @@ async function readSessionForLogout(request: Request, secret: string): Promise<S
 }
 
 type KoyebServiceState = 'healthy' | 'starting' | 'standby' | 'down' | 'unknown'
-function koyebConfig(env: Env): { token: string; serviceId: string } | null {
-  const token = env.KOYEB_TOKEN?.trim() ?? ''
-  const serviceId = env.KOYEB_SERVICE_ID_AIMS?.trim() ?? ''
-  return token && serviceId ? { token, serviceId } : null
-}
-
-async function getKoyebState(env: Env): Promise<KoyebServiceState> {
-  const config = koyebConfig(env)
-  if (!config) return 'unknown'
-  try {
-    const response = await fetch(`https://app.koyeb.com/v1/services/${encodeURIComponent(config.serviceId)}`, {
-      headers: { authorization: `Bearer ${config.token}`, accept: 'application/json' },
-      signal: AbortSignal.timeout(10_000),
-    })
-    if (!response.ok) return 'unknown'
-    const payload = await response.json().catch(() => ({})) as Record<string, unknown>
-    const servicePayload = payload.service && typeof payload.service === 'object' ? payload.service as Record<string, unknown> : payload
-    const raw = String(servicePayload.status ?? servicePayload.state ?? '').trim().toLowerCase()
-    if (['healthy', 'running', 'active'].includes(raw)) return 'healthy'
-    if (['resuming', 'starting', 'provisioning'].includes(raw)) return 'starting'
-    if (['paused', 'pausing', 'stopped'].includes(raw)) return 'standby'
-    if (['unhealthy', 'error', 'failed'].includes(raw)) return 'down'
-    return 'unknown'
-  } catch {
-    return 'unknown'
-  }
-}
-
-async function requestKoyebPower(env: Env, action: 'resume' | 'pause', requestId: string): Promise<boolean> {
-  const config = koyebConfig(env)
-  if (!config) {
-    console.error(`AIMS lifecycle control is not configured`, { request_id: requestId, action })
-    return false
-  }
-  try {
-    const response = await fetch(`https://app.koyeb.com/v1/services/${encodeURIComponent(config.serviceId)}/${action}`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${config.token}`, accept: 'application/json' },
-      signal: AbortSignal.timeout(10_000),
-    })
-    if (!response.ok) {
-      console.error(`AIMS Koyeb lifecycle request failed`, { request_id: requestId, action, status: response.status })
-      return false
-    }
-    return true
-  } catch (error) {
-    console.error(`AIMS Koyeb lifecycle request failed`, { request_id: requestId, action, error: error instanceof Error ? error.message : String(error) })
-    return false
-  }
-}
-
-async function ensureServiceAwake(env: Env, requestId: string): Promise<{ ok: boolean; owner: boolean; state: KoyebServiceState }> {
-  const before = await getKoyebState(env)
-  if (before === 'healthy' || before === 'starting') return { ok: true, owner: false, state: before }
-  const resumed = await requestKoyebPower(env, 'resume', requestId)
-  if (resumed) return { ok: true, owner: true, state: 'starting' }
-  const after = await getKoyebState(env)
-  if (after === 'healthy' || after === 'starting') return { ok: true, owner: false, state: after }
-  return { ok: false, owner: false, state: after === 'unknown' ? before : after }
-}
-
-async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Promise<{ ok: boolean; state: KoyebServiceState }> {
-  // The SAGE wake-only credential admits private-service lifecycle recovery.
+async function wakeHiveForLogin(env: Env, requestId: string, poll = false, startWake = true): Promise<{ ok: boolean; state: KoyebServiceState }> {
+  // Koyeb wakes Scale-to-Zero services on HTTP traffic; manual scaling can override that policy.
   const ingress = hiveIngress(env)
   const backend = validateBackendBaseUrl(ingress.base)
   if (!backend) {
@@ -347,36 +301,48 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Prom
     return { ok: false, state: 'down' }
   }
 
+  const adminToken = env.HIVE_ADMIN_TOKEN?.trim()
+  if (!adminToken) return { ok: false, state: 'down' }
   const readyUrl = new URL('/readyz', backend)
   const probeTimeoutMs = backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)
-  const wakeWindowMs = poll ? Math.min(probeTimeoutMs, 10_000) : HIVE_LOGIN_WAKE_TIMEOUT_MS
+  const wakeWindowMs = poll ? Math.min(probeTimeoutMs, 5_000) : HIVE_LOGIN_WAKE_TIMEOUT_MS
   const deadline = Date.now() + wakeWindowMs
   let retryDelayMs = 500
   let attempts = 0
   let lastStatus: number | undefined
   let lastError: string | undefined
 
-  if (!env.HIVE_ADMIN_TOKEN?.trim()) return { ok: false, state: 'down' }
-  {
+  const wakeRequired = env.HIVE_SAGE_WAKE_ENABLED === 'true' || ingress.selected
+  if (wakeRequired && startWake) {
+    const wakeOnly = hiveWakeIngress(env)
+    if (!wakeOnly) return { ok: false, state: 'down' }
     try {
-      const wake = await ingress.fetcher(new URL('/_sage/wake', backend), {
-        // The private ingress adapter injects the dedicated wake credential; never send the HIVE admin bearer on this route.
+      const wake = await wakeOnly('https://hive.sage.internal/_sage/wake', {
         method: 'POST', headers: { accept: 'application/json', 'x-request-id': requestId },
-        signal: AbortSignal.timeout(Math.min(probeTimeoutMs, wakeWindowMs)),
+        signal: AbortSignal.timeout(Math.min(probeTimeoutMs, 5_000)),
       })
-      // Receipt admits a wake; it cannot establish application readiness.
+      // SAGE's existing durable mailbox owns mutation admission and reconciliation.
+      // A receipt admits a wake; it does not prove application readiness.
       if (![200, 202].includes(wake.status)) {
-        await wake.body?.cancel()
-        return { ok: false, state: 'down' }
+        const uncertain = wake.status === 408 || wake.status === 429 || wake.status >= 500
+        const envelope = wake.status === 503
+          ? await wake.json().catch(() => null) as { code?: unknown; status?: unknown } | null : null
+        // SAGE's exact disabled response uses status; accept the older code
+        // alias too, but unknown/truncated 503 remains an uncertain outcome.
+        const rejected = envelope?.status === 'wake_unconfigured' || envelope?.code === 'wake_unconfigured'
+        if (!wake.bodyUsed) await wake.body?.cancel()
+        return { ok: false, state: poll && uncertain && !rejected ? 'starting' : 'down' }
       }
       const receipt = await wake.json() as { ok?: unknown; state?: unknown }
       if (!receipt || receipt.ok !== true || !['healthy', 'starting'].includes(String(receipt.state))) {
-        return { ok: false, state: 'down' }
+        return { ok: false, state: poll ? 'starting' : 'down' }
       }
     } catch {
-      // Uncertain mutation isn't retried within this request.
-      return { ok: false, state: 'down' }
+      // A lost response is uncertain. Continue with readiness-only polls,
+      // never a second wake mutation within this browser attempt.
+      return { ok: false, state: poll ? 'starting' : 'down' }
     }
+    if (poll) return { ok: false, state: 'starting' }
   }
 
   while (Date.now() < deadline) {
@@ -385,7 +351,7 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Prom
     try {
       const response = await ingress.fetcher(readyUrl.toString(), {
         method: 'GET',
-        headers: { accept: 'application/json', 'cache-control': 'no-store', authorization: `Bearer ${env.HIVE_ADMIN_TOKEN.trim()}`, 'x-request-id': requestId },
+        headers: { accept: 'application/json', 'cache-control': 'no-store', authorization: `Bearer ${adminToken}`, 'x-request-id': requestId },
         redirect: 'manual',
         cache: 'no-store',
         signal: AbortSignal.timeout(Math.min(probeTimeoutMs, remainingMs)),
@@ -420,20 +386,10 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false): Prom
   return { ok: false, state: 'down' }
 }
 
-async function releaseServiceIfOwned(
-  env: Env,
-  owned: boolean,
-  requestId: string,
-): Promise<'paused' | 'not-owned' | 'failed'> {
-  if (!owned) return 'not-owned'
-  if (await requestKoyebPower(env, 'pause', requestId)) return 'paused'
-  return await getKoyebState(env) === 'standby' ? 'paused' : 'failed'
-}
-
-async function releaseSessionServices(env: Env, session: SessionPayload | null, requestId: string): Promise<{ aims: string; hive: string }> {
-  const aims = await releaseServiceIfOwned(env, Boolean(session?.aims_owner), requestId)
-  const hive = session?.hive_owner ? 'automatic-idle' : 'not-owned'
-  return { aims, hive }
+// Historical ownership claims remain readable for compatibility, but AIMS
+// always-on production is never paused by login, expiry or logout.
+async function releaseSessionServices(session: SessionPayload | null): Promise<{ aims: string; hive: string }> {
+  return { aims: 'not-owned', hive: session?.hive_owner ? 'automatic-idle' : 'not-owned' }
 }
 
 function githubOwnerGrantScope(request: Request, env: Env, sessionSecret: string): string {
@@ -458,6 +414,14 @@ async function readGitHubOwnerCredential(request: Request, env: Env, sessionSecr
   // The legacy cookie remains usable only by its original live HIVE session.
   const token = await decryptGitHubOwnerToken(readCookie(request, GITHUB_OWNER_COOKIE_NAME), sessionSecret, session.sid)
   return { token, scope, legacy: Boolean(token), invalidGrant: false }
+}
+
+function vaultGrantReader(request: Request, env: Env, secret: string, session: SessionPayload | null) {
+  return async () => {
+    if (!session) return null
+    const grant = await readGitHubOwnerCredential(request, env, secret, session)
+    return grant.token && grant.scope ? { token: grant.token, scope: grant.scope } : null
+  }
 }
 
 function clearGitHubOwnerCredentials(clearContinuation = false): Headers {
@@ -638,21 +602,42 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     // Browser clients opt into a bounded readiness poll rather than holding one
     // HTTP request open across the entire Koyeb cold start. No session or AIMS
     // power action is issued for an intermediate response.
-    const poll = request.headers.get('x-hive-login-wake') === 'poll'
+    const wakeMode = request.headers.get('x-hive-login-wake')
+    const attempt = request.headers.get('x-hive-login-attempt')
+    const explicit = wakeMode === 'start' || (wakeMode === 'poll' && attempt !== null)
+    const poll = explicit || wakeMode === 'poll'
+    if (explicit && (!attempt || !HIVE_WAKE_ATTEMPT.test(attempt))) {
+      return errorResponse('invalid_login_attempt', 'Refresh the HIVE console before signing in.', 400, requestId)
+    }
+    // Old cached clients cannot issue repeated unkeyed wake requests.
+    if (!explicit && (env.HIVE_SAGE_WAKE_ENABLED === 'true' || hiveIngress(env).selected)) {
+      return errorResponse('login_client_update_required', 'Refresh the HIVE console before signing in.', 409, requestId)
+    }
     if (!sessionCustodyConfigured(env)) {
       return errorResponse('session_custody_unavailable', 'HIVE session custody is temporarily unavailable.', 503, requestId)
     }
-    const hiveLifecycle = await wakeHiveForLogin(env, requestId, poll)
+    let startWake = !explicit || wakeMode === 'start'
+    if (startWake && explicit && attempt && (env.HIVE_SAGE_WAKE_ENABLED === 'true' || hiveIngress(env).selected)) {
+      if (!hiveIngress(env).base || !hiveWakeIngress(env) || !env.HIVE_ADMIN_TOKEN?.trim()) {
+        return errorResponse('hive_wake_unconfigured', 'HIVE wake service is unavailable.', 503, requestId)
+      }
+      try {
+        // Persist before dispatch; a repeated start (even after a lost response)
+        // cannot claim another mutation. SAGE retains its separate global mailbox.
+        startWake = await claimLoginWake(env, attempt)
+      } catch {
+        return errorResponse('hive_wake_claim_unavailable', 'HIVE wake admission is temporarily unavailable.', 503, requestId)
+      }
+    }
+    const hiveLifecycle = await wakeHiveForLogin(env, attempt ?? requestId, poll, startWake)
     if (poll && hiveLifecycle.state === 'starting') {
       return jsonResponse({ ok: false, authenticated: false, code: 'hive_waking', hive_state: 'starting' }, 202, requestId, { 'retry-after': '2' })
     }
     if (!hiveLifecycle.ok) {
       return errorResponse('hive_wake_failed', 'HIVE is not ready yet. Try again shortly.', 503, requestId)
     }
-    const aimsLifecycle = await ensureServiceAwake(env, requestId)
-    if (!aimsLifecycle.ok) {
-      return errorResponse('aims_wake_failed', 'AIMS could not be resumed. Try again shortly.', 503, requestId)
-    }
+    // AIMS is an always-on independent production service, never a login prerequisite
+    // or lifecycle resource owned by a new HIVE session.
     const ttlSeconds = parseSessionTtl(env.HIVE_UI_SESSION_TTL_SECONDS)
     const idleTimeoutSeconds = parseIdleTimeout(env.HIVE_UI_IDLE_TIMEOUT_SECONDS)
     const { token, payload } = await createSessionToken(
@@ -660,7 +645,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       ttlSeconds,
       idleTimeoutSeconds,
       false,
-      aimsLifecycle.owner,
+      false,
       Math.floor(Date.now() / 1000),
       true,
     )
@@ -678,7 +663,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
         idle_expires_at: new Date(payload.idle_exp * 1000).toISOString(),
         idle_timeout_seconds: idleTimeoutSeconds,
         hive_state: hiveLifecycle.state,
-        aims_state: aimsLifecycle.state,
+        aims_state: 'unknown',
       },
       200,
       requestId,
@@ -780,7 +765,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     if (!session) {
       const signedExpiredSession = await readSessionForLogout(request, sessionSecret)
       if (signedExpiredSession && signedExpiredSession.idle_exp <= Math.floor(Date.now() / 1000)) {
-        await releaseSessionServices(env, signedExpiredSession, requestId)
+        await releaseSessionServices(signedExpiredSession)
       }
       return errorResponse('ui_session_invalid', 'The HIVE UI session is missing or expired.', 401, requestId, {
         'x-hive-auth-state': 'session-invalid',
@@ -856,7 +841,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
       } catch { browserTestRelease = 'unconfirmed' }
     }
     const [releases, privateBrowserRelease] = await Promise.all([
-      releaseSessionServices(env, session, requestId), releasePrivateBrowser(env, session, sessionSecret),
+      releaseSessionServices(session), releasePrivateBrowser(env, session, sessionSecret),
     ])
     const logoutHeaders = new Headers({ 'x-hive-auth-state': 'signed-out' })
     logoutHeaders.append('set-cookie', clearSessionCookie())
@@ -1021,6 +1006,12 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   let approvalNamespace = ''
   try { approvalNamespace = decodeURIComponent(path).toLowerCase().split('/').filter(Boolean).slice(0, 2).join('/') }
   catch { /* generic malformed-path check below */ }
+  if (vaultRuntimeReserved(new URL(request.url).pathname)) {
+    const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
+    const session = secret.length >= 24 ? await readSession(request, secret, env) : null
+    const result = await vaultRuntimeGateway(request, env, session, secret, vaultGrantReader(request, env, secret, session))
+    return new Response(result.body, { status: result.status, headers: hardenHeaders(new Headers(result.headers), requestId) })
+  }
   if (approvalNamespace === 'v1/vault-approvals') {
     const operation = ownerApprovalOperation(path)
     if (!operation) {
@@ -1028,7 +1019,8 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     }
     const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
     const authenticated = secret.length >= 24 ? await readSession(request, secret, env) : null
-    const result = await ownerBrowserApproval(request, env, authenticated?.hive_owner ? authenticated : null, operation)
+    const owner = await authorizedVaultReadySession(request, env, authenticated, secret, vaultGrantReader(request, env, secret, authenticated))
+    const result = await ownerBrowserApproval(request, env, owner, operation)
     const headers = hardenHeaders(new Headers(result.headers), requestId)
     if (headers.get('content-type') === 'application/octet-stream') headers.set('cache-control', 'no-store, max-age=0, no-transform')
     return new Response(result.body, { status: result.status, headers })
@@ -1085,7 +1077,7 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   if (!session) {
     const signedExpiredSession = await readSessionForLogout(request, sessionSecret)
     if (signedExpiredSession && signedExpiredSession.idle_exp <= Math.floor(Date.now() / 1000)) {
-        await releaseSessionServices(env, signedExpiredSession, requestId)
+        await releaseSessionServices(signedExpiredSession)
       }
     return errorResponse('ui_session_invalid', 'The HIVE UI session is missing or expired.', 401, requestId, {
       'x-hive-auth-state': 'session-invalid',
@@ -1449,7 +1441,36 @@ export class LoginRateLimiter {
       if (!custodyObject) return new Response('Not found', { status: 404 })
       return new HiveSessionCustody(this.state, this.env).fetch(request)
     }
-    if (custodyObject || url.origin !== 'https://login-rate-limiter' || url.pathname !== '/attempt' || url.search) {
+    const wakeId = this.env.LOGIN_RATE_LIMITER?.idFromName(HIVE_WAKE_CLAIM_OBJECT)
+    const wakeObject = !!wakeId && this.state.id.toString() === wakeId.toString()
+    if (url.origin === HIVE_WAKE_CLAIM_ORIGIN) {
+      if (!wakeObject || custodyObject || url.pathname !== '/claim' || url.search || request.method !== 'POST') {
+        return new Response('Not found', { status: 404 })
+      }
+      const raw = await request.text()
+      if (raw.length > 100) return new Response('Invalid claim', { status: 400 })
+      let attempt: unknown
+      try { attempt = (JSON.parse(raw) as { attempt?: unknown }).attempt } catch {
+        return new Response('Invalid claim', { status: 400 })
+      }
+      if (typeof attempt !== 'string' || !HIVE_WAKE_ATTEMPT.test(attempt)) return new Response('Invalid claim', { status: 400 })
+      const exactAttempt = attempt
+      const claimed = await this.state.storage.transaction(async txn => {
+        const now = Date.now()
+        const record = await txn.get<{ attempts: Record<string, number>; activeUntil: number }>('wake-claims-v1')
+        const attempts = Object.fromEntries(Object.entries(record?.attempts ?? {}).filter(([, expires]) => expires > now))
+        if (Object.hasOwn(attempts, exactAttempt)) return false
+        if (Object.keys(attempts).length >= 128) throw new Error('Wake claim capacity exceeded')
+        // Keep the exact identity for ten minutes; the browser only polls for
+        // 150s. Coalesce concurrent user attempts for the same 150s interval.
+        attempts[exactAttempt] = now + LOGIN_WINDOW_MS
+        const active = (record?.activeUntil ?? 0) > now
+        await txn.put('wake-claims-v1', { attempts, activeUntil: active ? record!.activeUntil : now + 150_000 })
+        return !active
+      })
+      return Response.json({ claimed })
+    }
+    if (wakeObject || custodyObject || url.origin !== 'https://login-rate-limiter' || url.pathname !== '/attempt' || url.search) {
       return new Response('Not found', { status: 404 })
     }
     const now = Date.now()
@@ -1489,6 +1510,7 @@ export default {
       url.pathname = `/api${url.pathname}`
       return Response.redirect(url.toString(), 307)
     }
+    if (vaultRuntimeReserved(url.pathname) && !url.pathname.startsWith('/api/')) return errorResponse('vault_path_denied', 'Unknown Vault route.', 404, getRequestId(request))
     if (ownerEntryReserved(url.pathname)) {
       const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
       const session = secret.length >= 24 ? await readSession(request, secret, env) : null
@@ -1498,12 +1520,14 @@ export default {
         open: (value: string | null | undefined, scoped: string, purpose: string) =>
           decryptGitHubOwnerToken(value ?? '', scoped, purpose),
       } : undefined
-      return vaultOwnerEntry(request, env, session?.hive_owner ? session : null, continuation)
+      const owner = await authorizedVaultReadySession(request, env, session, secret, vaultGrantReader(request, env, secret, session))
+      return vaultOwnerEntry(request, env, owner, continuation)
     }
     if (url.pathname === ownerApprovalPage) {
       const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
       const session = secret.length >= 24 ? await readSession(request, secret, env) : null
-      return vaultOwnerPage(request, env, session?.hive_owner ? session : null)
+      const owner = await authorizedVaultReadySession(request, env, session, secret, vaultGrantReader(request, env, secret, session))
+      return vaultOwnerPage(request, env, owner)
     }
     if (url.pathname === '/health') return handleHealth(request, env)
     if (url.pathname === '/webhooks/textbee/kdp-otp') return handleTextBeeKdpOtpWebhook(request, env)

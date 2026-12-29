@@ -132,7 +132,7 @@ test('gateway login enrolls before issuing cookie, old stateless cookie and revo
   const gatewayEnv = {
     ...env, HIVE_UI_ACCESS_KEY: 'test-ui-access-key', HIVE_ADMIN_TOKEN: 'test-admin-token',
     ...fixturePrivateIngress, KOYEB_TOKEN: 'test-operations-token', KOYEB_SERVICE_ID_AIMS: 'test-aims',
-    LOGIN_RATE_LIMITER: { idFromName: () => 'limit', get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }) },
+    LOGIN_RATE_LIMITER: { idFromName: () => 'limit', get: () => ({ fetch: (url: string) => Response.json(url.endsWith('/claim') ? { claimed: true } : { blocked: false, retryAfter: 0 }) }) },
   } as unknown as Parameters<typeof gateway.fetch>[1]
   const origin = 'https://hive.example'
   const route = (path: string, cookie?: string, request?: RequestInit) => gateway.fetch(new Request(origin + path, {
@@ -141,9 +141,15 @@ test('gateway login enrolls before issuing cookie, old stateless cookie and revo
   const old = (await createSessionToken(signing, 3600, 300)).token
   expect((await route('/api/auth/session', '__Host-hive_session=' + old)).status).toBe(401)
   expect(upstream).not.toHaveBeenCalled()
-  const login = await route('/api/auth/login', undefined, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_key: 'test-ui-access-key' }),
+  const loginRequest = (mode: 'start' | 'poll') => route('/api/auth/login', undefined, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-hive-login-wake': mode,
+      'x-hive-login-attempt': '10000000-0000-4000-8000-000000000014' },
+    body: JSON.stringify({ access_key: 'test-ui-access-key' }),
   })
+  const pending = await loginRequest('start')
+  expect(pending.status).toBe(202)
+  expect(pending.headers.get('set-cookie')).toBeNull()
+  const login = await loginRequest('poll')
   expect(login.status).toBe(200)
   const cookie = login.headers.get('set-cookie')!.split(';')[0]
   expect((await route('/api/auth/session', cookie)).status).toBe(200)

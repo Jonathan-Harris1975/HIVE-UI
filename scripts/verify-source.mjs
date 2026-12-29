@@ -102,6 +102,11 @@ if (/^\s*HIVE_SAGE_INGRESS_ENABLED\s*=/m.test(wranglerSource)) {
   throw new Error('HIVE SAGE ingress selection must remain operator-controlled, not committed in vars.')
 }
 
+const vaultWake = services.filter(service => /^\s*binding\s*=\s*"VAULT_SAGE_WAKE"\s*$/m.test(service))
+if (vaultWake.length !== 1 || !/^\s*service\s*=\s*"sage-edge"\s*$/m.test(vaultWake[0]) || /^\s*entrypoint\s*=/m.test(vaultWake[0])
+  || /^\s*HIVE_VAULT_WAKE_ENABLED\s*=/m.test(wranglerSource)) {
+  throw new Error('Vault wake must retain its distinct route-less SAGE binding and operator-controlled activation.')
+}
 if (/^\s*HIVE_API_(?:BASE_URL|FALLBACK_URLS)\s*=/m.test(wranglerSource)) {
   throw new Error('HIVE production ingress must not configure a direct or fallback origin.')
 }

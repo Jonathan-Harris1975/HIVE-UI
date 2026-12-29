@@ -139,7 +139,7 @@ Before deployment:
 
 After deployment, verify `/health`, signed login, protected routes, logout, a deliberate invalid-login sequence, the expected 429/`Retry-After` behaviour at the configured threshold, and the HIVE/AIMS hand-off. Treat `login_rate_limiter_unavailable` 503 responses as an authentication-protection outage: restore the Durable Object binding/service rather than bypassing the limiter.
 
-HIVE is woken by a Worker-side `GET /readyz` during login and returns to Koyeb Scale-to-Zero after the configured idle period; it is not manually paused on logout. AIMS lifecycle control remains session-driven: login can resume AIMS, user activity refreshes the idle window, and logout/idle handling pauses it only if that UI session claimed the wake-up. Services already active for MAST governance remain under MAST ownership.
+HIVE login waits for application readiness. When separately enabled and accepted, the SAGE wake-only binding submits one durable operator wake intent; the browser then polls readiness within its bounded window. HIVE lifecycle remains governed by MAST, not by browser logout. AIMS remains independently always on: login, logout and idle expiry never issue AIMS power requests.
 
 The Ops view displays redacted provider/runtime events supplied by HIVE, including supported GitHub, Koyeb and Cloudflare failures. See `docs/OPERATIONAL_ALERTS.md` and `docs/OPERATIONS.md`.
 

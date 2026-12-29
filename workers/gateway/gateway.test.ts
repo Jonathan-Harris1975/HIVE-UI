@@ -1,6 +1,6 @@
 import { fixturePrivateIngress } from './hive-private-fixture.test-helper'
 import { afterEach, expect, test, vi } from 'vitest'
-import gateway from './index'
+import gateway, { LoginRateLimiter } from './index'
 import {
   createGitHubOAuthState,
   createSessionToken,
@@ -320,17 +320,20 @@ test('GitHub cross-site callback stages encrypted state without the Strict sessi
       HIVE_ADMIN_TOKEN: 'test-only-admin-token',
       LOGIN_RATE_LIMITER: {
         idFromName: () => 'rate-test',
-        get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }),
+        get: () => ({ fetch: (url: string) => Response.json(url.endsWith('/claim') ? { claimed: true } : { blocked: false, retryAfter: 0 }) }),
       },
       KOYEB_TOKEN: 'test-operations-token',
       KOYEB_SERVICE_ID_AIMS: 'test-aims',
     } as unknown as typeof env
     const callsBeforeLogin = upstream.mock.calls.length
-    upstream.mockResolvedValueOnce(Response.json({ ready: true })).mockResolvedValueOnce(Response.json({ status: 'healthy' }))
-    const login = await gateway.fetch(new Request('https://hive.example/api/auth/login', {
-      method: 'POST', headers: { origin: 'https://hive.example', 'content-type': 'application/json', cookie: ownerCookie },
+    upstream.mockResolvedValueOnce(Response.json({ ready: true }))
+    const loginRequest = (mode: 'start' | 'poll') => gateway.fetch(new Request('https://hive.example/api/auth/login', {
+      method: 'POST', headers: { origin: 'https://hive.example', 'content-type': 'application/json', cookie: ownerCookie,
+        'x-hive-login-wake': mode, 'x-hive-login-attempt': '10000000-0000-4000-8000-000000000010' },
       body: JSON.stringify({ access_key: 'test-ui-access-key' }),
     }), loginEnv)
+    expect((await loginRequest('start')).status).toBe(202)
+    const login = await loginRequest('poll')
     expect(login.status).toBe(200)
     const loginCalls = upstream.mock.calls.slice(callsBeforeLogin)
     expect(String(loginCalls[0]?.[0])).toBe('https://hive.sage.internal/readyz')
@@ -942,7 +945,7 @@ test('cold-start poll reports pending without session or AIMS action, then compl
     HIVE_ADMIN_TOKEN: 'test-only-admin-token',
     LOGIN_RATE_LIMITER: {
       idFromName: () => 'rate-test',
-      get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }),
+      get: () => ({ fetch: (url: string) => Response.json(url.endsWith('/claim') ? { claimed: true } : { blocked: false, retryAfter: 0 }) }),
     },
     KOYEB_TOKEN: 'test-operations-token',
     KOYEB_SERVICE_ID_AIMS: 'test-aims',
@@ -951,27 +954,27 @@ test('cold-start poll reports pending without session or AIMS action, then compl
     .mockResolvedValueOnce(new Response('starting', { status: 503 }))
     .mockRejectedValueOnce(new DOMException('probe timed out', 'TimeoutError'))
     .mockResolvedValueOnce(Response.json({ ready: true }))
-    .mockResolvedValueOnce(Response.json({ status: 'healthy' }))
-  const login = () => gateway.fetch(new Request('https://hive.example/api/auth/login', {
+  const login = (mode: 'start' | 'poll') => gateway.fetch(new Request('https://hive.example/api/auth/login', {
     method: 'POST',
-    headers: { origin: 'https://hive.example', 'content-type': 'application/json', 'x-hive-login-wake': 'poll' },
+    headers: { origin: 'https://hive.example', 'content-type': 'application/json', 'x-hive-login-wake': mode, 'x-hive-login-attempt': '10000000-0000-4000-8000-000000000011' },
     body: JSON.stringify({ access_key: 'test-ui-access-key' }),
   }), env)
+  expect((await login('start')).status).toBe(202)
+  expect(upstream).not.toHaveBeenCalled()
   for (let attempt = 0; attempt < 2; attempt++) {
-    const pending = await login()
+    const pending = await login('poll')
     expect(pending.status).toBe(202)
     expect(pending.headers.get('set-cookie')).toBeNull()
     expect(pending.headers.get('retry-after')).toBe('2')
     expect(await pending.json()).toMatchObject({ authenticated: false, code: 'hive_waking', hive_state: 'starting' })
     expect(upstream).toHaveBeenCalledTimes(attempt + 1)
   }
-  const ready = await login()
+  const ready = await login('poll')
   expect(ready.status).toBe(200)
   expect(ready.headers.get('set-cookie')).toContain('__Host-hive_session=')
   expect(await ready.json()).toMatchObject({ authenticated: true, hive_state: 'healthy' })
   expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
     'https://hive.sage.internal/readyz', 'https://hive.sage.internal/readyz', 'https://hive.sage.internal/readyz',
-    'https://app.koyeb.com/v1/services/test-aims',
   ])
 })
 
@@ -998,15 +1001,16 @@ test('SAGE login admits owner wake and separately proves readiness without hitti
     HIVE_SAGE_INGRESS: { fetch: binding },
     LOGIN_RATE_LIMITER: {
       idFromName: () => 'rate-test',
-      get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }),
+      get: () => ({ fetch: (url: string) => Response.json(url.includes('/claim') ? { claimed: true } : { blocked: false, retryAfter: 0 }) }),
     },
     KOYEB_TOKEN: 'test-operations-token',
     KOYEB_SERVICE_ID_AIMS: 'test-aims',
   } as unknown as Parameters<typeof gateway.fetch>[1]
   const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ status: 'healthy' }))
-  const login = (key: string) => gateway.fetch(new Request('https://hive.example/api/auth/login', {
+  const login = (key: string, mode = 'start') => gateway.fetch(new Request('https://hive.example/api/auth/login', {
     method: 'POST',
-    headers: { origin: 'https://hive.example', 'content-type': 'application/json', 'x-hive-login-wake': 'poll' },
+    headers: { origin: 'https://hive.example', 'content-type': 'application/json', 'x-hive-login-wake': mode,
+      'x-hive-login-attempt': '10000000-0000-4000-8000-000000000001' },
     body: JSON.stringify({ access_key: key }),
   }), env)
   expect((await login('wrong')).status).toBe(401)
@@ -1022,11 +1026,146 @@ test('SAGE login admits owner wake and separately proves readiness without hitti
   expect(pending.headers.get('set-cookie')).toBeNull()
   expect(upstream).not.toHaveBeenCalled()
   ready = true
-  const admitted = await login('test-ui-access-key')
+  const admitted = await login('test-ui-access-key', 'poll')
   expect(admitted.status).toBe(200)
   expect(admitted.headers.get('set-cookie')).toContain('__Host-hive_session=')
-  expect(binding.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/_sage/wake', '/readyz', '/_sage/wake', '/readyz'])
-  expect(upstream.mock.calls.map(([url]) => String(url))).toEqual(['https://app.koyeb.com/v1/services/test-aims'])
+  expect(binding.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/_sage/wake', '/readyz'])
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+test('private route uses one durable claim then read-only private readiness after a lost response', async () => {
+  const secret = 'test-only-session-signing-secret'
+  const attempt = '10000000-0000-4000-8000-000000000002'
+  const second = '10000000-0000-4000-8000-000000000003'
+  const claimObject = 'hive-login-wake-v1'
+  const storage = new Map<string, unknown>()
+  const txn = {
+    async get(key: string) { return storage.get(key) },
+    async put(key: string, value: unknown) { storage.set(key, value) },
+  }
+  const state = {
+    id: claimObject, storage: { transaction: async (callback: (value: typeof txn) => Promise<unknown>) => callback(txn) },
+  } as unknown as DurableObjectState
+  const binding = vi.fn(async (request: Request) => {
+    if (new URL(request.url).pathname === '/readyz') {
+      expect(request.method).toBe('GET')
+      expect(request.headers.get('authorization')).toBe('Bearer test-admin-value')
+      return Response.json({ ready }, { status: ready ? 200 : 503 })
+    }
+    expect(request.url).toBe('https://hive.sage.internal/_sage/wake')
+    expect(request.method).toBe('POST')
+    expect(request.headers.get('authorization')).toBe('Bearer ' + 'w'.repeat(43))
+    expect(request.headers.get('x-sage-hive-ingress-token')).toBe('z'.repeat(43))
+    expect(request.headers.get('x-request-id')).toBe(attempt)
+    expect(request.body).toBeNull()
+    throw new DOMException('Wake response lost after receipt may have been written', 'TimeoutError')
+  })
+  let ready = false
+  const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('must not reach public origin'))
+  const env = {
+    HIVE_UI_SESSION_SECRET: secret, HIVE_UI_ACCESS_KEY: 'test-ui-access-key',
+    HIVE_ADMIN_TOKEN: 'test-admin-value', HIVE_API_BASE_URL: 'https://backend.example',
+    HIVE_SAGE_INGRESS_ENABLED: 'true', HIVE_SAGE_WAKE_ENABLED: 'true',
+    HIVE_SAGE_INGRESS_TOKEN: 'z'.repeat(43), HIVE_SAGE_WAKE_TOKEN: 'w'.repeat(43),
+    HIVE_SAGE_INGRESS: { fetch: binding },
+    LOGIN_RATE_LIMITER: {
+      idFromName: (key: string) => key,
+      get: (key: string) => ({ fetch: (url: string, init: RequestInit) => key === claimObject
+        ? object.fetch(new Request(url, init)) : Response.json({ blocked: false, retryAfter: 0 }) }),
+    },
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  const object = new LoginRateLimiter(state, env)
+  const signIn = (mode: string, id = attempt, key = 'test-ui-access-key') => gateway.fetch(new Request('https://hive.example/api/auth/login', {
+    method: 'POST',
+    headers: { origin: 'https://hive.example', 'content-type': 'application/json', 'x-hive-login-wake': mode, 'x-hive-login-attempt': id },
+    body: JSON.stringify({ access_key: key }),
+  }), env)
+  expect((await signIn('start', attempt, 'wrong')).status).toBe(401)
+  expect((await signIn('start', 'invalid')).status).toBe(400)
+  expect(binding).not.toHaveBeenCalled()
+  const prior = await signIn('start')
+  expect(prior.status).toBe(202)
+  expect(prior.headers.get('set-cookie')).toBeNull()
+  expect(binding.mock.calls.filter(([req]) => new URL(req.url).pathname === '/_sage/wake')).toHaveLength(1)
+  expect(upstream).not.toHaveBeenCalled()
+  // Replay of the exact start, and a distinct concurrent attempt, are both
+  // reduced to read-only readiness checks by the persistent coordination record.
+  expect((await signIn('start')).status).toBe(202)
+  expect((await signIn('start', second)).status).toBe(202)
+  expect((await signIn('poll')).status).toBe(202)
+  expect(binding.mock.calls.filter(([req]) => new URL(req.url).pathname === '/_sage/wake')).toHaveLength(1)
+  ready = true
+  const admitted = await signIn('poll')
+  expect(admitted.status).toBe(200)
+  expect(admitted.headers.get('set-cookie')).toContain('__Host-hive_session=')
+  expect(binding.mock.calls.filter(([req]) => new URL(req.url).pathname === '/_sage/wake')).toHaveLength(1)
+  // Even a legacy AIMS-owned session cannot pause always-on production.
+  const session = await createSessionToken(secret, 3600, 1800, false, true)
+  const logout = await gateway.fetch(new Request('https://hive.example/api/auth/logout', {
+    method: 'POST', headers: { origin: 'https://hive.example', cookie: sessionCookie(session.token, 3600) },
+  }), { ...env, KOYEB_TOKEN: 'test-operations-token', KOYEB_SERVICE_ID_AIMS: 'test-aims' })
+  expect(logout.status).toBe(200)
+  expect(binding.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/_sage/wake', '/readyz', '/readyz', '/readyz', '/readyz'])
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+test.each([
+  [{ ok: false, status: 'wake_unconfigured' }, 503],
+  [{ ok: false, code: 'wake_unconfigured' }, 503],
+  [{ ok: false, status: 'temporarily_unavailable' }, 202],
+  [null, 202],
+])('exact SAGE disabled envelope is terminal, ambiguous 503 is readiness-only: %j', async (body, expected) => {
+  const binding = vi.fn(async (req: Request) => new URL(req.url).pathname === '/readyz'
+    ? Response.json({ ready: false }, { status: 503 })
+    : body === null ? new Response('unverified', { status: 503 }) : Response.json(body, { status: 503 }))
+  const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ready: false }, { status: 503 }))
+  const env = {
+    HIVE_UI_SESSION_SECRET: 'test-only-session-signing-secret', HIVE_UI_ACCESS_KEY: 'test-ui-access-key',
+    HIVE_ADMIN_TOKEN: 'fixture-admin-token', HIVE_API_BASE_URL: 'https://backend.example',
+    HIVE_SAGE_INGRESS_ENABLED: 'true', HIVE_SAGE_WAKE_ENABLED: 'true',
+    HIVE_SAGE_INGRESS_TOKEN: 'z'.repeat(43), HIVE_SAGE_WAKE_TOKEN: 'w'.repeat(43),
+    HIVE_SAGE_INGRESS: { fetch: binding },
+    LOGIN_RATE_LIMITER: {
+      idFromName: () => 'fixture',
+      get: () => ({ fetch: (url: string) => Response.json(url.endsWith('/claim') ? { claimed: true } : { blocked: false, retryAfter: 0 }) }),
+    },
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  const login = (mode: string) => gateway.fetch(new Request('https://hive.example/api/auth/login', {
+    method: 'POST', headers: { origin: 'https://hive.example', 'content-type': 'application/json',
+      'x-hive-login-wake': mode, 'x-hive-login-attempt': '10000000-0000-4000-8000-000000000004' },
+    body: JSON.stringify({ access_key: 'test-ui-access-key' }),
+  }), env)
+  const start = await login('start')
+  expect(start.status).toBe(expected)
+  expect(start.headers.get('set-cookie')).toBeNull()
+  expect(upstream).not.toHaveBeenCalled()
+  expect(binding).toHaveBeenCalledTimes(1)
+  if (expected === 202) {
+    expect((await login('poll')).status).toBe(202)
+    expect(upstream).not.toHaveBeenCalled()
+    expect(binding.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/_sage/wake', '/readyz'])
+  }
+})
+
+test('disabled private application transport fails closed and never tries a stale public origin', async () => {
+  const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Invalid host header', { status: 400 }))
+  const binding = vi.fn()
+  const env = {
+    HIVE_UI_SESSION_SECRET: 'test-only-session-signing-secret', HIVE_UI_ACCESS_KEY: 'test-ui-access-key',
+    HIVE_API_BASE_URL: 'https://backend.example', HIVE_SAGE_INGRESS_ENABLED: 'false', HIVE_SAGE_INGRESS: { fetch: binding },
+    LOGIN_RATE_LIMITER: {
+      idFromName: () => 'fixture', get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }),
+    },
+  } as unknown as Parameters<typeof gateway.fetch>[1]
+  const result = await gateway.fetch(new Request('https://hive.example/api/auth/login', {
+    method: 'POST', headers: { origin: 'https://hive.example', 'content-type': 'application/json',
+      'x-hive-login-wake': 'start', 'x-hive-login-attempt': '10000000-0000-4000-8000-000000000005' },
+    body: JSON.stringify({ access_key: 'test-ui-access-key' }),
+  }), env)
+  expect(result.status).toBe(503)
+  expect(result.headers.get('set-cookie')).toBeNull()
+  expect(upstream).not.toHaveBeenCalled()
+  expect(binding).not.toHaveBeenCalled()
 })
 
 test('private-only HIVE gateway denies signed-in reads and login if ingress is disabled, absent or malformed', async () => {
@@ -1038,6 +1177,7 @@ test('private-only HIVE gateway denies signed-in reads and login if ingress is d
     HIVE_UI_SESSION_SECRET: secret, HIVE_ADMIN_TOKEN: 'test-only-admin-token',
     HIVE_UI_ACCESS_KEY: 'test-ui-access-key',
     ...fixturePrivateIngress,
+    HIVE_SAGE_WAKE_ENABLED: 'true',
     HIVE_SAGE_INGRESS: { fetch: binding } as unknown as Fetcher,
     HIVE_API_BASE_URL: 'https://old-origin.example',
     HIVE_API_FALLBACK_URLS: 'https://old-fallback.example',
@@ -1054,7 +1194,7 @@ test('private-only HIVE gateway denies signed-in reads and login if ingress is d
     expect(response.status).toBe(503)
     const login = await gateway.fetch(new Request('https://hive.example/api/auth/login', {
       method: 'POST',
-      headers: { origin: 'https://hive.example', 'content-type': 'application/json', 'x-hive-login-wake': 'poll' },
+      headers: { origin: 'https://hive.example', 'content-type': 'application/json', 'x-hive-login-wake': 'start', 'x-hive-login-attempt': '10000000-0000-4000-8000-000000000012' },
       body: JSON.stringify({ access_key: 'test-ui-access-key' }),
     }), disabled)
     expect(login.status).toBe(503)

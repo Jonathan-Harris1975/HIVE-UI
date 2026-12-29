@@ -46,7 +46,7 @@ const navigationGroups = [
       { to: '/overview', label: 'Overview', icon: LayoutDashboard, routes: ['/overview'] },
       { to: '/communications', label: 'Communications', icon: RadioTower, routes: ['/communications'] },
       { to: '/chat', label: 'Chat', icon: Bot, routes: ['/chat', '/redacted-analysis', '/restricted-workspace'] },
-      { to: '/files', label: 'Files', icon: Files, routes: ['/files'] },
+      { to: '/files', label: 'Files', icon: Files, routes: ['/files', '/files/vault'] },
       { to: '/repositories', label: 'Repositories', icon: FolderGit2, routes: ['/repositories', '/memory', '/intelligence'] },
     ],
   },
@@ -64,6 +64,7 @@ const mobileDestinations = navigationGroups.flatMap((group) => group.items)
   .filter((item) => ['/overview', '/communications', '/chat', '/repositories', '/ops'].includes(item.to))
 
 const sectionTabs = [
+  { items: [{ to: '/files', label: 'Files' }, { to: '/files/vault', label: 'Private Vault' }] },
   {
     items: [
       { to: '/execution', label: 'Plan' },
@@ -85,6 +86,7 @@ const pageMeta: Record<string, { title: string; subtitle: string }> = {
   '/overview': { title: 'Overview', subtitle: 'Ecosystem command centre' },
   '/chat': { title: 'Chat', subtitle: 'Private model routing and persistent conversations' },
   '/files': { title: 'Files', subtitle: 'Authenticated files and storage' },
+  '/files/vault': { title: 'Private Vault', subtitle: 'Owner-only encrypted runtime preparation' },
   '/redacted-analysis': { title: 'Redacted text analysis', subtitle: 'Single-pass analysis of approved text' },
   '/restricted-workspace': { title: 'Restricted workspace', subtitle: 'Read-only availability information' },
   '/repositories': { title: 'Repositories', subtitle: 'Automated repository estate overview' },

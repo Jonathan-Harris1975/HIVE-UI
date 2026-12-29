@@ -76,13 +76,16 @@ test('real UI-key login grants fixture access without claiming HIVE lifecycle ow
     HIVE_ADMIN_TOKEN: 'fixture-only-admin-bearer',
     KOYEB_TOKEN: 'fixture-koyeb-test-access',
     KOYEB_SERVICE_ID_AIMS: 'fixture-aims-test-id',
-    LOGIN_RATE_LIMITER: { idFromName: () => 'fixture', get: () => ({ fetch: () => Response.json({ blocked: false, retryAfter: 0 }) }) },
+    LOGIN_RATE_LIMITER: { idFromName: () => 'fixture', get: () => ({ fetch: (url: string) => Response.json(url.endsWith('/claim') ? { claimed: true } : { blocked: false, retryAfter: 0 }) }) },
     PRIVATE_BROWSER_TEST: { idFromName: () => 'fixture', get: () => ({ fetch: (r: Request) => object.fetch(r) }) },
   } as unknown as Parameters<typeof gateway.fetch>[1]
-  const login = await gateway.fetch(new Request(origin + '/api/auth/login', {
-    method: 'POST', headers: { origin, 'content-type': 'application/json' },
+  const loginRequest = (mode: 'start' | 'poll') => gateway.fetch(new Request(origin + '/api/auth/login', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-hive-login-wake': mode,
+      'x-hive-login-attempt': '10000000-0000-4000-8000-000000000013' },
     body: JSON.stringify({ access_key: 'fixture-ui-test-access' }),
   }), env)
+  expect((await loginRequest('start')).status).toBe(202)
+  const login = await loginRequest('poll')
   expect(login.status).toBe(200)
   const cookie = login.headers.get('set-cookie')?.split(';')[0]
   expect(cookie).toBeTruthy()

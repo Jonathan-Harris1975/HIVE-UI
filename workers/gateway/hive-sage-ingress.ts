@@ -4,6 +4,7 @@ export interface HiveSageIngressEnv {
   HIVE_SAGE_INGRESS?: Fetcher
   HIVE_SAGE_INGRESS_TOKEN?: string
   HIVE_SAGE_WAKE_TOKEN?: string
+  HIVE_SAGE_WAKE_ENABLED?: string
   HIVE_ADMIN_TOKEN?: string
   /** Legacy values may still exist in deployed env; never consult them. */
   HIVE_API_BASE_URL?: string
@@ -57,4 +58,22 @@ export function hiveIngress(env: HiveSageIngressEnv) {
     return response
   }
   return { selected: true as const, base: configured ? origin : undefined, fallbacks: undefined, fetcher }
+}
+
+/** Independently staged wake-only route; never changes the configured application transport. */
+export function hiveWakeIngress(env: HiveSageIngressEnv): HiveUpstreamFetch | undefined {
+  const selected = env.HIVE_SAGE_WAKE_ENABLED === 'true'
+    || (env.HIVE_SAGE_WAKE_ENABLED === undefined && env.HIVE_SAGE_INGRESS_ENABLED === 'true')
+  const ingressToken = env.HIVE_SAGE_INGRESS_TOKEN
+  const wakeToken = env.HIVE_SAGE_WAKE_TOKEN
+  if (!selected || !env.HIVE_SAGE_INGRESS || !ingressToken || !tokenPattern.test(ingressToken)
+    || !wakeToken || !tokenPattern.test(wakeToken) || wakeToken === ingressToken
+    || wakeToken === env.HIVE_ADMIN_TOKEN?.trim()) return undefined
+  const privateIngress = hiveIngress({ ...env, HIVE_SAGE_INGRESS_ENABLED: 'true' })
+  return (input, init) => {
+    if (String(input) !== origin + '/_sage/wake' || init?.method !== 'POST' || init.body) {
+      throw new Error('SAGE HIVE wake route denied')
+    }
+    return privateIngress.fetcher(input, init)
+  }
 }
