@@ -97,7 +97,7 @@ test('the protected entry route is reserved above the generic API and context co
   for(const route of ['/api/auth/github/callback','/api/v1/chat','/vault-approval']) assert.equal(ownerEntryReserved(route),false)
   const source=readFileSync(new URL('./index.ts',import.meta.url),'utf8')
   assert.ok(source.indexOf('if (ownerEntryReserved')<source.lastIndexOf("if (url.pathname === '/api'"))
-  assert.match(source,/session\?\.hive_owner \? session : null, continuation/)
+  assert.match(source,/authorizedVaultReadySession\(request, env, session, secret, vaultGrantReader/); assert.match(source,/vaultOwnerEntry\(request, env, owner, continuation\)/)
   const f=settings()
   f.cfg.HIVE_VAULT_CANDIDATE_PAGE_ENABLED='false'
   assert.equal((await f.entry(nav('/vault-enrollment'))).status,503)

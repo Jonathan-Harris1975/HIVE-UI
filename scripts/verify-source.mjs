@@ -102,6 +102,11 @@ if (/^\s*HIVE_SAGE_INGRESS_ENABLED\s*=/m.test(wranglerSource)) {
   throw new Error('HIVE SAGE ingress selection must remain operator-controlled, not committed in vars.')
 }
 
+const vaultWake = services.filter(service => /^\s*binding\s*=\s*"VAULT_SAGE_WAKE"\s*$/m.test(service))
+if (vaultWake.length !== 1 || !/^\s*service\s*=\s*"sage-edge"\s*$/m.test(vaultWake[0]) || /^\s*entrypoint\s*=/m.test(vaultWake[0])
+  || /^\s*HIVE_VAULT_WAKE_ENABLED\s*=/m.test(wranglerSource)) {
+  throw new Error('Vault wake must retain its distinct route-less SAGE binding and operator-controlled activation.')
+}
 const durableObjectBinding = wranglerSource.match(/\[\[durable_objects\.bindings\]\]([\s\S]*?)(?=\n\[\[|$)/)?.[1] ?? ''
 if (!/name\s*=\s*"LOGIN_RATE_LIMITER"/.test(durableObjectBinding) || !/class_name\s*=\s*"LoginRateLimiter"/.test(durableObjectBinding)) {
   throw new Error('wrangler.toml must bind LOGIN_RATE_LIMITER to the LoginRateLimiter Durable Object class.')
