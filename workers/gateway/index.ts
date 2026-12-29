@@ -1058,7 +1058,7 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   if (!session) {
     const signedExpiredSession = await readSessionForLogout(request, sessionSecret)
     if (signedExpiredSession && signedExpiredSession.idle_exp <= Math.floor(Date.now() / 1000)) {
-        await releaseSessionServices(signedExpiredSession)
+      await releaseSessionServices(signedExpiredSession)
       }
     return errorResponse('ui_session_invalid', 'The HIVE UI session is missing or expired.', 401, requestId, {
       'x-hive-auth-state': 'session-invalid',
