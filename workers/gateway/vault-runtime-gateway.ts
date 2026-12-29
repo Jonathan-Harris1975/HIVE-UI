@@ -137,8 +137,8 @@ async function sageRequest(env: VaultRuntimeEnv, requestId: string, start: boole
     }))
     if (response.headers.has('location') || !response.headers.get('cache-control')?.includes('no-store')) return null
     const value = record(await boundedJson(response, 1024, false))
-    if ([401, 403, 404].includes(response.status) || response.status === 503
-      && ['vault_wake_unconfigured', 'vault_wake_disabled'].some(reason => value?.status === reason || value?.code === reason))
+    if ([401, 403, 404].includes(response.status) || response.status === 409 && value?.ok === false && value?.status === 'wake_attempt_reused'
+      || response.status === 503 && value?.ok === false && ['wake_unconfigured', 'vault_wake_unconfigured', 'vault_wake_disabled'].some(reason => value?.status === reason || value?.code === reason))
       return { ok: false, state: 'blocked', requestId, observedAt: null, reason: 'vault-controller-unverified' }
     if (!value || !exact(value, ['ok', 'state', 'requestId', 'observedAt', 'reason']) || !valid(hex32, value.requestId)
       || !start && value.requestId !== requestId || typeof value.state !== 'string' || !Object.hasOwn(statuses, value.state)

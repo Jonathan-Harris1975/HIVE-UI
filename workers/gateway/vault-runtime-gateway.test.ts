@@ -171,7 +171,7 @@ test('revoked owner cannot dispatch an already authorised attempt; explicit SAGE
   expect(f.sage).not.toHaveBeenCalled()
   const disabled = await fixture()
   expect((await disabled.authorize()).status).toBe(200)
-  disabled.sage.mockResolvedValueOnce(Response.json({ok:false,status:'vault_wake_unconfigured'}, {status:503,headers:{'cache-control':'no-store'}}))
+  disabled.sage.mockResolvedValueOnce(Response.json({ok:false,status:'wake_unconfigured'}, {status:503,headers:{'cache-control':'no-store'}}))
   expect((await disabled.prepare()).status).toBe(409)
   expect(disabled.sage).toHaveBeenCalledTimes(1)
 })
