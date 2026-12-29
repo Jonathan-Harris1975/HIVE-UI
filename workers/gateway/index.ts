@@ -32,6 +32,7 @@ import {
 import { isPrivilegedBrowserPath } from './proxy-policy'
 import { ownerApprovalOperation, ownerApprovalPage, ownerBrowserApproval, vaultOwnerPage, type VaultOwnerBrowserEnv } from './vault-owner-browser'
 import { ownerEntryReserved, vaultOwnerEntry, type VaultOwnerEntryEnv } from './vault-owner-entry'
+import { authorizedVaultReadySession, vaultRuntimeGateway, vaultRuntimeReserved, type VaultRuntimeEnv } from './vault-runtime-gateway'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
@@ -55,7 +56,7 @@ import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fix
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv, SessionCustodyEnv {
+interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv, SessionCustodyEnv, VaultRuntimeEnv {
   HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?: string
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
@@ -413,6 +414,14 @@ async function readGitHubOwnerCredential(request: Request, env: Env, sessionSecr
   // The legacy cookie remains usable only by its original live HIVE session.
   const token = await decryptGitHubOwnerToken(readCookie(request, GITHUB_OWNER_COOKIE_NAME), sessionSecret, session.sid)
   return { token, scope, legacy: Boolean(token), invalidGrant: false }
+}
+
+function vaultGrantReader(request: Request, env: Env, secret: string, session: SessionPayload | null) {
+  return async () => {
+    if (!session) return null
+    const grant = await readGitHubOwnerCredential(request, env, secret, session)
+    return grant.token && grant.scope ? { token: grant.token, scope: grant.scope } : null
+  }
 }
 
 function clearGitHubOwnerCredentials(clearContinuation = false): Headers {
@@ -997,6 +1006,12 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   let approvalNamespace = ''
   try { approvalNamespace = decodeURIComponent(path).toLowerCase().split('/').filter(Boolean).slice(0, 2).join('/') }
   catch { /* generic malformed-path check below */ }
+  if (vaultRuntimeReserved(new URL(request.url).pathname)) {
+    const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
+    const session = secret.length >= 24 ? await readSession(request, secret, env) : null
+    const result = await vaultRuntimeGateway(request, env, session, secret, vaultGrantReader(request, env, secret, session))
+    return new Response(result.body, { status: result.status, headers: hardenHeaders(new Headers(result.headers), requestId) })
+  }
   if (approvalNamespace === 'v1/vault-approvals') {
     const operation = ownerApprovalOperation(path)
     if (!operation) {
@@ -1004,7 +1019,8 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     }
     const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
     const authenticated = secret.length >= 24 ? await readSession(request, secret, env) : null
-    const result = await ownerBrowserApproval(request, env, authenticated?.hive_owner ? authenticated : null, operation)
+    const owner = await authorizedVaultReadySession(request, env, authenticated, secret, vaultGrantReader(request, env, secret, authenticated))
+    const result = await ownerBrowserApproval(request, env, owner, operation)
     const headers = hardenHeaders(new Headers(result.headers), requestId)
     if (headers.get('content-type') === 'application/octet-stream') headers.set('cache-control', 'no-store, max-age=0, no-transform')
     return new Response(result.body, { status: result.status, headers })
@@ -1494,6 +1510,7 @@ export default {
       url.pathname = `/api${url.pathname}`
       return Response.redirect(url.toString(), 307)
     }
+    if (vaultRuntimeReserved(url.pathname) && !url.pathname.startsWith('/api/')) return errorResponse('vault_path_denied', 'Unknown Vault route.', 404, getRequestId(request))
     if (ownerEntryReserved(url.pathname)) {
       const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
       const session = secret.length >= 24 ? await readSession(request, secret, env) : null
@@ -1503,12 +1520,14 @@ export default {
         open: (value: string | null | undefined, scoped: string, purpose: string) =>
           decryptGitHubOwnerToken(value ?? '', scoped, purpose),
       } : undefined
-      return vaultOwnerEntry(request, env, session?.hive_owner ? session : null, continuation)
+      const owner = await authorizedVaultReadySession(request, env, session, secret, vaultGrantReader(request, env, secret, session))
+      return vaultOwnerEntry(request, env, owner, continuation)
     }
     if (url.pathname === ownerApprovalPage) {
       const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
       const session = secret.length >= 24 ? await readSession(request, secret, env) : null
-      return vaultOwnerPage(request, env, session?.hive_owner ? session : null)
+      const owner = await authorizedVaultReadySession(request, env, session, secret, vaultGrantReader(request, env, secret, session))
+      return vaultOwnerPage(request, env, owner)
     }
     if (url.pathname === '/health') return handleHealth(request, env)
     if (url.pathname === '/webhooks/textbee/kdp-otp') return handleTextBeeKdpOtpWebhook(request, env)

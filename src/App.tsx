@@ -14,6 +14,7 @@ const RedactedAnalysisPage = lazy(() =>
   import('./pages/RedactedAnalysisPage').then((module) => ({ default: module.RedactedAnalysisPage })),
 )
 const FilesPage = lazy(() => import('./pages/FilesPage').then((module) => ({ default: module.FilesPage })))
+const VaultRuntimePage = lazy(() => import('./pages/VaultRuntimePage').then((module) => ({ default: module.VaultRuntimePage })))
 const LlmSpendPage = lazy(() => import('./pages/LlmSpendPage').then((module) => ({ default: module.LlmSpendPage })))
 const GrowthIntelligencePage = lazy(() => import('./pages/GrowthIntelligencePage').then((module) => ({ default: module.GrowthIntelligencePage })))
 const OpsPage = lazy(() => import('./pages/OpsPage').then((module) => ({ default: module.OpsPage })))
@@ -75,6 +76,7 @@ export default function App() {
               <Route path="overview" element={<OverviewPage />} />
               <Route path="chat" element={<ChatPage />} />
               <Route path="files" element={<FilesPage />} />
+              <Route path="files/vault" element={<VaultRuntimePage />} />
               <Route path="restricted-workspace" element={<RestrictedWorkspacePage />} />
               <Route path="redacted-analysis" element={<RedactedAnalysisPage />} />
               <Route path="memory" element={<LegacyRepositoriesRedirect />} />

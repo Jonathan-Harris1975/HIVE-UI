@@ -93,6 +93,11 @@ entrypoint = "PrivateBrowserBinding"
 binding = "HIVE_SAGE_INGRESS"
 service = "sage-edge"
 
+# Separate route-less owner-only Vault wake lane; activation stays outside committed vars.
+[[services]]
+binding = "VAULT_SAGE_WAKE"
+service = "sage-edge"
+
 # Separate named object in the already migrated SQLite class; prevents
 # preview uploads from needing a new migration. Selection remains operator-controlled.
 [[durable_objects.bindings]]
