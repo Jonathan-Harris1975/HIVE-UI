@@ -106,3 +106,36 @@ authenticated paths until this custody is proved.
 
 No automatic HIVE pause, compute change, traffic replay, new public
 endpoint, or production flag activation is performed by this change.
+
+## Joint SAGE session/work gate adapter (staged off)
+
+`HIVE_POWER_CUSTODY_ENABLED` is absent/false by default. When selected it must
+be exactly `true`, alongside existing `HIVE_SESSION_CUSTODY_ENABLED=true`,
+the existing dedicated session token and fixed service binding
+`HIVE_SAGE_INGRESS`. The route-less session Durable Object forwards only
+`POST https://hive-power.sage.internal/_sage/hive-power/session/{admit|check|refresh|revoke}`
+with the existing distinct `HIVE_SESSION_CUSTODY_TOKEN` bearer, and exact
+JSON `{sidHash,expiresAt,idleUntil}` (epoch seconds). It requires HTTP 200,
+`application/json` and `Cache-Control: no-store`, and exact receipt
+`{ok:true,scope:"ui-session-only",provider_pause_safe:false}`.
+
+No browser cookies, raw session IDs, access keys, signing keys, user content or
+original untrusted request headers are forwarded. No public URL or fallback
+transport is used. Any missing or invalid selected configuration, nonmatching
+receipt or network uncertainty fails closed. There is no retry in the adapter.
+The existing DO neither reads nor writes its former session inventory in
+joint mode, and its legacy status/freeze/release actions deny. The authoritative
+joint store rejects old cookies without a corresponding enrolled lease. A
+separately governed migration must settle all prior local sessions and work
+before arming power; switching modes is not a drain proof or permission to
+pause. Do not disable the selected mode or bypass it to recover an uncertain
+provider transition.
+
+The existing independent one-use login wake claim remains unchanged; a valid
+login while the joint gate is closed may queue wake and poll readiness, but
+cannot issue a signed cookie until the corresponding authoritative admit is
+acknowledged. The existing cookie check gates OAuth, API, private browser,
+Vault and other authenticated actions; old-cookie replay remains denied.
+Metadata-only session receipt never authorizes provider pause or file release.
+No new bindings, DO class/migration, public routes, credentials or runtime
+activation are included here.
