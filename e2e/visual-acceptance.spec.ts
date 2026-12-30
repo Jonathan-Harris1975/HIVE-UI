@@ -532,7 +532,12 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
     const opsReads: string[] = []
     const recordOpsRead = (url: string, status: string) => {
       const path = new URL(url).pathname
-      if (['/api/health', '/api/v1/workflow-graphs/templates', '/api/v1/system/ops-events', '/api/v1/system/lifecycle-reports/current', '/api/v1/system/lifecycle-reviews', '/api/v1/system/lifecycle-reports/history', '/api/v1/system/repo-health'].includes(path)) opsReads.push(`${path}: ${status}`)
+      const known = [
+        '/api/health', '/api/v1/workflow-graphs/templates', '/api/v1/system/ops-events',
+        '/api/v1/system/lifecycle-reports/current', '/api/v1/system/lifecycle-reviews',
+        '/api/v1/system/lifecycle-reports/history', '/api/v1/system/repo-health',
+      ]
+      if (known.includes(path)) opsReads.push(`${path}: ${status}`)
     }
     page.on('response', response => recordOpsRead(response.url(), String(response.status())))
     page.on('requestfailed', request => recordOpsRead(request.url(), 'network-failure'))

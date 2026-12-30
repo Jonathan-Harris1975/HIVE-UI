@@ -235,14 +235,19 @@ test.describe('HIVE-UI deployed gateway', () => {
   test.skip(!usingRealDeployment, 'Requires HIVE_UI_E2E_BASE_URL pointing at the deployed Worker.')
 
   test('spend evidence renders and Operations remains fresh', async ({ page, baseURL }) => {
-    test.setTimeout(300_000)
+    // Bounded cold login, three ordinary 60s refresh cycles, and final logout.
+    test.setTimeout(540_000)
     const accessKey = process.env.HIVE_UI_E2E_ACCESS_KEY?.trim() ?? ''
     expect(Boolean(accessKey)).toBe(true)
     const origin = new URL(baseURL!).origin
     const opsReads: string[] = []
     const recordOpsRead = (url: string, status: string) => {
       const path = new URL(url).pathname
-      const known = ['/api/health', '/api/v1/workflow-graphs/templates', '/api/v1/system/ops-events', '/api/v1/system/lifecycle-reports/current', '/api/v1/system/lifecycle-reviews', '/api/v1/system/lifecycle-reports/history', '/api/v1/system/repo-health']
+      const known = [
+        '/api/health', '/api/v1/workflow-graphs/templates', '/api/v1/system/ops-events',
+        '/api/v1/system/lifecycle-reports/current', '/api/v1/system/lifecycle-reviews',
+        '/api/v1/system/lifecycle-reports/history', '/api/v1/system/repo-health',
+      ]
       if (known.includes(path)) opsReads.push(`${path}: ${status}`)
     }
     page.on('response', response => recordOpsRead(response.url(), String(response.status())))
