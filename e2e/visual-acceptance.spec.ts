@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { deployedLogin } from './deployed-login'
-import { observeOpsEvidence } from './ops-observation'
+import { runObservedBrowserJourney } from './deployed-browser-journey'
+import type { SpendResponse } from '../src/lib/llm-spend'
 
 const live = Boolean(process.env.HIVE_UI_E2E_BASE_URL)
 const acceptanceViewports = [[320, 700], [360, 800], [390, 844], [430, 932], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080], [844, 390]]
@@ -311,13 +312,20 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await page.route('**/api/auth/activity', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
     await page.route('**/api/health', (route) => route.fulfill({ json: { ok: true, env: 'synthetic' } }))
     await page.route('**/api/v1/chat/conversations*', (route) => route.fulfill({ json: { ok: true, conversations: [] } }))
-    await page.route('**/api/v1/system/llm-spend', (route) => route.fulfill({ json: {
-      ok: true, available: true, comparisons: [], report: {
-        date: '2026-12-02', collected_at: '2026-12-03T01:00:00Z', source: 'Fixture', scope: 'Account',
-        usd: 0.5, requests: 10, fresh: true, tokens: { tokens_prompt: 100 },
-        models: [{ model: 'fixture/model', usd: 0.5, requests: 10 }],
+    const spendReport: SpendResponse = {
+      ok: true, available: true, expected_date: '2026-12-02',
+      comparisons: [
+        { label: 'Previous day', date: '2026-12-01', available: false },
+        { label: 'Same weekday last week', date: '2026-11-25', available: false },
+      ],
+      report: {
+        date: '2026-12-02', timezone: 'Europe/London', collected_at: '2026-12-03T01:00:00Z',
+        source: 'OpenRouter Analytics API', scope: 'Whole OpenRouter account',
+        usd: 0.5, gbp: null, requests: 10, fresh: true, provisional: true, reconciled: true,
+        tokens: { tokens_prompt: 100 }, models: [{ model: 'fixture/model', usd: 0.5, requests: 10 }],
       },
-    } }))
+    }
+    await page.route('**/api/v1/system/llm-spend', (route) => route.fulfill({ json: spendReport }))
     await page.goto('/llm-spend')
     await expect(page.getByText('fixture/model', { exact: true })).toBeAttached()
     const method = page.locator('summary').filter({ hasText: 'What this report can establish' })
@@ -530,20 +538,9 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
   test('authenticated HIVE operations survive responsive layout and mobile keyboard navigation', async ({ page, baseURL }) => {
     test.setTimeout(300_000)
     const origin = new URL(baseURL!).origin
-    const opsReads: string[] = []
-    const recordOpsRead = (url: string, status: string) => {
-      const path = new URL(url).pathname
-      const known = [
-        '/api/health', '/api/v1/workflow-graphs/templates', '/api/v1/system/ops-events',
-        '/api/v1/system/lifecycle-reports/current', '/api/v1/system/lifecycle-reviews',
-        '/api/v1/system/lifecycle-reports/history', '/api/v1/system/repo-health',
-      ]
-      if (known.includes(path)) opsReads.push(`${path}: ${status}`)
-    }
-    page.on('response', response => recordOpsRead(response.url(), String(response.status())))
-    page.on('requestfailed', request => recordOpsRead(request.url(), 'network-failure'))
-    try {
-      await login(page, origin)
+    const key = process.env.HIVE_UI_E2E_ACCESS_KEY?.trim() || ''
+    expect(Boolean(key), 'Production acceptance requires the existing CI access secret').toBe(true)
+    await runObservedBrowserJourney(page, origin, key, async () => {
       await page.setViewportSize({ width: 390, height: 844 })
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await page.goto('/', { waitUntil: 'domcontentloaded' })
@@ -555,7 +552,6 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
         await checkControlNames(page, 'HIVE command centre ' + width)
       }
       await page.setViewportSize({ width: 390, height: 844 })
-      finishOpsObservation = observeOpsEvidence(page, origin)
       await page.getByRole('navigation', { name: 'Quick navigation' }).getByRole('link', { name: 'Operations' }).click()
       await expect(page).toHaveURL(/\/ops$/)
       await expect(page.locator('#hive-main-content')).toBeVisible()
@@ -589,8 +585,6 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
       await expect(page.getByRole('button', { name: 'Expand navigation' })).toHaveAttribute('aria-expanded', 'false')
       await expect(page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Operations' })).toBeVisible()
       await page.getByRole('button', { name: 'Expand navigation' }).click()
-      await finishOpsObservation?.()
-      finishOpsObservation = undefined
       // Open the actual authenticated Chat and idle private viewer, without
       // starting a remote browser or sending any model/search request.
       await page.setViewportSize({ width: 360, height: 760 })
@@ -628,13 +622,7 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
       await expect(page.getByRole('region',{name:'Remote browser controls'})).toBeHidden()
       console.info('HIVE live Chat and private browser: shared navigation and visible bottom bar passed (no remote session started)')
       console.info('HIVE browser acceptance: responsive and keyboard checks passed (no private snapshot exported)')
-    } catch (error) {
-      console.info('Operations read outcomes: ' + opsReads.slice(-50).join('; '))
-      throw error
-    } finally {
-      await finishOpsObservation?.()
-      await page.request.post(origin + '/api/auth/logout', { headers: { origin } }).catch(() => undefined)
-    }
+    })
   })
 
   test('real authenticated AIMS Comms Hub remains usable at phone, tablet and desktop widths', async ({ page, baseURL }) => {

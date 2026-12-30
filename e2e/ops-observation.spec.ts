@@ -21,4 +21,7 @@ test('diagnostic shape reports fixed enums only, without private body fields', (
   expect(mandatoryShape('session', { ...extra, ok: true, authenticated: true })).toBe('verified')
   expect(mandatoryShape('session', { ...extra, ok: true, authenticated: false })).toBe('unverified')
   expect(mandatoryShape('alerts', extra)).toBe('not-sampled')
+  expect(mandatoryShape('spend', { ...extra, ok: true, available: true, comparisons: [],
+    report: { reconciled: true, usd: 0, models: [], tokens: {} } })).toBe('verified')
+  expect(mandatoryShape('spend', { ...extra, available: true, report: { reconciled: true, usd: 0 } })).toBe('unverified')
 })

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { writeFile } from 'node:fs/promises'
 import { deployedLogin } from './deployed-login'
-import { observeOpsEvidence } from './ops-observation'
+import { runObservedBrowserJourney } from './deployed-browser-journey'
 
 // End-to-end coverage for the path the readiness audit found completely
 // unverified: login through the edge layer, a session cookie, one streamed
@@ -241,20 +241,7 @@ test.describe('HIVE-UI deployed gateway', () => {
     const accessKey = process.env.HIVE_UI_E2E_ACCESS_KEY?.trim() ?? ''
     expect(Boolean(accessKey)).toBe(true)
     const origin = new URL(baseURL!).origin
-    const opsReads: string[] = []
-    const recordOpsRead = (url: string, status: string) => {
-      const path = new URL(url).pathname
-      const known = [
-        '/api/health', '/api/v1/workflow-graphs/templates', '/api/v1/system/ops-events',
-        '/api/v1/system/lifecycle-reports/current', '/api/v1/system/lifecycle-reviews',
-        '/api/v1/system/lifecycle-reports/history', '/api/v1/system/repo-health',
-      ]
-      if (known.includes(path)) opsReads.push(`${path}: ${status}`)
-    }
-    page.on('response', response => recordOpsRead(response.url(), String(response.status())))
-    page.on('requestfailed', request => recordOpsRead(request.url(), 'network-failure'))
-    try {
-      await deployedLogin(page.request, origin, accessKey)
+    await runObservedBrowserJourney(page, origin, accessKey, async () => {
       const spend = await page.request.get('/api/v1/system/llm-spend', { timeout: 20_000 })
       expect(spend.status()).toBe(200)
       const evidence = await spend.json()
@@ -278,7 +265,6 @@ test.describe('HIVE-UI deployed gateway', () => {
       await page.goto('/llm-spend', { waitUntil: 'domcontentloaded' })
       await expect(page.getByText('Recorded USD spend', { exact: true })).toBeVisible({ timeout: 30_000 })
       await expect(page.getByText('Spend by model', { exact: true })).toBeVisible()
-      finishOpsObservation = observeOpsEvidence(page, origin)
       await page.goto('/ops', { waitUntil: 'domcontentloaded' })
       const snapshotTime = page.getByTestId('ops-snapshot-time')
       await expect(snapshotTime).toBeVisible({ timeout: 30_000 })
@@ -291,13 +277,7 @@ test.describe('HIVE-UI deployed gateway', () => {
         await expect(page.getByText(/Operational data is stale/)).toHaveCount(0)
       }
       console.info('Verified visible spend page and three complete Operations refresh cycles')
-    } catch (error) {
-      // Only fixed endpoint names and HTTP status are emitted; no private payloads.
-      console.info('Operations read outcomes: ' + opsReads.slice(-50).join('; '))
-      throw error
-    } finally {
-      await page.request.post('/api/auth/logout', { headers: { origin }, timeout: 10_000 }).catch(() => undefined)
-    }
+    })
   })
 
   test('real Worker login, session, HIVE proxy, communications handoff and AIMS delegation', async ({ request, baseURL }, testInfo) => {
