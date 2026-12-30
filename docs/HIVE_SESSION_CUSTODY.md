@@ -139,3 +139,7 @@ Vault and other authenticated actions; old-cookie replay remains denied.
 Metadata-only session receipt never authorizes provider pause or file release.
 No new bindings, DO class/migration, public routes, credentials or runtime
 activation are included here.
+
+### Independent repository GitHub alert route (staged, default off)
+
+Enable repository variable `OPS_EVENT_GITHUB_SAGE_ENABLED=true` only after the exact repository-specific SAGE GitHub producer scope and durable receipt are verified. Bind this repository's dedicated credential as `OPS_EVENT_GITHUB_TOKEN` in the existing protected workflow environment; do not reuse runtime, operator, other repository, or legacy tokens. Only selected mode sends to the fixed SAGE /v1/ops/events URL and requires exact HTTP 202, boolean accepted/persisted/ok and matching event identity. An unverified outcome is held; no redirect, automatic retry, direct-origin fallback or historical replay. Existing workflow failure remains authoritative. Observation-only events keep original open status, and no new repair authority is granted.
