@@ -173,3 +173,32 @@ test('unproved five-minute observation expires into review without replay', asyn
   expect(fetcher).toHaveBeenCalledTimes(count)
   expect(fetcher.mock.calls.filter(([path]) => path === root + '/prepare')).toHaveLength(1)
 })
+
+test.each([
+  { body: { ok: true, state: 'off' }, status: 503 },
+  { body: { ok: false, state: 'off' }, status: 200 },
+  { body: { state: 'off' }, status: 200 },
+  { body: { ok: true, state: 'unexpected' }, status: 200 },
+  { body: { ok: true, state: 'available' }, status: 503 },
+])('unverified availability is not off or available; retry is GET only (%j)', async ({ body, status }) => {
+  const fetcher = vi.fn().mockResolvedValueOnce(say(body, status)).mockResolvedValueOnce(say({ ok: true, state: 'off' }))
+  vi.stubGlobal('fetch', fetcher)
+  render(<MemoryRouter><VaultRuntimePage /></MemoryRouter>)
+  const retry = await screen.findByRole('button', { name: /retry availability check/i })
+  expect(screen.getByRole('status')).toHaveTextContent(/could not be verified/i)
+  expect(screen.queryByRole('button', { name: /prepare private Vault/i })).not.toBeInTheDocument()
+  fireEvent.click(retry)
+  await screen.findByText(/Vault wake is not enabled/i)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher.mock.calls.every(([path, options]) => path === root + '/availability' && options.method === 'GET')).toBe(true)
+})
+
+test('network error reports unavailable, retry restores verified availability', async () => {
+  const fetcher = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce(say({ ok: true, state: 'available' }))
+  vi.stubGlobal('fetch', fetcher)
+  render(<MemoryRouter><VaultRuntimePage /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: /retry availability check/i }))
+  await screen.findByRole('button', { name: /prepare private Vault/i })
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher.mock.calls.every(([path, options]) => path === root + '/availability' && options.method === 'GET')).toBe(true)
+})

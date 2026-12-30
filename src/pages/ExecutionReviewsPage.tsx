@@ -1,6 +1,4 @@
 import {
-  AlertTriangle,
-  CheckCircle2,
   ClipboardList,
   Download,
   FileSearch,
@@ -9,7 +7,6 @@ import {
   LoaderCircle,
   Plus,
   ShieldCheck,
-  XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
@@ -19,7 +16,6 @@ import { apiFetch } from '../lib/api'
 import { formatDate } from '../lib/format'
 import type {
   ExecutionReviewCreateResponse,
-  ExecutionReviewDecisionResponse,
   ExecutionReviewDetailResponse,
   ExecutionReviewExportResponse,
   ExecutionReviewListResponse,
@@ -27,8 +23,6 @@ import type {
 } from '../types/api'
 
 type StatusFilter = 'open' | 'ready' | 'closed' | 'all'
-
-const DECISIONS = ['approved', 'needs_changes', 'rejected', 'archived'] as const
 
 function riskTone(risk: string | null): string {
   const value = (risk || '').toLowerCase()
@@ -40,7 +34,7 @@ function riskTone(risk: string | null): string {
 export function ExecutionReviewsPage() {
   const [filter, setFilter] = useState<StatusFilter>('open')
   const [items, setItems] = useState<ExecutionReviewSummary[]>([])
-  const [counts, setCounts] = useState({ open: 0, ready: 0, closed: 0, total: 0 })
+  const [counts, setCounts] = useState<{ open: number; ready: number; closed: number; total: number } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -56,8 +50,6 @@ export function ExecutionReviewsPage() {
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
-  const [decisionNote, setDecisionNote] = useState('')
-  const [deciding, setDeciding] = useState<string | null>(null)
 
   const [auditTrail, setAuditTrail] = useState<Record<string, unknown> | null>(null)
   const [evidencePack, setEvidencePack] = useState<Record<string, unknown> | null>(null)
@@ -65,12 +57,14 @@ export function ExecutionReviewsPage() {
 
   const loadList = useCallback(async (status: StatusFilter) => {
     setLoading(true)
+    setCounts(null)
+    setSafetyNote(null)
     setError(null)
     try {
       const query = status === 'all' ? '' : `?status=${status}`
       const response = await apiFetch<ExecutionReviewListResponse>(`/v1/execution-reviews${query}`)
       if (!response.ok) {
-        setError('Execution review storage is not enabled on this deployment (D1 disabled).')
+        setError('Execution review storage could not be verified.')
         setItems([])
         return
       }
@@ -150,31 +144,6 @@ export function ExecutionReviewsPage() {
       setError(caught instanceof Error ? caught.message : 'Execution review could not be created.')
     } finally {
       setCreating(false)
-    }
-  }
-
-  async function submitDecision(decision: string) {
-    if (!selectedId) return
-    setDeciding(decision)
-    setError(null)
-    setNotice(null)
-    try {
-      const response = await apiFetch<ExecutionReviewDecisionResponse>(
-        `/v1/execution-reviews/${encodeURIComponent(selectedId)}/decision`,
-        { method: 'POST', body: JSON.stringify({ decision, note: decisionNote.trim() || null }) },
-      )
-      if (!response.ok) {
-        setError(response.error_code === 'invalid_decision' ? `Invalid decision. Allowed: ${response.allowed_decisions?.join(', ')}` : 'Decision could not be recorded.')
-        return
-      }
-      setNotice(`Recorded "${decision.replace(/_/g, ' ')}" for ${selectedId}.`)
-      setDecisionNote('')
-      setDetail(response.review)
-      await loadList(filter)
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Decision could not be recorded.')
-    } finally {
-      setDeciding(null)
     }
   }
 
@@ -312,10 +281,10 @@ export function ExecutionReviewsPage() {
                   }`}
                 >
                   {option}
-                  {option === 'open' && ` (${counts.open})`}
-                  {option === 'ready' && ` (${counts.ready})`}
-                  {option === 'closed' && ` (${counts.closed})`}
-                  {option === 'all' && ` (${counts.total})`}
+                  {option === 'open' && ` (${counts?.open ?? '—'})`}
+                  {option === 'ready' && ` (${counts?.ready ?? '—'})`}
+                  {option === 'closed' && ` (${counts?.closed ?? '—'})`}
+                  {option === 'all' && ` (${counts?.total ?? '—'})`}
                 </button>
               ))}
             </div>
@@ -386,52 +355,17 @@ export function ExecutionReviewsPage() {
                   )}
                   <div className="mt-3 flex flex-wrap gap-1.5 text-xs text-slate-400">
                     <span className="rounded-full border border-white/10 px-2 py-0.5">
-                      {detail.can_execute_now ? 'Can execute now' : 'Cannot execute yet'}
+                      {detail.can_execute_now === true ? 'Can execute now' : detail.can_execute_now === false ? 'Cannot execute yet' : 'Execution readiness unknown'}
                     </span>
                     <span className="rounded-full border border-white/10 px-2 py-0.5">
-                      Adapter execution {detail.adapter_execution_enabled ? 'enabled' : 'disabled'}
+                      Adapter execution {detail.adapter_execution_enabled === true ? 'enabled' : detail.adapter_execution_enabled === false ? 'disabled' : 'unverified'}
                     </span>
                   </div>
 
-                  <div className="mt-4 border-t border-white/8 pt-3">
-                    <p className="mb-2 text-xs text-slate-300">Review decisions require the trusted operator channel. This dashboard displays evidence only.</p>
-                    <textarea
-                      value={decisionNote}
-                      onChange={(event) => setDecisionNote(event.target.value)}
-                      placeholder="Note (optional)"
-                      aria-label="Review decision note"
-                      rows={2}
-                      className="w-full resize-none rounded-lg border border-white/8 bg-hive-surface px-3 py-2 text-xs text-slate-100 outline-none placeholder:text-slate-500"
-                    />
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {DECISIONS.map((decision) => (
-                        <button
-                          key={decision}
-                          type="button"
-                          onClick={() => void submitDecision(decision)}
-                          disabled
-                          title="Review decisions require the trusted operator channel."
-                          className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs capitalize disabled:opacity-50 ${
-                            decision === 'approved'
-                              ? 'border-emerald-300/20 bg-emerald-300/8 text-emerald-200'
-                              : decision === 'rejected'
-                                ? 'border-rose-300/20 bg-rose-300/8 text-rose-200'
-                                : 'border-white/8 bg-white/[0.04] text-slate-300'
-                          }`}
-                        >
-                          {deciding === decision ? (
-                            <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                          ) : decision === 'approved' ? (
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                          ) : decision === 'rejected' ? (
-                            <XCircle className="h-3.5 w-3.5" />
-                          ) : (
-                            <AlertTriangle className="h-3.5 w-3.5" />
-                          )}
-                          {decision.replace(/_/g, ' ')}
-                        </button>
-                      ))}
-                    </div>
+                  <div className="mt-4 border-t border-white/8 pt-3 text-xs leading-5 text-slate-300">
+                    <p className="font-medium text-slate-200">Decision evidence only</p>
+                    <p>Review decisions require the trusted operator channel. Use the plan reference above and inspect its audit trail or evidence pack below.
+                      HIVE-UI does not submit execution decisions.</p>
                   </div>
                 </article>
 

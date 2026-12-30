@@ -4,7 +4,7 @@ import { LockKeyhole, LoaderCircle, ShieldCheck } from 'lucide-react'
 import { StatusBadge } from '../components/StatusBadge'
 
 const base = '/api/v1/vault-runtime'
-type Availability = 'off' | 'available' | 'owner_required' | 'reauth'
+type Availability = 'off' | 'available' | 'owner_required' | 'reauth' | 'unavailable'
 type WakeState = 'starting' | 'ready' | 'blocked' | 'unknown'
 type Wake = { state: WakeState; requestId: string; observedAt: string | null; reason: string }
 const idPattern = /^[0-9a-f]{32}$/
@@ -36,6 +36,7 @@ function sleep(signal: AbortSignal, ms: number): Promise<void> {
 
 export function VaultRuntimePage() {
   const [availability, setAvailability] = useState<Availability | null>(null)
+  const [availabilityAttempt, setAvailabilityAttempt] = useState(0)
   const [state, setState] = useState<WakeState | 'idle'>('idle')
   const [busy, setBusy] = useState(false)
   const [reviewAttempt, setReviewAttempt] = useState<string | null>(null)
@@ -46,12 +47,13 @@ export function VaultRuntimePage() {
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => {
     const controller = new AbortController()
-    request('/availability', controller.signal).then(({ data }) => {
-      if (['off', 'available', 'owner_required', 'reauth'].includes(data?.state)) setAvailability(data.state)
-      else setAvailability('off')
-    }).catch(() => { if (!controller.signal.aborted) setAvailability('off') })
+    request('/availability', controller.signal).then(({ status, data }) => {
+      if (controller.signal.aborted) return
+      if (status === 200 && data?.ok === true && ['off', 'available', 'owner_required', 'reauth'].includes(data.state)) setAvailability(data.state)
+      else setAvailability('unavailable')
+    }).catch(() => { if (!controller.signal.aborted) setAvailability('unavailable') })
     return () => { controller.abort(); active.current?.abort(); clearTimeout(expiry.current) }
-  }, [])
+  }, [availabilityAttempt])
 
   async function prepare() {
     if (active.current || availability !== 'available' || reviewRequired.current || waitingForWindow) return
@@ -163,7 +165,9 @@ export function VaultRuntimePage() {
               <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">On-demand encrypted storage and owner-controlled release.
                 Prepare both private services before using an existing Vault invitation or exact file approval.</p>
             </div>
-            <StatusBadge status={state === 'idle' ? 'unknown' : state} label={state === 'idle' ? 'Not prepared' : undefined} variant="readiness" />
+            <StatusBadge status={state !== 'idle' ? state : availability === 'off' ? 'disabled'
+              : availability === 'unavailable' ? 'unavailable' : availability === null ? 'checking' : 'unknown'}
+              label={state === 'idle' && availability === 'available' ? 'Not prepared' : undefined} variant="readiness" />
           </div>
         </section>
         <section className="rounded-hive-lg border border-hive-border bg-hive-surface p-5">
@@ -173,10 +177,16 @@ export function VaultRuntimePage() {
               <h3 className="text-sm font-semibold text-hive-text">Secure runtime preparation</h3>
               <p role="status" aria-live="polite" className="mt-2 text-sm leading-6 text-hive-muted">
                 {availability === null ? 'Checking availability.' : availability === 'off' ? 'Vault wake is not enabled.'
+                  : availability === 'unavailable' ? 'Vault availability could not be verified. No wake request has been sent.'
                   : availability === 'reauth' ? 'Sign out and back into HIVE to renew the private session.'
                     : availability === 'owner_required' ? 'Connect the enrolled owner account before requesting Vault preparation.' : detail}
               </p>
               {reviewAttempt && <p className="mt-2 break-all text-xs leading-5 text-hive-muted">Original attempt reference: <code>{reviewAttempt}</code></p>}
+              {availability === 'unavailable' && <button
+                type="button" className="mt-3 inline-flex min-h-11 items-center rounded-hive-md border border-hive-border px-3 text-sm text-cyan-200"
+                onClick={() => { setAvailability(null); setAvailabilityAttempt(value => value + 1) }}>
+                Retry availability check
+              </button>}
               {availability === 'owner_required' && <Link to="/github-approvals" className="mt-3 inline-block text-sm text-cyan-200 underline">Connect GitHub owner</Link>}
               {availability === 'available' && <button
                 className="mt-4 flex items-center gap-2 rounded-hive-md border border-cyan-300/20 bg-cyan-300/8 px-4 py-2 text-sm text-cyan-100 disabled:opacity-50"

@@ -1,6 +1,6 @@
 # HIVE-UI controlled live-test readiness evidence
 
-Updated: 2026-10-10 UTC. Repository: Jonathan-Harris1975/HIVE-UI. This ledger is deliberately conservative: no live-provider or CI success is inferred from source inspection.
+Historical record: 2026-10-10 UTC. The evidence below describes those releases, not the current deployment. For current readiness, use exact deployed SHA evidence and authenticated integration results. A configured feature, a skipped integration job and an unavailable readiness read are not proof of operational readiness. Repository: Jonathan-Harris1975/HIVE-UI. This ledger is deliberately conservative: no live-provider or CI success is inferred from source inspection.
 
 | Area | Requirement | Status | Implementation / evidence | Reproduce | Remaining dependency / owner |
 | --- | --- | --- | --- | --- | --- |
