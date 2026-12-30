@@ -9,6 +9,10 @@ export const GOVERNED_REPOSITORIES: readonly string[] = [
   'Website',
 ]
 
+// Inventory visibility is intentionally not write, repair or indexing authority.
+export const OBSERVATION_ONLY_REPOSITORIES: readonly string[] = ['SAGE']
+export const VISIBLE_REPOSITORIES: readonly string[] = [...GOVERNED_REPOSITORIES, ...OBSERVATION_ONLY_REPOSITORIES]
+
 export const MEMORY_REPOSITORIES: readonly string[] = [...GOVERNED_REPOSITORIES, 'Shared']
 
 export function healthyServiceCount(repositories: readonly { status: string }[]): number {

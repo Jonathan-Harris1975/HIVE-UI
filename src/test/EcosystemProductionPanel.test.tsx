@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router'
+import { RepositoriesPage } from '../pages/RepositoriesPage'
 import { EcosystemProductionPanel, ScheduledWorkPanel } from '../components/EcosystemProductionPanel'
 import { apiFetch } from '../lib/api'
 import { GOVERNED_REPOSITORIES, healthyServiceCount, healthEvidenceFresh } from '../lib/repositories'
@@ -31,7 +33,7 @@ it('filters repository cards to the attention items', async () => {
   const section = screen.getByLabelText('Ecosystem production readiness')
   expect(within(section).getByRole('heading', { name: 'HIVE-UI' })).toBeInTheDocument()
   expect(within(section).queryByRole('heading', { name: 'HIVE' })).not.toBeInTheDocument()
-  expect(within(section).getByText('Showing 1 of 8 repositories')).toBeInTheDocument()
+  expect(within(section).getByText('Showing 1 of 9 repositories')).toBeInTheDocument()
 })
 
 it('shows production gates for all eight repositories independently of snapshots', async () => {
@@ -39,7 +41,7 @@ it('shows production gates for all eight repositories independently of snapshots
   render(<EcosystemProductionPanel />)
   await screen.findByText('Release decision: Allowed')
   fireEvent.click(screen.getByText('8 repositories with current evidence'))
-  expect(screen.getAllByRole('article')).toHaveLength(8)
+  expect(screen.getAllByRole('article')).toHaveLength(9)
   expect(request).toHaveBeenCalledWith('/v1/system/production-manager', expect.anything())
 })
 
@@ -237,6 +239,95 @@ it('finds unverified per-repository gates even when the aggregate is current', a
   await screen.findByText('Release decision: Allowed')
   fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'unknown' } })
   expect(screen.getByRole('heading', { name: /^AIMS$/ })).toBeVisible()
-  expect(screen.getByText('Showing 1 of 8 repositories')).toBeInTheDocument()
+  expect(screen.getByText('Showing 2 of 9 repositories')).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'HIVE' })).not.toBeInTheDocument()
+})
+
+
+it('shows ninth SAGE observation without changing governed eight health, release or snapshot scope', async () => {
+  const renderDetails = vi.fn((id: string) => <span>Snapshot {id}</span>)
+  request.mockResolvedValue(report())
+  render(<EcosystemProductionPanel renderRepositoryDetails={renderDetails} />)
+  await screen.findByText('Release decision: Allowed')
+  expect(screen.getByText('Runtime health: 8/8 healthy')).toBeInTheDocument()
+  expect(screen.getByText('Showing 9 of 9 repositories')).toBeInTheDocument()
+  const sage = screen.getByRole('article', { name: 'SAGE observation-only repository' })
+  expect(sage).toBeVisible()
+  expect(within(sage).getByText('Observation unavailable')).toBeVisible()
+  expect(within(sage).getByText(/No scoped CI receipt/)).toBeVisible()
+  expect(within(sage).queryByText('Ready')).not.toBeInTheDocument()
+  expect(within(sage).queryByRole('button')).not.toBeInTheDocument()
+  expect(renderDetails).not.toHaveBeenCalledWith('SAGE')
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(request).toHaveBeenCalledWith('/v1/system/production-manager', expect.anything())
+})
+
+it('finds observation-only SAGE in All and Unknown but never Ready or governed attention', async () => {
+  request.mockResolvedValue(report())
+  render(<EcosystemProductionPanel initialQuery="sage" />)
+  await screen.findByText('Release decision: Allowed')
+  const sage = () => screen.queryByRole('article', { name: 'SAGE observation-only repository' })
+  expect(sage()).toBeVisible()
+  expect(screen.getByText('Showing 1 of 9 repositories')).toBeVisible()
+  for (const status of ['ready', 'attention']) {
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: status } })
+    expect(sage()).not.toBeInTheDocument()
+    expect(screen.getByText('Showing 0 of 9 repositories')).toBeVisible()
+  }
+  fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'unknown' } })
+  expect(sage()).toBeVisible()
+  expect(screen.getByText('Showing 1 of 9 repositories')).toBeVisible()
+})
+
+it('never promotes SAGE from an unexpected green row in the governed response', async () => {
+  const value = report()
+  value.repositories.push({ ...value.repositories[0], repository_id: 'SAGE' })
+  request.mockResolvedValue(value)
+  render(<EcosystemProductionPanel />)
+  await screen.findByText(/Evidence is stale or incomplete/)
+  const sage = screen.getByRole('article', { name: 'SAGE observation-only repository' })
+  expect(within(sage).getByText('Observation unavailable')).toBeVisible()
+  expect(within(sage).queryByText('Ready')).not.toBeInTheDocument()
+  expect(screen.getByText('Release decision: Not verified')).toBeInTheDocument()
+  expect(screen.queryByText('Runtime health: 9/9 healthy')).not.toBeInTheDocument()
+})
+
+it('keeps SAGE visible and neutral when the governed response is unavailable', async () => {
+  request.mockRejectedValue(new Error('Evidence unavailable'))
+  render(<EcosystemProductionPanel />)
+  await screen.findByRole('alert')
+  expect(screen.getByRole('article', { name: 'SAGE observation-only repository' })).toBeVisible()
+  expect(screen.getByText('Observation unavailable')).toBeVisible()
+  expect(screen.getByText('Release decision: Not verified')).toBeInTheDocument()
+})
+
+it('keeps SAGE outside governed write and memory inventories', async () => {
+  const { MEMORY_REPOSITORIES, VISIBLE_REPOSITORIES, OBSERVATION_ONLY_REPOSITORIES } = await import('../lib/repositories')
+  expect(GOVERNED_REPOSITORIES).toHaveLength(8)
+  expect(GOVERNED_REPOSITORIES).not.toContain('SAGE')
+  expect(MEMORY_REPOSITORIES).not.toContain('SAGE')
+  expect(OBSERVATION_ONLY_REPOSITORIES).toEqual(['SAGE'])
+  expect(VISIBLE_REPOSITORIES).toEqual([...GOVERNED_REPOSITORIES, 'SAGE'])
+})
+
+
+it('keeps unexpectedly supplied SAGE snapshots out of governed metrics on the actual repository page', async () => {
+  const repositories = [...GOVERNED_REPOSITORIES, 'SAGE'].map(repository_id => ({
+    repository_id, file_count: repository_id === 'SAGE' ? 999 : 1,
+    total_bytes: repository_id === 'SAGE' ? 999_999 : 1,
+    snapshot_current: true, freshness: { snapshot: 'current', memory: 'current', intelligence: 'current' },
+  }))
+  request.mockImplementation(async (path) => {
+    if (path === '/v1/repositories') return { repositories }
+    if (path === '/v1/system/production-manager') return report()
+    if (path === '/v1/repositories/refresh-config') return null
+    return { ok: true, repositories: [] }
+  })
+  render(<MemoryRouter><RepositoriesPage /></MemoryRouter>)
+  await screen.findByText('Release decision: Allowed')
+  await waitFor(() => expect(within(screen.getByText('Governed snapshots').parentElement!).getByText('8/8')).toBeVisible())
+  expect(within(screen.getByText('Governed current').parentElement!).getByText('8/8')).toBeVisible()
+  expect(within(screen.getByText('Indexed files').parentElement!).getByText('8')).toBeVisible()
+  expect(screen.getByRole('article', { name: 'SAGE observation-only repository' })).toBeVisible()
+  expect(request.mock.calls.every(([path, init]) => !/sage/i.test(path) && (!init?.method || init.method === 'GET'))).toBe(true)
 })

@@ -71,3 +71,17 @@ it('polls visible tabs without overlapping requests and removes stale observatio
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: original })
   }
 })
+
+it('excludes unexpected SAGE PR data without broadening the governed PR report', async () => {
+  const source = result()
+  source.repositories.push({
+    ...source.repositories[4], repository_id: 'SAGE', repository: 'Jonathan-Harris1975/SAGE',
+    pull_requests: [{ ...source.repositories[4].pull_requests[0], title: 'Unexpected private receipt' }],
+  })
+  send.mockResolvedValue(source)
+  render(<RepositoryGitHubStatus initialRepository="SAGE" />)
+  await screen.findByText('8/8 repositories currently observed.')
+  expect(screen.queryByText(/Unexpected private receipt/)).not.toBeInTheDocument()
+  expect(screen.queryByText('SAGE · Observed')).not.toBeInTheDocument()
+  expect(send.mock.calls.map(([route]) => route)).toEqual(['/v1/system/github-repository-status'])
+})

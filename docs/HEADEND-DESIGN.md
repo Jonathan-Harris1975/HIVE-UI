@@ -14,3 +14,19 @@ HIVE and AIMS are one professional operator headend: Gen X practicality, modern 
 - Clear focus, keyboard access, reduced-motion support, quiet loading and empty states, explicit actionable errors. Keep current work and critical status visible.
 - Compact contextual navigation and shared shell; long labels wrap or scroll without hiding actions. Test at 320, 360, 768 and 1440 CSS pixels, portrait/landscape and keyboard navigation.
 - Treat this shared contract as the baseline for future changes. Maintain repository-specific implementation notes and visual/interaction regression checks; verify exact deployed releases. Never change production routing, security, approval, privacy or data semantics for visual polish.
+
+## Repository inventory versus governance
+
+The repository overview lists nine identities: the eight existing governed
+repositories and SAGE as an observation-only ninth. SAGE is visible in All
+and Unknown, searchable by name, and never grouped as Ready or as a governed
+operational exception without scoped evidence. The UI has no approved SAGE
+CI receipt or verified deployment-provenance route, so its state is explicitly
+unavailable, not green, failed, disabled or measured zero. The existing
+governed report must still contain exactly the eight known identities.
+
+No snapshot, memory, intelligence, repair, approval, PR-fetch or deployment
+scope is expanded by inventory visibility. A future SAGE observation must use
+independently authenticated, exact same-repository redacted CI and deployment
+provenance via a separately reviewed read-only contract; do not accept an
+unexpected SAGE row from the governed production or GitHub report.

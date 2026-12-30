@@ -123,18 +123,22 @@ export function RepositoriesPage() {
     () => new Map(state.repositories.map((repo) => [repo.repository_id, repo])),
     [state.repositories],
   )
-  const registeredCount = state.repositories.length
-  const fullyCurrentCount = useMemo(
-    () => state.repositories.filter((repo) => repositoryReadiness(repo) === 'ready').length,
+  const governedSummaries = useMemo(
+    () => state.repositories.filter(repo => GOVERNED_REPOSITORIES.includes(repo.repository_id)),
     [state.repositories],
+  )
+  const registeredCount = governedSummaries.length
+  const fullyCurrentCount = useMemo(
+    () => governedSummaries.filter((repo) => repositoryReadiness(repo) === 'ready').length,
+    [governedSummaries],
   )
   const totalFiles = useMemo(
-    () => state.repositories.reduce((sum, repo) => sum + repo.file_count, 0),
-    [state.repositories],
+    () => governedSummaries.reduce((sum, repo) => sum + repo.file_count, 0),
+    [governedSummaries],
   )
   const totalBytes = useMemo(
-    () => state.repositories.reduce((sum, repo) => sum + repo.total_bytes, 0),
-    [state.repositories],
+    () => governedSummaries.reduce((sum, repo) => sum + repo.total_bytes, 0),
+    [governedSummaries],
   )
 
   return (
@@ -146,6 +150,7 @@ export function RepositoriesPage() {
               <h2 className="hive-page-title">Repository overview</h2>
               <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
                 Current repository release evidence, governed snapshots, Repository Memory and Intelligence.
+                SAGE is observation-only, outside the governed snapshot metrics.
                 Refresh, QA, Council, repair and deployment work is owned by backend automation and repository CI.
               </p>
             </div>
@@ -162,11 +167,11 @@ export function RepositoriesPage() {
 
           <div className="hive-console-metrics mt-3">
             <div className="min-w-0">
-              <p className="text-xs font-medium text-hive-muted">Registered</p>
+              <p className="text-xs font-medium text-hive-muted">Governed snapshots</p>
               <p className="mt-1 break-words text-lg font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${registeredCount}/${GOVERNED_REPOSITORIES.length}`}</p>
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium text-hive-muted">Fully current</p>
+              <p className="text-xs font-medium text-hive-muted">Governed current</p>
               <p className="mt-1 break-words text-lg font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${fullyCurrentCount}/${GOVERNED_REPOSITORIES.length}`}</p>
             </div>
             <div className="min-w-0">

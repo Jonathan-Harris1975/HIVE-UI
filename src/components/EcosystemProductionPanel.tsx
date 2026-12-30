@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { LoaderCircle, RefreshCcw } from 'lucide-react'
 import { apiFetch } from '../lib/api'
 import { formatDate } from '../lib/format'
-import { GOVERNED_REPOSITORIES } from '../lib/repositories'
+import { GOVERNED_REPOSITORIES, OBSERVATION_ONLY_REPOSITORIES, VISIBLE_REPOSITORIES } from '../lib/repositories'
 import { SignalLamp, StatusBadge } from './StatusBadge'
 import type { OpsEventItem, OpsEventsResponse, RepoHealthItem } from '../types/api'
 
@@ -154,8 +154,9 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNe
   const complete = report?.repositories.length === GOVERNED_REPOSITORIES.length
     && GOVERNED_REPOSITORIES.every((id) => byId.has(id))
   const current = Boolean(report && complete && !stale)
-  const incomplete = report?.repositories.filter((item) => item.gate_evidence?.additional_workflows_complete !== true).length || 0
-  const warnings = report?.repositories.reduce((total, item) => total + (item.gate_evidence?.additional_workflow_failures?.length || 0), 0) || 0
+  const governedEvidence = report?.repositories.filter((item) => GOVERNED_REPOSITORIES.includes(item.repository_id)) || []
+  const incomplete = governedEvidence.filter((item) => item.gate_evidence?.additional_workflows_complete !== true).length
+  const warnings = governedEvidence.reduce((total, item) => total + (item.gate_evidence?.additional_workflow_failures?.length || 0), 0)
   const runtimeHealthy = current ? report!.repositories.filter((item) => item.runtime_state === 'GREEN').length : null
   const attentionRank = (id: string) => {
     const item = byId.get(id)
@@ -175,19 +176,42 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNe
       || gateTone(Object.values(item.gate_evidence?.required_workflows || {})) === 'unknown'
       || !item.gate_evidence?.deployment || gateTone([item.gate_evidence.deployment]) === 'unknown'
   }
-  const repositoryIds = GOVERNED_REPOSITORIES.filter((id) => {
+  const isObservationOnly = (id: string) => OBSERVATION_ONLY_REPOSITORIES.includes(id)
+  const repositoryIds = VISIBLE_REPOSITORIES.filter((id) => {
     const textMatches = id.toLowerCase().includes(query.trim().toLowerCase())
+    if (isObservationOnly(id)) return textMatches && (filter === 'all' || filter === 'unknown')
     const rank = attentionRank(id)
     const statusMatches = filter === 'all' || (filter === 'unknown' && hasUnknownEvidence(id))
       || (filter === 'attention' && current && rank < 2) || (filter === 'ready' && current && rank === 2)
     return textMatches && statusMatches
-  }).sort((left, right) => sortBy === 'name' ? left.localeCompare(right) : attentionRank(left) - attentionRank(right) || left.localeCompare(right))
+  }).sort((left, right) => sortBy === 'name' ? left.localeCompare(right) : (isObservationOnly(left) ? 1 : attentionRank(left))
+    - (isObservationOnly(right) ? 1 : attentionRank(right)) || left.localeCompare(right))
   // Explicit search/filter/sort shows every matching result. Only the default
   // attention-first overview condenses currently verified healthy repositories.
   const groupReady = current && filter === 'all' && sortBy === 'attention' && !query.trim()
-  const readyIds = groupReady ? repositoryIds.filter(id => attentionRank(id) === 2) : []
-  const visibleIds = groupReady ? repositoryIds.filter(id => attentionRank(id) < 2) : repositoryIds
+  const readyIds = groupReady ? repositoryIds.filter(id => !isObservationOnly(id) && attentionRank(id) === 2) : []
+  const observationIds = groupReady ? repositoryIds.filter(isObservationOnly) : []
+  const visibleIds = groupReady ? repositoryIds.filter(id => !isObservationOnly(id) && attentionRank(id) < 2) : repositoryIds
   function renderCard(id: string) {
+    // No approved private SAGE CI receipt or deployment-provenance route is
+    // available to this UI. Never look up SAGE in the governed report.
+    if (isObservationOnly(id)) return (
+      <article key={id} aria-label={id + ' observation-only repository'} className="hive-repository-card min-w-0 border bg-hive-surface p-3 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-semibold text-white">{id}</h4>
+          <StatusBadge status="unavailable" label="Observation unavailable" compact />
+        </div>
+        <div className="hive-gate-grid" aria-label={id + ' evidence summary'}>
+          {['Runtime', 'CI', 'Deploy'].map(label => (
+            <div key={label}><span>{label}</span><StatusBadge status="unavailable" label={label + ' evidence: unavailable'} /></div>
+          ))}
+        </div>
+        <p className="mt-2 font-medium text-slate-300">Observation only</p>
+        <p className="mt-1 leading-5">No scoped CI receipt or verified deployment provenance is available to this console.
+          Runtime and release status are not inferred.</p>
+        <p className="mt-2 leading-5">Excluded from the eight governed release, repair and snapshot/index scopes.</p>
+      </article>
+    )
     const item = byId.get(id)
     const gates = item?.gate_evidence
     const presentation = releasePresentation(item)
@@ -253,7 +277,8 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNe
         <div>
           <h3 className="text-sm font-semibold text-white">Production readiness and governed repositories</h3>
           <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">
-            One view of runtime, release evidence and governed snapshots for all eight repositories.
+            Eight governed repositories and one observation-only repository (SAGE).
+            Runtime, release and snapshot readiness below apply to the governed eight only.
             A current snapshot describes indexed code; it does not certify production delivery.
           </p>
         </div>
@@ -325,12 +350,18 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNe
             <option value="attention">Attention first</option><option value="name">Name</option>
           </select>
         </label>
-        <p role="status" aria-live="polite" className="text-xs text-slate-500 col-span-full">Showing {repositoryIds.length} of {GOVERNED_REPOSITORIES.length} repositories</p>
+        <p role="status" aria-live="polite" className="text-xs text-slate-500 col-span-full">Showing {repositoryIds.length} of {VISIBLE_REPOSITORIES.length} repositories</p>
       </div>
       {visibleIds.length > 0 && (
         <div className="hive-console-grid mt-3" role="group" aria-label={groupReady ? 'Repositories needing attention' : 'Matching repositories'}>
           {groupReady && <h4 className="col-span-full text-sm font-semibold text-white">Needs attention</h4>}
           {visibleIds.map(renderCard)}
+        </div>
+      )}
+      {observationIds.length > 0 && (
+        <div role="group" aria-label="Observation-only repositories" className="hive-console-grid mt-3">
+          <h4 className="col-span-full text-sm font-semibold text-white">Observation only</h4>
+          {observationIds.map(renderCard)}
         </div>
       )}
       {groupReady && readyIds.length > 0 && (
@@ -343,7 +374,7 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNe
         </details>
       )}
       {groupReady && !visibleIds.length && readyIds.length > 0 && (
-        <p className="mt-2 text-xs text-hive-muted">No exceptions in the reported current evidence.</p>
+        <p className="mt-2 text-xs text-hive-muted">No exceptions in the reported current evidence for the eight governed repositories.</p>
       )}
       {!repositoryIds.length && (
         <p className="mt-3 rounded-hive border border-white/8 bg-hive-surface p-3 text-sm text-slate-400">

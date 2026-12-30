@@ -106,7 +106,8 @@ export function RepositoryGitHubStatus({ initialRepository = '' }: { initialRepo
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 id="live-github-status-title" className="text-sm font-semibold text-white">Live GitHub pull requests</h3>
-          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Recent PRs from GitHub, including ordinary and dependency PRs. This is a sample, not an open-PR total or a release verdict.</p>
+          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-400">Recent PRs from GitHub for the eight governed repositories, including ordinary and dependency PRs.
+            SAGE has no scoped PR receipt in this view. This is a sample, not an open-PR total or a release verdict.</p>
         </div>
         <button type="button" onClick={() => void refresh()} disabled={loading} className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-200 disabled:opacity-50">
           Refresh GitHub status
