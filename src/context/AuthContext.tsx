@@ -27,7 +27,7 @@ interface AuthContextValue {
   error: string | null
   login: (accessKey: string) => Promise<void>
   logout: () => void
-  refreshHealth: () => Promise<void>
+  refreshHealth: () => Promise<HealthResponse>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -40,6 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [idleTimeoutSeconds, setIdleTimeoutSeconds] = useState(DEFAULT_IDLE_TIMEOUT_SECONDS)
+  const healthRequest = useRef<Promise<HealthResponse> | null>(null)
   const idleTimerRef = useRef<number | null>(null)
   const lastServerActivityRef = useRef(0)
   const logoutRef = useRef<() => void>(() => {})
@@ -54,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearLocalAuthState = useCallback(() => {
     clearIdleTimer()
     clearDevSession()
+    healthRequest.current = null
     setHealth(null)
     setError(null)
     setStatus('signed-out')
@@ -80,10 +82,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }, Math.max(300, timeoutSeconds) * 1000)
   }, [clearIdleTimer, idleTimeoutSeconds])
 
-  const refreshHealth = useCallback(async () => {
-    const result = await apiFetch<HealthResponse>('/health', { signal: AbortSignal.timeout(20_000) })
-    setHealth(result)
-    setError(null)
+  // Session restoration and a newly mounted Operations page can overlap.
+  // Share the actual in-flight read, not a cached success from a prior snapshot.
+  const refreshHealth = useCallback((): Promise<HealthResponse> => {
+    if (healthRequest.current) return healthRequest.current
+    const request: Promise<HealthResponse> = apiFetch<HealthResponse>('/health', { signal: AbortSignal.timeout(20_000) })
+      .then((result) => {
+        if (typeof result?.ok !== 'boolean') throw new Error('HIVE runtime health response is unverified.')
+        if (healthRequest.current === request) {
+          setHealth(result)
+          setError(null)
+        }
+        return result
+      })
+      .finally(() => {
+        if (healthRequest.current === request) healthRequest.current = null
+      })
+    healthRequest.current = request
+    return request
   }, [])
 
 
