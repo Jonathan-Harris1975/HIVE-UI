@@ -55,13 +55,105 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('Operations snapshot refresh', () => {
+  it('reserves private six-slot relay capacity and completes mandatory evidence before optional lanes', async () => {
+    let active = 0
+    let maximum = 0
+    const starts: string[] = []
+    fetchApi.mockImplementation(async (path) => {
+      starts.push(path)
+      active += 1
+      maximum = Math.max(maximum, active)
+      try {
+        // Four slots are reserved for other shell/session/service traffic.
+        if (active + 4 > 6) throw new Error('private relay slot unavailable')
+        await new Promise(resolve => setTimeout(resolve, 50))
+        return response(path)
+      } finally { active -= 1 }
+    })
+    await mount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(screen.getByTestId('ops-snapshot-time')).toBeInTheDocument()
+    expect(starts.slice(0, 2)).toEqual(['/health', '/v1/workflow-graphs/templates'])
+    expect(maximum).toBe(2)
+    expect(starts).toHaveLength(7)
+    expect(starts).not.toContain('/v1/db/purge-reset/targets')
+    expect(screen.getByText(/weekly-2026-W44/)).toBeInTheDocument()
+  })
+
+  it('does not start queued snapshot reads after leaving Operations during health restoration', async () => {
+    let completeHealth!: (value: unknown) => void
+    refreshHealth.mockReturnValue(new Promise(resolve => { completeHealth = resolve }))
+    const view = render(<MemoryRouter><OpsPage /></MemoryRouter>)
+    expect(refreshHealth).toHaveBeenCalledTimes(1)
+    view.unmount()
+    await act(async () => { completeHealth({ ok: true }) })
+    expect(fetchApi).not.toHaveBeenCalled()
+  })
+
+  it('does not start optional reads or certify a timestamp if mandatory evidence fails', async () => {
+    fetchApi.mockImplementation(async path => {
+      if (path === '/health') throw new Error('relay slot unavailable')
+      return response(path)
+    })
+    await mount()
+    expect(fetchApi.mock.calls.map(([path]) => path)).toEqual(['/health'])
+    expect(screen.queryByTestId('ops-snapshot-time')).not.toBeInTheDocument()
+    expect(screen.getByText(/Runtime health: relay slot unavailable/)).toBeInTheDocument()
+  })
+
+  it('keeps a verified snapshot truthful when an optional read is unavailable', async () => {
+    fetchApi.mockImplementation(async path => {
+      if (path.includes('/lifecycle-reviews')) throw new Error('relay slot unavailable')
+      return response(path)
+    })
+    await mount()
+    expect(screen.getByTestId('ops-snapshot-time')).toBeInTheDocument()
+    expect(screen.getAllByText(/current human-review verification could not be loaded/i).length).toBeGreaterThan(0)
+    expect(screen.getByText(/weekly-2026-W44/)).toBeInTheDocument()
+  })
+
+  it('bounds optional read waves to the overall deadline without launching a late history request', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      const controller = new AbortController()
+      setTimeout(() => controller.abort(new DOMException('fixture timeout', 'TimeoutError')), ms)
+      return controller.signal
+    })
+    try {
+      fetchApi.mockImplementation(async (path, init) => {
+        if (path === '/health' || path.includes('/templates')) return response(path)
+        return new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('fixture timeout')), { once: true })
+        })
+      })
+      await mount()
+      await act(async () => { await vi.advanceTimersByTimeAsync(28_100) })
+      expect(screen.getByTestId('ops-snapshot-time')).toBeInTheDocument()
+      expect(fetchApi.mock.calls.some(([path]) => path.includes('/lifecycle-reports/history'))).toBe(false)
+      expect(fetchApi.mock.calls).toHaveLength(6)
+      expect(screen.getAllByText(/operational alerts and current human-review verification could not be loaded/i).length).toBeGreaterThan(0)
+    } finally { timeout.mockRestore() }
+  })
+
+  it('only loads database targets on an explicit preview disclosure', async () => {
+    fetchApi.mockImplementation(async path => path.includes('/purge-reset/targets')
+      ? { ok: true, targets: [{ id: 'fixture-db', enabled: true, label: 'Fixture database' }] }
+      : response(path))
+    await mount()
+    expect(fetchApi.mock.calls.some(([path]) => path.includes('/purge-reset/targets'))).toBe(false)
+    const details = screen.getByText('Database preview', { exact: true }).closest('details')!
+    details.open = true
+    await act(async () => { fireEvent(details, new Event('toggle')) })
+    expect(fetchApi.mock.calls.some(([path]) => path.includes('/purge-reset/targets'))).toBe(true)
+    expect(screen.getByRole('combobox', { name: 'Database to preview' })).toHaveValue('fixture-db')
+  })
+
   it('does not expire a response received after the previous freshness clock tick', async () => {
     fetchApi.mockImplementation(async (path) => {
       await new Promise(resolve => setTimeout(resolve, 750))
       return response(path)
     })
     await mount()
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_500) })
     expect(screen.getByText(/weekly-2026-W44/)).toBeInTheDocument()
     expect(screen.queryByText(/Operational data is stale/)).not.toBeInTheDocument()
   })
