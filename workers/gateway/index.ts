@@ -1521,7 +1521,7 @@ export default {
           decryptGitHubOwnerToken(value ?? '', scoped, purpose),
       } : undefined
       const owner = candidateHandoffRequest(request, env)
-        ? await authorizedVaultCandidateSession(env, session, secret, vaultGrantReader(request, env, secret, session))
+        ? await authorizedVaultCandidateSession(env, session, vaultGrantReader(request, env, secret, session))
         : await authorizedVaultReadySession(request, env, session, secret, vaultGrantReader(request, env, secret, session))
       return vaultOwnerEntry(request, env, owner, continuation)
     }

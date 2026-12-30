@@ -225,8 +225,8 @@ export async function vaultRuntimeGateway(request: Request, env: VaultRuntimeEnv
 // Candidate bootstrap only. Its caller must select exactly the no-bearer
 // enrollment boundary; never mint a ready capability or demand Vault power.
 export async function authorizedVaultCandidateSession(env: VaultRuntimeEnv, session: SessionPayload | null,
-  secret: string, readGrant: GrantReader, now = Math.floor(Date.now() / 1000)): Promise<SessionPayload | null> {
-  if (secret.length < 24 || !fresh(session, now) || !valid(numericOwner, env.HIVE_VAULT_ENTRY_OWNER_ID)
+  readGrant: GrantReader, now = Math.floor(Date.now() / 1000)): Promise<SessionPayload | null> {
+  if (!fresh(session, now) || !valid(numericOwner, env.HIVE_VAULT_ENTRY_OWNER_ID)
     || typeof env.HIVE_GITHUB_OWNER_LOGIN !== 'string' || !/^[A-Za-z0-9-]{1,39}$/.test(env.HIVE_GITHUB_OWNER_LOGIN)) return null
   const grant = await readGrant().catch(() => null)
   if (!grant || !await ownerVerified(env, grant)) return null

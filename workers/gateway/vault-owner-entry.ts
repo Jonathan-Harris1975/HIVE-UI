@@ -66,8 +66,9 @@ export function candidateHandoffRequest(r: Request, env: VaultOwnerEntryEnv): bo
   const op = labels.get(u.pathname)
   return env.HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED === 'true' && config(env, 'candidate')
     && u.origin === env.HIVE_VAULT_ENTRY_ORIGIN && !u.search && !u.hash
-    && (op === 'candidate' ? normalNav(r) : !!op && ['options','register','confirm-candidate'].includes(op)
-      && freshClick(r,u.origin))
+    && (op === 'candidate'
+      ? normalNav(r)
+      : !!op && ['options','register','confirm-candidate'].includes(op) && freshClick(r, u.origin))
 }
 
 function active(s: CheckedGatewaySession | null, now: number): s is CheckedGatewaySession {
