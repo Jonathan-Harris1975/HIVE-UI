@@ -529,6 +529,18 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
   test('authenticated HIVE operations survive responsive layout and mobile keyboard navigation', async ({ page, baseURL }) => {
     test.setTimeout(300_000)
     const origin = new URL(baseURL!).origin
+    const opsReads: string[] = []
+    const recordOpsRead = (url: string, status: string) => {
+      const path = new URL(url).pathname
+      const known = [
+        '/api/health', '/api/v1/workflow-graphs/templates', '/api/v1/system/ops-events',
+        '/api/v1/system/lifecycle-reports/current', '/api/v1/system/lifecycle-reviews',
+        '/api/v1/system/lifecycle-reports/history', '/api/v1/system/repo-health',
+      ]
+      if (known.includes(path)) opsReads.push(`${path}: ${status}`)
+    }
+    page.on('response', response => recordOpsRead(response.url(), String(response.status())))
+    page.on('requestfailed', request => recordOpsRead(request.url(), 'network-failure'))
     try {
       await login(page, origin)
       await page.setViewportSize({ width: 390, height: 844 })
@@ -613,6 +625,9 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
       await expect(page.getByRole('region',{name:'Remote browser controls'})).toBeHidden()
       console.info('HIVE live Chat and private browser: shared navigation and visible bottom bar passed (no remote session started)')
       console.info('HIVE browser acceptance: responsive and keyboard checks passed (no private snapshot exported)')
+    } catch (error) {
+      console.info('Operations read outcomes: ' + opsReads.slice(-50).join('; '))
+      throw error
     } finally {
       await page.request.post(origin + '/api/auth/logout', { headers: { origin } }).catch(() => undefined)
     }

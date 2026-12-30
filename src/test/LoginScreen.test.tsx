@@ -19,11 +19,12 @@ function jsonResponse(body: unknown, init: { status?: number; headers?: Record<s
 }
 
 function Harness() {
-  const { status, error } = useAuth()
+  const { status, error, refreshHealth } = useAuth()
   return (
     <div>
       <p data-testid="status">{status}</p>
       {error && <p data-testid="auth-error">{error}</p>}
+      <button onClick={() => { void refreshHealth() }}>Refresh shared health</button>
       <LoginScreen />
     </div>
   )
@@ -53,6 +54,23 @@ describe('Login / session flow', () => {
 
     expect(await screen.findByRole('heading', { name: /enter hive/i })).toBeInTheDocument()
     expect(screen.getByPlaceholderText(/enter access key/i)).toBeInTheDocument()
+  })
+
+  it('shares the actual in-flight runtime health request during session restoration', async () => {
+    let completeHealth: (response: Response) => void = () => {}
+    const pending = new Promise<Response>(resolve => { completeHealth = resolve })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ ok: true, authenticated: true }))
+      .mockReturnValueOnce(pending)
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    render(<AuthProvider><Harness /></AuthProvider>)
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('signed-in'))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await user.click(screen.getByRole('button', { name: 'Refresh shared health' }))
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/health'))).toHaveLength(1)
+    completeHealth(jsonResponse({ ok: true }))
+    await waitFor(() => expect(screen.queryByTestId('auth-error')).not.toBeInTheDocument())
   })
 
   it('submits the access key and signs in on success', async () => {

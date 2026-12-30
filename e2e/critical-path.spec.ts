@@ -235,11 +235,23 @@ test.describe('HIVE-UI deployed gateway', () => {
   test.skip(!usingRealDeployment, 'Requires HIVE_UI_E2E_BASE_URL pointing at the deployed Worker.')
 
   test('spend evidence renders and Operations remains fresh', async ({ page, baseURL }) => {
-    test.setTimeout(300_000)
+    // Bounded cold login, three ordinary 60s refresh cycles, and final logout.
+    test.setTimeout(540_000)
     const accessKey = process.env.HIVE_UI_E2E_ACCESS_KEY?.trim() ?? ''
     expect(Boolean(accessKey)).toBe(true)
     const origin = new URL(baseURL!).origin
-    let clockInstalled = false
+    const opsReads: string[] = []
+    const recordOpsRead = (url: string, status: string) => {
+      const path = new URL(url).pathname
+      const known = [
+        '/api/health', '/api/v1/workflow-graphs/templates', '/api/v1/system/ops-events',
+        '/api/v1/system/lifecycle-reports/current', '/api/v1/system/lifecycle-reviews',
+        '/api/v1/system/lifecycle-reports/history', '/api/v1/system/repo-health',
+      ]
+      if (known.includes(path)) opsReads.push(`${path}: ${status}`)
+    }
+    page.on('response', response => recordOpsRead(response.url(), String(response.status())))
+    page.on('requestfailed', request => recordOpsRead(request.url(), 'network-failure'))
     try {
       await deployedLogin(page.request, origin, accessKey)
       const spend = await page.request.get('/api/v1/system/llm-spend', { timeout: 20_000 })
@@ -260,9 +272,8 @@ test.describe('HIVE-UI deployed gateway', () => {
       expect(repositoryReport.status()).toBe(200)
       expect(repositoryReport.headers()['content-type']?.includes('text/html')).toBe(true)
       console.info('Verified the restored weekly overview and authenticated repository HTML link')
-      // Install before navigation creates the application's polling timers.
-      await page.clock.install()
-      clockInstalled = true
+      // Real deployed evidence must use real wall time: advancing browser time
+      // would make server-signed review timestamps artificially stale.
       await page.goto('/llm-spend', { waitUntil: 'domcontentloaded' })
       await expect(page.getByText('Recorded USD spend', { exact: true })).toBeVisible({ timeout: 30_000 })
       await expect(page.getByText('Spend by model', { exact: true })).toBeVisible()
@@ -271,16 +282,18 @@ test.describe('HIVE-UI deployed gateway', () => {
       await expect(snapshotTime).toBeVisible({ timeout: 30_000 })
       for (let pass = 0; pass < 3; pass += 1) {
         const previousTime = await snapshotTime.getAttribute('datetime')
-        await page.clock.fastForward(61_000)
-        // A single API response can precede the remaining snapshot requests.
-        // Advance again only once the entire refresh has committed.
-        await expect(snapshotTime).not.toHaveAttribute('datetime', previousTime!, { timeout: 30_000 })
+        // Wait for each of three ordinary scheduled refreshes to commit the
+        // complete snapshot; the 60s interval and bounded 20s reads stay intact.
+        await expect(snapshotTime).not.toHaveAttribute('datetime', previousTime!, { timeout: 85_000 })
         await expect(snapshotTime).toBeVisible()
         await expect(page.getByText(/Operational data is stale/)).toHaveCount(0)
       }
       console.info('Verified visible spend page and three complete Operations refresh cycles')
+    } catch (error) {
+      // Only fixed endpoint names and HTTP status are emitted; no private payloads.
+      console.info('Operations read outcomes: ' + opsReads.slice(-50).join('; '))
+      throw error
     } finally {
-      if (clockInstalled) await page.clock.resume()
       await page.request.post('/api/auth/logout', { headers: { origin }, timeout: 10_000 }).catch(() => undefined)
     }
   })

@@ -253,6 +253,12 @@ export function OpsPage() {
     setError(null)
     const signal = AbortSignal.timeout(20_000)
     try {
+      // Health is a mandatory network read, shared with AuthContext's concurrent
+      // session bootstrap. Do not issue a second sequential health request after
+      // the snapshot has already received its evidence.
+      const requiredRead = <T,>(label: string, read: Promise<T>): Promise<T> => read.catch((caught) => {
+        throw new Error(`${label}: ${caught instanceof ApiError ? `HTTP ${caught.status || 'unavailable'}` : caught instanceof Error ? caught.message : 'Unavailable'}`)
+      })
       const [
         healthResult,
         templateResult,
@@ -262,8 +268,8 @@ export function OpsPage() {
         reportHistoryResult,
         schedulerResult,
       ] = await Promise.all([
-        apiFetch<HealthResponse>('/health', { signal }),
-        apiFetch<WorkflowTemplatesResponse>('/v1/workflow-graphs/templates', { signal }),
+        requiredRead('Runtime health', refreshHealth()),
+        requiredRead('Workflow templates', apiFetch<WorkflowTemplatesResponse>('/v1/workflow-graphs/templates', { signal })),
         apiFetch<OpsEventsResponse>('/v1/system/ops-events?limit=30', { signal }).catch(
           (caught): OpsEventsResponse => ({
             ok: false,
@@ -275,6 +281,11 @@ export function OpsPage() {
         apiFetch<{ items?: Array<Record<string, unknown>> }>('/v1/system/lifecycle-reports/history?limit=12', { signal }).catch(() => ({ items: [] })),
         apiFetch<RepoHealthResponse>('/v1/system/repo-health?force_refresh=false', { signal }).catch(() => null),
       ])
+      if (typeof healthResult?.ok !== 'boolean') throw new Error('Runtime health response is unverified.')
+      if (templateResult?.ok !== true || !templateResult.templates || typeof templateResult.templates !== 'object' || Array.isArray(templateResult.templates)) {
+        throw new Error('Workflow templates response is unverified.')
+      }
+      const receivedAt = Date.now()
       setHealth(healthResult)
       setScheduledEvidence(schedulerResult)
       setOpsEvents(opsEventsResult.ok === true && Array.isArray(opsEventsResult.items)
@@ -295,8 +306,6 @@ export function OpsPage() {
         : null)
       setReportHistory(reportHistoryResult.items ?? [])
       setTemplates(templateResult.templates ?? {})
-      await refreshHealth()
-      const receivedAt = Date.now()
       setFreshnessNow(receivedAt)
       setSnapshotUpdatedAt(receivedAt)
     } catch (caught) {
