@@ -31,8 +31,8 @@ import {
 } from './security'
 import { isPrivilegedBrowserPath } from './proxy-policy'
 import { ownerApprovalOperation, ownerApprovalPage, ownerBrowserApproval, vaultOwnerPage, type VaultOwnerBrowserEnv } from './vault-owner-browser'
-import { ownerEntryReserved, vaultOwnerEntry, type VaultOwnerEntryEnv } from './vault-owner-entry'
-import { authorizedVaultReadySession, vaultRuntimeGateway, vaultRuntimeReserved, type VaultRuntimeEnv } from './vault-runtime-gateway'
+import { candidateHandoffRequest, ownerEntryReserved, vaultOwnerEntry, type VaultOwnerEntryEnv } from './vault-owner-entry'
+import { authorizedVaultCandidateSession, authorizedVaultReadySession, vaultRuntimeGateway, vaultRuntimeReserved, type VaultRuntimeEnv } from './vault-runtime-gateway'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
@@ -1520,7 +1520,9 @@ export default {
         open: (value: string | null | undefined, scoped: string, purpose: string) =>
           decryptGitHubOwnerToken(value ?? '', scoped, purpose),
       } : undefined
-      const owner = await authorizedVaultReadySession(request, env, session, secret, vaultGrantReader(request, env, secret, session))
+      const owner = candidateHandoffRequest(request, env)
+        ? await authorizedVaultCandidateSession(env, session, secret, vaultGrantReader(request, env, secret, session))
+        : await authorizedVaultReadySession(request, env, session, secret, vaultGrantReader(request, env, secret, session))
       return vaultOwnerEntry(request, env, owner, continuation)
     }
     if (url.pathname === ownerApprovalPage) {
