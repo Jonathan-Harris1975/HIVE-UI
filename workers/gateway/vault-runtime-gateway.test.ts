@@ -13,7 +13,7 @@ const now = () => new Date().toISOString()
 const base = origin + '/api/v1/vault-runtime'
 
 async function fixture({
-  legacyOwner = false, noGrant = false, stale = false, wrongOwner = false, disabled = false,
+  legacyOwner = false, noGrant = false, stale = false, wrongOwner = false, disabled = false, receipts = false,
 } = {}) {
   const clock = Math.floor(Date.now() / 1000)
   const session = await createSessionToken(secret, 3600, 1800, legacyOwner, false, stale ? clock - 301 : clock, true)
@@ -24,6 +24,7 @@ async function fixture({
   let staleReceipt = false
   let revoked = wrongOwner
   let returnedId = attempt
+  let demandAllowed=true
   const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
     expect(String(url)).toBe('https://api.github.com/user')
     expect(new Headers(options?.headers).get('authorization')).toBe('Bearer fixture-owner-credential')
@@ -36,6 +37,12 @@ async function fixture({
     expect(request.headers.get('x-sage-vault-wake-ingress-token')).toBe('z'.repeat(43))
     expect(request.headers.has('cookie')).toBe(false)
     expect(request.body).toBeNull()
+    if(request.method==='POST' && request.url.endsWith('/demand')) {
+      expect(request.url).toBe('https://vault-wake.sage.internal/_sage/vault/wake/'+returnedId+'/demand')
+      expect(request.headers.has('idempotency-key')).toBe(false)
+      return Response.json({version:1,requestId:returnedId,demandRevision:1,observedAt:now(),allowed:demandAllowed},
+        {status:demandAllowed?200:409,headers:{'cache-control':'no-store'}})
+    }
     if (request.method === 'POST') {
       expect(request.url).toBe('https://vault-wake.sage.internal/_sage/vault/wake')
       expect(request.headers.get('idempotency-key')).toBe(attempt)
@@ -58,7 +65,7 @@ async function fixture({
     HIVE_GITHUB_OAUTH_CLIENT_ID: 'fixture-client', HIVE_GITHUB_OAUTH_CLIENT_SECRET: 'fixture-client-secret',
     HIVE_GITHUB_OWNER_LOGIN: ownerLogin, HIVE_VAULT_ENTRY_OWNER_ID: ownerID, HIVE_VAULT_WAKE_ENABLED: disabled ? 'false' : 'true',
     HIVE_VAULT_WAKE_INGRESS_TOKEN: 'z'.repeat(43), HIVE_VAULT_WAKE_OWNER_TOKEN: 'w'.repeat(43),
-    VAULT_SAGE_WAKE: { fetch: sage }, HIVE_VAULT_BROWSER_UV_ENABLED: 'true', HIVE_VAULT_BROWSER_APPROVAL_ENABLED: 'true',
+    VAULT_SAGE_WAKE: { fetch: sage }, HIVE_VAULT_OWNER_RECEIPTS_ENABLED:receipts?'true':undefined, HIVE_VAULT_BROWSER_UV_ENABLED: 'true', HIVE_VAULT_BROWSER_APPROVAL_ENABLED: 'true',
     HIVE_VAULT_APPROVAL_UI_ORIGIN: origin, VAULT_BROWSER_OWNER_EVIDENCE: { fetch: evidence },
     VAULT_BROWSER_APPROVAL_SIGNER: { fetch: download }, VAULT_OWNER_DOWNLOAD_GATEWAY: { fetch: download },
   } as unknown as Parameters<typeof gateway.fetch>[1]
@@ -85,7 +92,7 @@ async function fixture({
   const release = () => send(origin + '/api/v1/vault-approvals/review', { review_id: review })
   return { send, authorize, prepare, release, sage, upstream, evidence, download, env,
     ready: () => { state = 'ready' }, expire: () => { staleReceipt = true }, revoke: () => { revoked = true },
-    coalesce: () => { returnedId = other }, capability: () => preparedCookie }
+    coalesce: () => { returnedId = other }, denyDemand:()=>{demandAllowed=false}, capability: () => preparedCookie }
 }
 afterEach(() => vi.restoreAllMocks())
 
@@ -174,4 +181,18 @@ test('revoked owner cannot dispatch an already authorised attempt; explicit SAGE
   disabled.sage.mockResolvedValueOnce(Response.json({ok:false,status:'wake_unconfigured'}, {status:503,headers:{'cache-control':'no-store'}}))
   expect((await disabled.prepare()).status).toBe(409)
   expect(disabled.sage).toHaveBeenCalledTimes(1)
+})
+
+test('selected warm owner release requires a fresh common SAGE demand permit before evidence',async()=>{
+  const f=await fixture({receipts:true})
+  expect((await f.authorize()).status).toBe(200)
+  expect((await f.prepare()).status).toBe(202)
+  f.ready()
+  expect((await f.release()).status).toBe(200)
+  expect(f.evidence).toHaveBeenCalledTimes(1)
+  expect(f.sage.mock.calls.some(([request])=>request.url.endsWith('/demand')&&request.method==='POST')).toBe(true)
+  f.denyDemand()
+  expect((await f.release()).status).toBe(401)
+  expect(f.evidence).toHaveBeenCalledTimes(1)
+  expect(f.download).not.toHaveBeenCalled()
 })

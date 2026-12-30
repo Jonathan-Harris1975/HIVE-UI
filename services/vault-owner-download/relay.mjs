@@ -1,3 +1,5 @@
+import { ownerCustody, ownerCustodySelected, ownerCustodyAvailable, validOwnerWork } from '../vault-owner-evidence/owner-custody.mjs'
+
 const inputUrl = 'https://vault-owner-download.internal/v1/approved-owner-ciphertext'
 const evidenceUrl = 'https://vault-approval-evidence.internal/v1/owner-delivery-evidence/inspect'
 const cryptoUrl = 'http://hive-vault-crypto.hive-vault.internal:8000/v1/owner-ciphertext-release'
@@ -62,11 +64,13 @@ function pinnedOrigin(v) {
   } catch { return false }
 }
 
-export async function relay(request, env, clock = () => Math.floor(Date.now() / 1000)) {
+export async function relay(request, env, clock = () => Math.floor(Date.now() / 1000), authority = ownerCustody) {
   try {
-    demand(env.VAULT_OWNER_RELAY_ENABLED === 'true' && pinnedOrigin(env.VAULT_RELAY_UI_ORIGIN) &&
+    demand([undefined,'false','true'].includes(env.VAULT_OWNER_CUSTODY_ENABLED) && env.VAULT_OWNER_RELAY_ENABLED === 'true' && pinnedOrigin(env.VAULT_RELAY_UI_ORIGIN) &&
       matches(env.VAULT_CRYPTO_RELEASE_CALLER_TOKEN, token) && env.VAULT_BROWSER_DELIVERY_EVIDENCE &&
       env.VAULT_CRYPTO_RELEASE_VPC && request.url === inputUrl && request.method === 'POST')
+    const selected = ownerCustodySelected(env)
+    demand(!selected || ownerCustodyAvailable(env,'bind'))
     const input = await json(request)
     demand(exact(input, ['delivery_id', 'origin', 'session_id']) && input.origin === env.VAULT_RELAY_UI_ORIGIN &&
       matches(input.session_id, session) && matches(input.delivery_id, id))
@@ -95,9 +99,19 @@ export async function relay(request, env, clock = () => Math.floor(Date.now() / 
     const bytes = await read(result.body, scope.size_bytes, true)
     const actual = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
     demand(Array.from(actual, (b) => b.toString(16).padStart(2, '0')).join('') === scope.sha256 && scope.expires_at > clock())
+    if (selected) {
+      const work = {version:1,service:'vault-crypto',lane:'owner-inbound',deliveryId:input.delivery_id,
+        bootId:h.get('x-vault-boot-id'),epochId:h.get('x-vault-work-epoch-id'),workId:h.get('x-vault-work-id')}
+      demand(validOwnerWork(work) && await authority(env,'verify',work) === true &&
+        await authority(env,'bind',work) === true && await authority(env,'handoff',work) === true &&
+        scope.expires_at > clock())
+    } else {
+      demand(!h.has('x-vault-boot-id') && !h.has('x-vault-work-epoch-id') && !h.has('x-vault-work-id'))
+    }
     return new Response(bytes, { status: 200, headers: {
       'content-type': type, 'content-length': String(bytes.length), 'x-vault-sha256': scope.sha256,
       'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+      ...(selected ? {'x-vault-owner-protocol':'receipt-v1'} : {}),
     } })
   } catch {
     // A failed call may already have consumed the grant: one attempt only.

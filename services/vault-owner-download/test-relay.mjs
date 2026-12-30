@@ -98,3 +98,26 @@ test('network redirect, mislabeled state, wrong checksums and truncated data fai
     assert.deepEqual(fixture.calls, ['owner', 'runtime'])
   }
 })
+
+test('selected direct owner inbound requires exact work identity and independent handoff before bytes', async () => {
+  const work={version:1,service:'vault-crypto',lane:'owner-inbound',deliveryId:input.delivery_id,
+    bootId:'1'.repeat(32),epochId:'2'.repeat(32),workId:'3'.repeat(32)}
+  for(const failed of [null,'bind','missing']) {
+    const f=testEnv({config:{VAULT_OWNER_CUSTODY_ENABLED:'true',VAULT_OWNER_CUSTODY_BIND_TOKEN:'T'.repeat(43)},
+      network:{headers:{'x-vault-boot-id':work.bootId,'x-vault-work-epoch-id':work.epochId,
+        'x-vault-work-id':failed==='missing'?'invalid':work.workId}}})
+    const calls=[]
+    const r=await relay(req(),f.env,()=>1000,async(_,action,body)=>{
+      assert.deepEqual(body,work);calls.push(action);return failed!==action
+    })
+    if(failed===null) {
+      assert.equal(r.status,200)
+      assert.equal(r.headers.get('x-vault-owner-protocol'),'receipt-v1')
+      assert.equal(r.headers.has('x-vault-work-id'),false)
+      assert.deepEqual(calls,['verify','bind','handoff'])
+    } else {
+      assert.equal(r.status,403)
+      assert.deepEqual(calls,failed==='missing'?[]:['verify','bind'])
+    }
+  }
+})

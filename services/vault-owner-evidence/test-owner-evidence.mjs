@@ -201,3 +201,91 @@ test('owner can finish at 35 seconds, but an expired prompt never auto-refreshes
     }
   }
 })
+
+test('selected owner receipt retains ambiguous claims, verifies same-session possession only once',async()=>{
+  const f=fixture();f.core.ownerReceipts=true
+  const row=await f.verified(), permit=await f.core.consume(f.consume(row))
+  const {privateKey}=generateKeyPairSync('ed25519')
+  const header=b64(canonical({alg:'EdDSA',kid:'fixture-key',typ:'hive-vault-approval+jwt'}))
+  const payload=b64(canonical({sub:owner,nonce:permit.approval_session_nonce,exp:1040,
+    action:'export-ciphertext',manifest_sha256:hash,grant:manifest.grant,object_id:manifest.object_id,
+    instance,sha256:manifest.sha256,size_bytes:manifest.size_bytes}))
+  const signature=b64(sign(null,Buffer.from(header+'.'+payload),privateKey))
+  const saved=await f.core.recordProof({...f.browser(row),manifest_sha256:hash,approval_proof:header+'.'+payload+'.'+signature})
+  const context={delivery_id:saved.delivery_id,origin,session_id}
+  const proof=hex('synthetic challenge and ciphertext')
+  await assert.rejects(f.core.armReceipt({...context,expected_proof:proof}))
+  await f.core.takeDelivery({delivery_id:saved.delivery_id})
+  assert.equal((await f.core.armReceipt({...context,expected_proof:proof})).status,'receipt_armed')
+  await assert.rejects(f.core.armReceipt({...context,expected_proof:proof}))
+  await assert.rejects(f.core.claimReceipt({...context,session_id:'WrongSignedOwnerSession',proof}))
+  await assert.rejects(f.core.claimReceipt({...context,proof:hash}))
+  const claim=await f.core.claimReceipt({...context,proof})
+  assert.deepEqual(Object.keys(claim).sort(),['deliveryId','receiptHash','receiptId'])
+  assert.equal(claim.deliveryId,saved.delivery_id)
+  await assert.rejects(f.newCore().claimReceipt({...context,proof}))
+  f.setClock(1101)
+  // Expired, claimed receipt is retained, no replay before explicit independent finish.
+  assert.equal((await f.newCore().confirmReceipt(claim)).status,'receipt_confirmed')
+  await assert.rejects(f.newCore().confirmReceipt(claim))
+})
+
+test('current evidence aggregate counts expired unresolved selected leases and only reveals metadata counts',async()=>{
+  const {ownerHistory}=await import('./owner-evidence.mjs')
+  const state={records:{
+    fixtureA:{expires:900,status:'delivery_leased',identity_at:800,receipt:{state:'leased',updatedAt:850}},
+    fixtureB:{expires:1200,status:'accepted',identity_at:1000},
+    fixtureC:{expires:900,status:'delivery_leased',receipt:{state:'finished',updatedAt:890}},
+  }}
+  const a=await ownerHistory(state,1100)
+  assert.deepEqual(Object.keys(a).sort(),['active','lastActivityAt','revision','unresolved'])
+  assert.equal(a.active,1);assert.equal(a.unresolved,1)
+  assert.match(a.revision,/^[a-f0-9]{64}$/)
+  const changed=await ownerHistory(state,1300)
+  assert.equal(changed.active,0);assert.equal(changed.unresolved,1);assert.notEqual(changed.revision,a.revision)
+})
+
+import { validCoverage, matchesCoverageVersion, recordCoverage, readCoverage, readCoverageRequest, sameCoverage, coverageAck, canonicalCoverage } from './owner-coverage.mjs'
+const baseline = {version:1,baselineId:'b'.repeat(32),evidenceHash:'e'.repeat(64),ownerPathsClosed:true,workerCount:10,deploymentCount:19,
+  coverageSince:'2026-12-01T00:00:00.000Z',ownerEvidenceVersion:'11111111-1111-1111-1111-111111111111',
+  relayVersion:'22222222-2222-2222-2222-222222222222',selectedSourceSha:'a'.repeat(40)}
+const coverageEnv=role=>({VAULT_OWNER_CUSTODY_ENABLED:'true',VAULT_OWNER_CUSTODY_SOURCE_SHA:baseline.selectedSourceSha,
+  CF_VERSION_METADATA:{id:role==='evidence'?baseline.ownerEvidenceVersion:baseline.relayVersion}})
+const coverageStore=()=>{
+  let value, writes=0
+  const storage={get:async()=>structuredClone(value),put:async(_,v)=>{value=structuredClone(v);writes++},transaction:async f=>f(storage)}
+  return {storage,writes:()=>writes}
+}
+test('immutable reviewed coverage is absent until recorded by the exact current selected versions',async()=>{
+  const a=coverageStore(),b=coverageStore(),ea=coverageEnv('evidence'),eb=coverageEnv('relay')
+  assert.equal(await readCoverage(a.storage,ea,'evidence'),null)
+  assert.equal(await readCoverage(b.storage,eb,'relay'),null)
+  assert.equal(coverageAck(await recordCoverage(b.storage,eb,'relay',baseline),baseline),true)
+  assert.equal(sameCoverage(await readCoverage(a.storage,ea,'evidence'),await readCoverage(b.storage,eb,'relay')),false)
+  assert.equal(coverageAck(await recordCoverage(a.storage,ea,'evidence',baseline),baseline),true)
+  assert.equal(sameCoverage(await readCoverage(a.storage,ea,'evidence'),await readCoverage(b.storage,eb,'relay')),true)
+  assert.equal(a.writes(),1);assert.equal(b.writes(),1)
+  await recordCoverage(a.storage,ea,'evidence',baseline);assert.equal(a.writes(),1)
+  await assert.rejects(recordCoverage(a.storage,ea,'evidence',{...baseline,evidenceHash:'f'.repeat(64)}))
+  assert.equal(a.writes(),1)
+})
+test('coverage denies unknown legacy history, stale source/version, disabled protocol, wrong role and raw flag',async()=>{
+  const a=coverageStore(),ea=coverageEnv('evidence')
+  await recordCoverage(a.storage,ea,'evidence',baseline)
+  for(const env of [{...ea,VAULT_OWNER_CUSTODY_ENABLED:'false'},{...ea,VAULT_OWNER_CUSTODY_SOURCE_SHA:'b'.repeat(40)},
+    {...ea,CF_VERSION_METADATA:{id:baseline.relayVersion}}, {...ea,CF_VERSION_METADATA:undefined}]) {
+    assert.equal(await readCoverage(a.storage,env,'evidence'),null)
+    await assert.rejects(recordCoverage(a.storage,env,'evidence',baseline))
+  }
+  for(const bad of [{...baseline,ownerPathsClosed:false},{...baseline,workerCount:9},{...baseline,deploymentCount:18},
+    {...baseline,coverageSince:'2099-01-01T00:00:00.000Z'},{...baseline,extra:true},{complete:true}]) assert.equal(Boolean(validCoverage(bad)),false)
+  assert.equal(await readCoverage(a.storage,ea,'relay'),null)
+  assert.equal(matchesCoverageVersion(ea,baseline,'unknown'),false)
+})
+test('coverage accepts only bounded canonical exact input; conflict is never silently rewritten',async()=>{
+  const req=body=>new Request('https://private.invalid/coverage',{method:'POST',headers:{'content-type':'application/json'},body})
+  assert.deepEqual(await readCoverageRequest(req(canonicalCoverage(baseline))),baseline)
+  await assert.rejects(readCoverageRequest(req(JSON.stringify(baseline))))
+  await assert.rejects(readCoverageRequest(req(canonicalCoverage(baseline).replace('"version":1','"version":1,"version":1'))))
+  await assert.rejects(readCoverageRequest(req('x'.repeat(1025))))
+})

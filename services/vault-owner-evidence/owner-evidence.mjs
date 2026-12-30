@@ -84,12 +84,13 @@ const arm = (value) => exact(value, ['review_id', 'origin', 'session_id', 'manif
 
 export class OwnerEvidence {
   constructor({ policy, db, oauth, clock = () => Math.floor(Date.now() / 1000),
-    webauthn = { generateAuthenticationOptions, verifyAuthenticationResponse } }) {
+    webauthn = { generateAuthenticationOptions, verifyAuthenticationResponse }, ownerReceipts = false }) {
     this.policy = policy
     this.db = db
     this.oauth = oauth
     this.clock = clock
     this.webauthn = webauthn
+    this.ownerReceipts = ownerReceipts
   }
 
   async transact(change) {
@@ -98,7 +99,7 @@ export class OwnerEvidence {
       const state = existing ?? { credential: this.policy.id, counter: this.policy.initialCounter, records: {} }
       demand(state.credential === this.policy.id)
       const now = this.clock()
-      for (const [k, row] of Object.entries(state.records)) if (row.expires <= now) delete state.records[k]
+      for (const [k, row] of Object.entries(state.records)) if (row.expires <= now && (!row.receipt || row.receipt.state === 'finished')) delete state.records[k]
       return { after: state, result: change(state, now) }
     })
   }
@@ -234,6 +235,7 @@ export class OwnerEvidence {
       // The runtime must still independently verify the proof's signature;
       // a receipt is not delivery and does not release any bytes.
       row.status = 'accepted'
+      row.accepted_at=now
       row.proof = input.approval_proof
       row.delivery_id = opaque()
       row.expires = signed.exp
@@ -251,12 +253,60 @@ export class OwnerEvidence {
     })
   }
 
+  async armReceipt(input) {
+    demand(exact(input,['delivery_id','origin','session_id','expected_proof']) &&
+      matches(input.delivery_id,ID) && matches(input.expected_proof,HASH) &&
+      input.origin===this.policy.origin && matches(input.session_id,SESSION))
+    return this.transact((state,now) => {
+      const row=Object.values(state.records).find(r=>r.delivery_id===input.delivery_id)
+      demand(row && row.status==='delivery_leased' && row.session_id===input.session_id &&
+        row.origin===input.origin && row.expires>now && this.ownerReceipts && row.receipt?.state==='leased')
+      // Expected digest is computed independently by the authenticated gateway
+      // over a random challenge and the entire verified ciphertext. Never
+      // retain ciphertext, challenge bytes, or an external download URL.
+      row.receipt={id:opaque(),state:'armed',expected:input.expected_proof,updatedAt:now}
+      return {status:'receipt_armed',delivery_id:input.delivery_id}
+    })
+  }
+
+  async claimReceipt(input) {
+    demand(exact(input,['delivery_id','origin','session_id','proof']) && matches(input.delivery_id,ID) &&
+      matches(input.proof,HASH) && input.origin===this.policy.origin && matches(input.session_id,SESSION))
+    const claimed=await this.transact((state,now)=>{
+      const row=Object.values(state.records).find(r=>r.delivery_id===input.delivery_id)
+      demand(row && row.status==='delivery_leased' && row.session_id===input.session_id &&
+        row.origin===input.origin && row.expires>now && row.receipt?.state==='armed' &&
+        row.receipt.expected===input.proof)
+      row.receipt.state='claimed' // unknown SAGE outcome stays retained; no replay
+      row.receipt.updatedAt=now
+      return {deliveryId:input.delivery_id,receiptId:row.receipt.id,proof:input.proof}
+    })
+    return {deliveryId:claimed.deliveryId,receiptId:claimed.receiptId,
+      receiptHash:await sha(encoder.encode(canonical(claimed)))}
+  }
+
+  async confirmReceipt(claim) {
+    demand(exact(claim,['deliveryId','receiptId','receiptHash']) && matches(claim.deliveryId,ID) &&
+      matches(claim.receiptId,ID) && matches(claim.receiptHash,HASH))
+    return this.transact((state,now)=>{
+      const row=Object.values(state.records).find(r=>r.delivery_id===claim.deliveryId)
+      demand(row && row.receipt?.state==='claimed' && row.receipt.id===claim.receiptId)
+      row.receipt.state='finished'
+      row.receipt.updatedAt=now
+      row.receipt.hash=claim.receiptHash
+      delete row.receipt.expected
+      return {status:'receipt_confirmed',delivery_id:claim.deliveryId}
+    })
+  }
+
   async takeDelivery(input) {
     demand(exact(input, ['delivery_id']) && matches(input.delivery_id, ID))
-    return this.transact((state) => {
+    return this.transact((state,now) => {
       const row = Object.values(state.records).find((r) => r.delivery_id === input.delivery_id)
       demand(row && row.status === 'accepted')
       row.status = 'delivery_leased'
+      row.leased_at=now
+      if (this.ownerReceipts) row.receipt={state:'leased',updatedAt:now}
       const approval = row.proof
       delete row.proof
       return {
@@ -267,4 +317,25 @@ export class OwnerEvidence {
       }
     })
   }
+}
+
+// Current owner-grant aggregate: bounded by the existing store's admission cap.
+// Expired selected unresolved leases are retained; old pre-protocol expired
+// history was not retained, so this cannot certify historical completeness.
+export async function ownerHistory(state, now=Math.floor(Date.now()/1000)) {
+  const rows=Object.entries(state?.records??{}).sort(([a],[b])=>a.localeCompare(b))
+  demand(rows.length<=32)
+  let active=0, unresolved=0, last=0
+  const projection=[]
+  for(const [id,row] of rows) {
+    const pending=row.receipt && row.receipt.state!=='finished'
+    const live=row.expires>now && row.receipt?.state!=='finished'
+    if(live) active++
+    if(pending || row.status==='delivery_leased' && !row.receipt) unresolved++
+    for(const at of [row.identity_at,row.presented_at,row.verified_at,row.accepted_at,row.leased_at,row.receipt?.updatedAt])
+      if(tick(at)) last=Math.max(last,at)
+    projection.push([id,row.status,row.receipt?.state??null,row.expires,Boolean(live),Boolean(pending)])
+  }
+  const revision=await sha(encoder.encode(JSON.stringify(projection)))
+  return {revision,active,unresolved,lastActivityAt:last?new Date(last*1000).toISOString():null}
 }
