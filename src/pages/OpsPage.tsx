@@ -189,6 +189,7 @@ export function OpsPage() {
   const [unverifiedReviews, setUnverifiedReviews] = useState<Array<Record<string, unknown>>>([])
   const [reviewSourceObservedAt, setReviewSourceObservedAt] = useState<string | null>(null)
   const snapshotRefresh = useRef(false)
+  const snapshotController = useRef<AbortController | null>(null)
   const [actionableDataError, setActionableDataError] = useState<string | null>(null)
   const [snapshotUpdatedAt, setSnapshotUpdatedAt] = useState<number | null>(null)
   const [freshnessNow, setFreshnessNow] = useState<number | null>(null)
@@ -233,6 +234,7 @@ export function OpsPage() {
   const [error, setError] = useState<string | null>(null)
   const [databasePreviewError, setDatabasePreviewError] = useState<string | null>(null)
   const [resetTargets, setResetTargets] = useState<DatabaseResetTarget[]>([])
+  const resetTargetsRead = useRef(false)
   const [selectedResetTarget, setSelectedResetTarget] = useState('')
   const [purgePreview, setPurgePreview] = useState<DatabaseResetPreview | null>(null)
 
@@ -249,9 +251,19 @@ export function OpsPage() {
   const loadOps = useCallback(async (background = false) => {
     if (snapshotRefresh.current) return
     snapshotRefresh.current = true
+    const controller = new AbortController()
+    snapshotController.current = controller
     if (!background) setLoading(true)
     setError(null)
-    const signal = AbortSignal.timeout(20_000)
+    // SAGE's private HIVE relay has six concurrent connection slots and
+    // rejects excess arrivals. Reserve capacity for session/other work:
+    // verify mandatory evidence first, then read optional lanes in pairs.
+    const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(28_000)])
+    const read = async <T,>(path: string): Promise<T> => {
+      deadline.throwIfAborted()
+      const signal = AbortSignal.any([deadline, AbortSignal.timeout(20_000)])
+      return apiFetch<T>(path, { signal })
+    }
     try {
       // Health is a mandatory network read, shared with AuthContext's concurrent
       // session bootstrap. Do not issue a second sequential health request after
@@ -259,32 +271,31 @@ export function OpsPage() {
       const requiredRead = <T,>(label: string, read: Promise<T>): Promise<T> => read.catch((caught) => {
         throw new Error(`${label}: ${caught instanceof ApiError ? `HTTP ${caught.status || 'unavailable'}` : caught instanceof Error ? caught.message : 'Unavailable'}`)
       })
-      const [
-        healthResult,
-        templateResult,
-        opsEventsResult,
-        lifecycleResult,
-        lifecycleReviewsResult,
-        reportHistoryResult,
-        schedulerResult,
-      ] = await Promise.all([
-        requiredRead('Runtime health', refreshHealth()),
-        requiredRead('Workflow templates', apiFetch<WorkflowTemplatesResponse>('/v1/workflow-graphs/templates', { signal })),
-        apiFetch<OpsEventsResponse>('/v1/system/ops-events?limit=30', { signal }).catch(
+      const healthResult = await requiredRead('Runtime health', refreshHealth())
+      if (typeof healthResult?.ok !== 'boolean') throw new Error('Runtime health response is unverified.')
+      const templateResult = await requiredRead('Workflow templates', read<WorkflowTemplatesResponse>('/v1/workflow-graphs/templates'))
+      if (templateResult?.ok !== true || !templateResult.templates || typeof templateResult.templates !== 'object' || Array.isArray(templateResult.templates)) {
+        throw new Error('Workflow templates response is unverified.')
+      }
+      // Prioritise actionable evidence, not the historical ledger. A failed
+      // optional read is explicitly unavailable and never certifies a zero.
+      const [opsEventsResult, lifecycleReviewsResult] = await Promise.all([
+        read<OpsEventsResponse>('/v1/system/ops-events?limit=30').catch(
           (caught): OpsEventsResponse => ({
             ok: false,
             error: caught instanceof Error ? caught.message : 'Ops events could not be loaded.',
           }),
         ),
-        apiFetch<WeeklyLifecycleReportCurrentResponse>('/v1/system/lifecycle-reports/current', { signal }).catch(() => null),
-        apiFetch<{ items?: Array<Record<string, unknown>> }>('/v1/system/lifecycle-reviews', { signal }).catch(() => null),
-        apiFetch<{ items?: Array<Record<string, unknown>> }>('/v1/system/lifecycle-reports/history?limit=12', { signal }).catch(() => ({ items: [] })),
-        apiFetch<RepoHealthResponse>('/v1/system/repo-health?force_refresh=false', { signal }).catch(() => null),
+        read<{ items?: Array<Record<string, unknown>> }>('/v1/system/lifecycle-reviews').catch(() => null),
       ])
-      if (typeof healthResult?.ok !== 'boolean') throw new Error('Runtime health response is unverified.')
-      if (templateResult?.ok !== true || !templateResult.templates || typeof templateResult.templates !== 'object' || Array.isArray(templateResult.templates)) {
-        throw new Error('Workflow templates response is unverified.')
-      }
+      const [lifecycleResult, schedulerResult] = await Promise.all([
+        read<WeeklyLifecycleReportCurrentResponse>('/v1/system/lifecycle-reports/current').catch(() => null),
+        read<RepoHealthResponse>('/v1/system/repo-health?force_refresh=false').catch(() => null),
+      ])
+      const reportHistoryResult = await read<{ items?: Array<Record<string, unknown>> }>(
+        '/v1/system/lifecycle-reports/history?limit=12',
+      ).catch(() => ({ items: [] }))
+      if (controller.signal.aborted) return
       const receivedAt = Date.now()
       setHealth(healthResult)
       setScheduledEvidence(schedulerResult)
@@ -309,6 +320,7 @@ export function OpsPage() {
       setFreshnessNow(receivedAt)
       setSnapshotUpdatedAt(receivedAt)
     } catch (caught) {
+      if (controller.signal.aborted) return
       // Clear the previous snapshot so a failed refresh cannot leave stale green status on screen.
       setHealth(null)
       setScheduledEvidence(null)
@@ -323,8 +335,11 @@ export function OpsPage() {
       setSnapshotUpdatedAt(null)
       setError(caught instanceof Error ? caught.message : 'Operations data could not be loaded.')
     } finally {
-      snapshotRefresh.current = false
-      setLoading(false)
+      if (snapshotController.current === controller) {
+        snapshotController.current = null
+        snapshotRefresh.current = false
+        if (!controller.signal.aborted) setLoading(false)
+      }
     }
   }, [refreshHealth])
 
@@ -402,18 +417,28 @@ export function OpsPage() {
     }
   }, [selectedResetTarget])
 
-  useEffect(() => {
-    let active = true
-    void apiFetch<{ ok: boolean; targets: DatabaseResetTarget[] }>('/v1/db/purge-reset/targets')
-      .then((result) => {
-        if (!active) return
-        setResetTargets(result.targets)
-        setSelectedResetTarget(result.targets.find((target) => target.enabled)?.id ?? '')
+  // The database preview is a collapsed, independent read-only tool.
+  // Loading its targets only when requested avoids a cold-start relay burst.
+  const loadResetTargets = useCallback(async () => {
+    if (resetTargetsRead.current) return
+    resetTargetsRead.current = true
+    setDatabasePreviewError(null)
+    try {
+      const result = await apiFetch<{ ok: boolean; targets: DatabaseResetTarget[] }>('/v1/db/purge-reset/targets', {
+        signal: AbortSignal.timeout(20_000),
       })
-      .catch((caught) => {
-        if (active) setDatabasePreviewError(caught instanceof Error ? caught.message : 'Database preview targets could not be loaded.')
-      })
-    return () => { active = false }
+      if (result.ok !== true || !Array.isArray(result.targets)) throw new Error('Database preview targets could not be verified.')
+      setResetTargets(result.targets)
+      setSelectedResetTarget(current => result.targets.some(target => target.id === current && target.enabled)
+        ? current : result.targets.find(target => target.enabled)?.id ?? '')
+    } catch (caught) {
+      setResetTargets([])
+      setSelectedResetTarget('')
+      setPurgePreview(null)
+      setDatabasePreviewError(caught instanceof Error ? caught.message : 'Database preview targets could not be loaded.')
+    } finally {
+      resetTargetsRead.current = false
+    }
   }, [])
 
   useEffect(() => {
@@ -427,6 +452,9 @@ export function OpsPage() {
     return () => {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', refreshVisible)
+      snapshotController.current?.abort()
+      snapshotController.current = null
+      snapshotRefresh.current = false
     }
   }, [loadOps])
 
@@ -1005,7 +1033,8 @@ export function OpsPage() {
               </div>
             </details>
 
-            <details className="group mt-3 rounded-2xl border border-rose-300/15 bg-rose-300/[0.025]">
+            <details className="group mt-3 rounded-2xl border border-rose-300/15 bg-rose-300/[0.025]"
+              onToggle={event => { if (event.currentTarget.open) void loadResetTargets() }}>
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3">
                 <span className="flex items-center gap-2 text-sm font-semibold text-slate-100"><Database className="h-4 w-4 text-slate-300" /> Database preview</span>
                 <span className="text-[11px] text-slate-500">Read-only</span>

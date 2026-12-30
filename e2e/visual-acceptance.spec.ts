@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { deployedLogin } from './deployed-login'
+import { observeOpsEvidence } from './ops-observation'
 
 const live = Boolean(process.env.HIVE_UI_E2E_BASE_URL)
 const acceptanceViewports = [[320, 700], [360, 800], [390, 844], [430, 932], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080], [844, 390]]
@@ -554,9 +555,9 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
         await checkControlNames(page, 'HIVE command centre ' + width)
       }
       await page.setViewportSize({ width: 390, height: 844 })
+      finishOpsObservation = observeOpsEvidence(page, origin)
       await page.getByRole('navigation', { name: 'Quick navigation' }).getByRole('link', { name: 'Operations' }).click()
       await expect(page).toHaveURL(/\/ops$/)
-      await page.goto('/ops', { waitUntil: 'domcontentloaded' })
       await expect(page.locator('#hive-main-content')).toBeVisible()
       await expect(page.getByTestId('ops-snapshot-time')).toBeVisible({ timeout: 30_000 })
       await checkViewport(page, 'HIVE ops phone')
@@ -588,6 +589,8 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
       await expect(page.getByRole('button', { name: 'Expand navigation' })).toHaveAttribute('aria-expanded', 'false')
       await expect(page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Operations' })).toBeVisible()
       await page.getByRole('button', { name: 'Expand navigation' }).click()
+      await finishOpsObservation?.()
+      finishOpsObservation = undefined
       // Open the actual authenticated Chat and idle private viewer, without
       // starting a remote browser or sending any model/search request.
       await page.setViewportSize({ width: 360, height: 760 })
@@ -629,6 +632,7 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
       console.info('Operations read outcomes: ' + opsReads.slice(-50).join('; '))
       throw error
     } finally {
+      await finishOpsObservation?.()
       await page.request.post(origin + '/api/auth/logout', { headers: { origin } }).catch(() => undefined)
     }
   })

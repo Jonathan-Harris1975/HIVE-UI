@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { writeFile } from 'node:fs/promises'
 import { deployedLogin } from './deployed-login'
+import { observeOpsEvidence } from './ops-observation'
 
 // End-to-end coverage for the path the readiness audit found completely
 // unverified: login through the edge layer, a session cookie, one streamed
@@ -277,6 +278,7 @@ test.describe('HIVE-UI deployed gateway', () => {
       await page.goto('/llm-spend', { waitUntil: 'domcontentloaded' })
       await expect(page.getByText('Recorded USD spend', { exact: true })).toBeVisible({ timeout: 30_000 })
       await expect(page.getByText('Spend by model', { exact: true })).toBeVisible()
+      finishOpsObservation = observeOpsEvidence(page, origin)
       await page.goto('/ops', { waitUntil: 'domcontentloaded' })
       const snapshotTime = page.getByTestId('ops-snapshot-time')
       await expect(snapshotTime).toBeVisible({ timeout: 30_000 })
