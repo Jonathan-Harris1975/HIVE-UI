@@ -1,3 +1,4 @@
+import { fixturePrivateIngress } from './hive-private-fixture.test-helper'
 import { afterEach, expect, test, vi } from 'vitest'
 import gateway from './index'
 import { createSessionToken, sessionCookie } from './security'
@@ -8,7 +9,7 @@ const base = 'https://hive.example'
 const env = {
   HIVE_UI_SESSION_SECRET: secret,
   HIVE_ADMIN_TOKEN: 'test-only-hive-token',
-  HIVE_API_BASE_URL: 'https://backend.example',
+  ...fixturePrivateIngress,
   HIVE_API_FALLBACK_URLS: 'https://must-not-be-used.example',
 } as Parameters<typeof gateway.fetch>[1]
 const off = { schema: 'restricted-workspace/v1', enabled: false, mode: 'off', reason: 'processor_unverified' }
@@ -45,10 +46,10 @@ test('only signed same-origin GET may see the fixed, sanitized readiness shape',
   expect(await response.json()).toEqual(off)
   expect(forward).toHaveBeenCalledTimes(1)
   const [destination, init] = forward.mock.calls[0]!
-  expect(String(destination)).toBe('https://backend.example/v1/system/restricted-workspace/capability')
+  expect(String(destination)).toBe('https://hive.sage.internal/v1/system/restricted-workspace/capability')
   expect(init?.redirect).toBe('manual')
   expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
-    accept: 'application/json', authorization: 'Bearer test-only-hive-token',
+    accept: 'application/json', authorization: 'Bearer test-only-hive-token', 'x-sage-hive-ingress-token': 'z'.repeat(43),
   })
   expect(init?.body).toBeUndefined()
 })

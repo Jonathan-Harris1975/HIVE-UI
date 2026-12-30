@@ -61,8 +61,6 @@ interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGa
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
   HIVE_UI_BUILD_BRANCH?: string
-  HIVE_API_BASE_URL: string
-  HIVE_API_FALLBACK_URLS?: string
   HIVE_API_TIMEOUT_MS?: string
   HIVE_WEB_SEARCH_ENABLED?: string
   HIVE_PRIVATE_BROWSER_TEST_ENABLED?: string
@@ -303,6 +301,8 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false, start
     return { ok: false, state: 'down' }
   }
 
+  const adminToken = env.HIVE_ADMIN_TOKEN?.trim()
+  if (!adminToken) return { ok: false, state: 'down' }
   const readyUrl = new URL('/readyz', backend)
   const probeTimeoutMs = backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)
   const wakeWindowMs = poll ? Math.min(probeTimeoutMs, 5_000) : HIVE_LOGIN_WAKE_TIMEOUT_MS
@@ -315,7 +315,7 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false, start
   const wakeRequired = env.HIVE_SAGE_WAKE_ENABLED === 'true' || ingress.selected
   if (wakeRequired && startWake) {
     const wakeOnly = hiveWakeIngress(env)
-    if (!wakeOnly || !env.HIVE_ADMIN_TOKEN?.trim()) return { ok: false, state: 'down' }
+    if (!wakeOnly) return { ok: false, state: 'down' }
     try {
       const wake = await wakeOnly('https://hive.sage.internal/_sage/wake', {
         method: 'POST', headers: { accept: 'application/json', 'x-request-id': requestId },
@@ -351,7 +351,7 @@ async function wakeHiveForLogin(env: Env, requestId: string, poll = false, start
     try {
       const response = await ingress.fetcher(readyUrl.toString(), {
         method: 'GET',
-        headers: { accept: 'application/json', 'cache-control': 'no-store', ...(ingress.selected ? { authorization: `Bearer ${env.HIVE_ADMIN_TOKEN.trim()}`, 'x-request-id': requestId } : {}) },
+        headers: { accept: 'application/json', 'cache-control': 'no-store', authorization: `Bearer ${adminToken}`, 'x-request-id': requestId },
         redirect: 'manual',
         cache: 'no-store',
         signal: AbortSignal.timeout(Math.min(probeTimeoutMs, remainingMs)),
@@ -618,7 +618,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     }
     let startWake = !explicit || wakeMode === 'start'
     if (startWake && explicit && attempt && (env.HIVE_SAGE_WAKE_ENABLED === 'true' || hiveIngress(env).selected)) {
-      if (!hiveWakeIngress(env) || !env.HIVE_ADMIN_TOKEN?.trim()) {
+      if (!hiveIngress(env).base || !hiveWakeIngress(env) || !env.HIVE_ADMIN_TOKEN?.trim()) {
         return errorResponse('hive_wake_unconfigured', 'HIVE wake service is unavailable.', 503, requestId)
       }
       try {

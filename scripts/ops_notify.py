@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -20,7 +21,92 @@ def _clean(name: str) -> str:
     return value
 
 
+_SAGE_URL = "https://sage.jonathan-harris.online/v1/ops/events"
+_SAGE_TYPES = {"ci_failed": ("github_actions", "HIVE-UI GitHub Actions failed")}
+_SAFE_ID = re.compile(r"[A-Za-z0-9._:/+=-]{1,160}")
+_SAFE_SHA = re.compile(r"[a-fA-F0-9]{40}")
+_SAGE_TOKEN = re.compile(r"[A-Za-z0-9_-]{43,128}")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _safe_id(value):
+    return value if isinstance(value, str) and _SAFE_ID.fullmatch(value) else None
+
+
+def _sage_payload(event: dict[str, Any]) -> dict[str, Any] | None:
+    mapping = _SAGE_TYPES.get(event.get("event_type")) if isinstance(event.get("event_type"), str) else None
+    event_id = _safe_id(event.get("event_id"))
+    if not mapping or event.get("service") != "HIVE-UI" or event.get("source") != mapping[0] or not event_id:
+        return None
+    # Do not send arbitrary provider or workflow response strings. Keep the exact
+    # event identity; project only fixed safe titles and known bounded metadata.
+    source, title = mapping
+    if not re.fullmatch(r"github:Jonathan-Harris1975/HIVE-UI:[0-9]{1,24}:[0-9]{1,12}", event_id, re.IGNORECASE):
+        return None
+    release = event.get("release_id")
+    run_id = os.getenv("GITHUB_RUN_ID", "")
+    run_attempt = os.getenv("GITHUB_RUN_ATTEMPT", "")
+    projected = {"repository": "Jonathan-Harris1975/HIVE-UI"}
+    if run_id.isdecimal():
+        projected["runId"] = run_id[:24]
+    if run_attempt.isdecimal():
+        projected["runAttempt"] = run_attempt[:12]
+    return {
+        "event_id": event_id, "source": source, "service": "HIVE-UI",
+        "environment": "production",
+        "occurred_at": datetime.now(UTC).isoformat(),
+        "event_type": event["event_type"], "title": title, "summary": title,
+        "severity": "critical" if event.get("severity") == "critical" else "warning",
+        "status": "failed",
+        "release_id": release.lower() if isinstance(release, str) and _SAFE_SHA.fullmatch(release) else None,
+        "url": f"https://github.com/Jonathan-Harris1975/HIVE-UI/actions/runs/{projected['runId']}" if "runId" in projected else None,
+        "details": projected,
+    }
+
+
+def _send_sage_event(event: dict[str, Any]) -> bool:
+    token = _clean("OPS_EVENT_GITHUB_TOKEN")
+    payload = _sage_payload(event)
+    if not _SAGE_TOKEN.fullmatch(token) or payload is None:
+        print("SAGE GitHub event configuration or identity invalid; held.", file=sys.stderr)
+        return False
+    request = urllib.request.Request(
+        _SAGE_URL, data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+        method="POST", headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+        "User-Agent": "HIVE-UI-github-sage-event/1.0"},
+    )
+    try:
+        try:
+            timeout = min(8.0, max(1.0, float(os.getenv("OPS_ALERT_TIMEOUT_SECONDS", "8"))))
+        except ValueError:
+            timeout = 8.0
+        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
+            if response.status != 202:
+                return False
+            raw = response.read(8193)
+            if len(raw) > 8192:
+                return False
+            receipt = json.loads(raw)
+            accepted = (
+                isinstance(receipt, dict) and receipt.get("ok") is True
+                and receipt.get("accepted") is True and receipt.get("persisted") is True
+                and isinstance(receipt.get("event"), dict)
+                and receipt["event"].get("event_id") == payload["event_id"]
+            )
+            print("SAGE GitHub operational event accepted." if accepted else "SAGE GitHub receipt unverified.")
+            return accepted
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError):
+        print("SAGE GitHub operational event not confirmed; held.", file=sys.stderr)
+        return False
+
+
 def send_event(event: dict[str, Any]) -> bool:
+    if os.getenv("OPS_EVENT_GITHUB_SAGE_ENABLED", "").strip() == "true":
+        return _send_sage_event(event)  # No legacy fallback in selected mode.
     url = _clean("OPS_ALERT_WEBHOOK_URL")
     token = _clean("OPS_ALERT_WEBHOOK_TOKEN")
     if not url or not token:

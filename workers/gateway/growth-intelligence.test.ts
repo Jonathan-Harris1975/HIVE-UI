@@ -1,3 +1,4 @@
+import { fixturePrivateIngress } from './hive-private-fixture.test-helper'
 import { afterEach, expect, test, vi } from 'vitest'
 import gateway from './index'
 import { createSessionToken, sessionCookie } from './security'
@@ -6,7 +7,7 @@ const secret = 'test-only-growth-session-signing-key'
 const env = {
   HIVE_UI_SESSION_SECRET: secret,
   HIVE_COMMS_ROLE: 'admin',
-  HIVE_API_BASE_URL: 'https://hive-backend.example',
+  ...fixturePrivateIngress,
   AIMS_API_BASE_URL: 'https://aims.example',
   AIMS_ADMIN_TOKEN: 'test-only-aims-admin-token',
 } as Parameters<typeof gateway.fetch>[1]

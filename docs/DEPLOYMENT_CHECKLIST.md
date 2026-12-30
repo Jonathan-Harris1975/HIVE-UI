@@ -24,7 +24,9 @@ The repository pins Node 24.22.1 in `.node-version`, `package.json` and the lock
 Add these under **Settings → Variables and Secrets** for the Production environment:
 
 ```text
-HIVE_API_BASE_URL             variable: live HIVE Koyeb HTTPS origin
+HIVE_SAGE_INGRESS_ENABLED     variable: true only after private route acceptance
+HIVE_SAGE_INGRESS_TOKEN       secret: dedicated SAGE ingress credential
+HIVE_SAGE_WAKE_TOKEN          secret: distinct wake-only credential
 AIMS_API_BASE_URL             variable: live AIMS Koyeb HTTPS origin
 HIVE_UI_SESSION_TTL_SECONDS   variable: 43200
 HIVE_UI_IDLE_TIMEOUT_SECONDS  variable: 1800
