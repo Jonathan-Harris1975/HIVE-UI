@@ -61,6 +61,9 @@ function config(env: VaultOwnerEntryEnv, kind: 'candidate' | 'identity', continu
 // the owner candidate before the Vault pair has an installed public credential.
 // The entry handler still independently validates Access, context and one-use
 // prestage at claim. No review, identity callback or legacy invite uses this.
+function isCandidateApiOp(op: string | undefined, r: Request, origin: string): boolean {
+  return !!op && ['options','register','confirm-candidate'].includes(op) && freshClick(r, origin)
+}
 export function candidateHandoffRequest(r: Request, env: VaultOwnerEntryEnv): boolean {
   const u = new URL(r.url)
   const op = labels.get(u.pathname)
@@ -68,7 +71,7 @@ export function candidateHandoffRequest(r: Request, env: VaultOwnerEntryEnv): bo
     && u.origin === env.HIVE_VAULT_ENTRY_ORIGIN && !u.search && !u.hash
     && (op === 'candidate'
       ? normalNav(r)
-      : !!op && ['options','register','confirm-candidate'].includes(op) && freshClick(r, u.origin))
+      : isCandidateApiOp(op, r, u.origin))
 }
 
 function active(s: CheckedGatewaySession | null, now: number): s is CheckedGatewaySession {
