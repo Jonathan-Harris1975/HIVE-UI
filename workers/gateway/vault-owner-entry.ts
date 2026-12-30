@@ -57,6 +57,23 @@ function config(env: VaultOwnerEntryEnv, kind: 'candidate' | 'identity', continu
   return env.HIVE_VAULT_IDENTITY_PAGE_ENABLED === 'true' && !!env.VAULT_IDENTITY_GATEWAY && !!env.VAULT_REVIEW_IDENTITY_INTAKE
     && !!env.VAULT_REVIEW_OWNER_BINDING && valid(clientIdPattern,env.HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID) && !!continuity && continuity.secret.length >= 32
 }
+// Only these four canonical methods in explicit no-bearer mode may bootstrap
+// the owner candidate before the Vault pair has an installed public credential.
+// The entry handler still independently validates Access, context and one-use
+// prestage at claim. No review, identity callback or legacy invite uses this.
+function isCandidateApiOp(op: string | undefined, r: Request, origin: string): boolean {
+  return !!op && ['options','register','confirm-candidate'].includes(op) && freshClick(r, origin)
+}
+export function candidateHandoffRequest(r: Request, env: VaultOwnerEntryEnv): boolean {
+  const u = new URL(r.url)
+  const op = labels.get(u.pathname)
+  return env.HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED === 'true' && config(env, 'candidate')
+    && u.origin === env.HIVE_VAULT_ENTRY_ORIGIN && !u.search && !u.hash
+    && (op === 'candidate'
+      ? normalNav(r)
+      : isCandidateApiOp(op, r, u.origin))
+}
+
 function active(s: CheckedGatewaySession | null, now: number): s is CheckedGatewaySession {
   return !!s && valid(sessionId,s.sid) && sec(s.iat) && s.iat <= now && s.iat + 300 > now
     && sec(s.exp) && s.exp > now && sec(s.idle_exp) && s.idle_exp > now

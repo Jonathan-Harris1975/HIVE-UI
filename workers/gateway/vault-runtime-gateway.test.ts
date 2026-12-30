@@ -196,3 +196,170 @@ test('selected warm owner release requires a fresh common SAGE demand permit bef
   expect(f.evidence).toHaveBeenCalledTimes(1)
   expect(f.download).not.toHaveBeenCalled()
 })
+
+const entryBase = origin + '/api/v1/vault-enrollment/'
+const navigationHeaders = {
+  'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-site': 'same-origin',
+  'cf-access-jwt-assertion': 'fixture.signed.assertion',
+}
+const accessHeaders = { 'cf-access-jwt-assertion': 'fixture.signed.assertion' }
+const fixtureNonce = 'A'.repeat(43)
+function handoffFixture(f: Awaited<ReturnType<typeof fixture>>) {
+  let prestaged = false
+  let claimed = false
+  let verified = true
+  let registered = false
+  let sid = ''
+  const response = (body: Record<string, unknown>, status = 200) => Response.json(body,
+    { status, headers: { 'cache-control': 'no-store' } })
+  const claim = vi.fn(async (r: Request) => {
+    expect(r.headers.get('cf-access-jwt-assertion')).toBe(accessHeaders['cf-access-jwt-assertion'])
+    expect(r.headers.get('cookie')).toBeNull()
+    expect(r.redirect).toBe('error')
+    expect(r.method).toBe('POST')
+    const input = await r.json() as { context?: { owner?: string; origin?: string; session_id?: string } }
+    if (!verified) return response({ status: 'denied' }, 403)
+    if (r.url === 'https://vault-candidate-handoff.internal/v1/check-owner') {
+      expect(input).toEqual({})
+      return response({ status: 'owner-verified' })
+    }
+    expect(r.url).toBe('https://vault-candidate-handoff.internal/v1/claim-candidate')
+    if (!prestaged || claimed) return response({ status: 'denied' }, 403)
+    expect(input.context).toEqual({ owner: ownerID, origin, session_id: expect.any(String) })
+    // Model the separately trusted private role, not a browser authorization action.
+    claimed = true
+    sid = input.context!.session_id!
+    return response({ status: 'candidate-staged', enrollment_id: attempt })
+  })
+  const enrollment = vi.fn(async (r: Request) => {
+    expect(r.method).toBe('POST')
+    expect(r.headers.get('cf-access-jwt-assertion')).toBeNull()
+    expect(r.headers.get('cookie')).toBeNull()
+    const input = await r.json() as { context: { owner: string; origin: string; session_id: string }; id: string }
+    if (!claimed || input.id !== attempt) return response({ status: 'denied' }, 403)
+    expect(input.context).toEqual({ owner: ownerID, origin, session_id: sid })
+    if (r.url === 'https://vault-enrollment.internal/v1/options') return response({
+      challenge: fixtureNonce, rp: {id: 'hive.example', name: 'HIVE vault export'}, user: {id: fixtureNonce, name: 'Vault owner', displayName: ''},
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      timeout: 90000, attestation: 'none', pubKeyCredParams: [{type: 'public-key', alg: -7},{type:'public-key',alg:-257}],
+    })
+    if (r.url === 'https://vault-enrollment.internal/v1/register') {
+      registered = true
+      return response({ challenge: fixtureNonce, rpId: 'hive.example', userVerification: 'required', timeout: 60000,
+        allowCredentials: [{type:'public-key',id:fixtureNonce}] })
+    }
+    expect(r.url).toBe('https://vault-enrollment.internal/v1/confirm-candidate')
+    if (!registered) return response({ status: 'denied' }, 403)
+    return response({ status: 'public-credential-proposed', fingerprint: 'c'.repeat(64) })
+  })
+  const legacy = vi.fn(() => response({status: 'denied'},403))
+  Object.assign(f.env, {
+    HIVE_VAULT_ENTRY_ORIGIN: origin, HIVE_VAULT_CANDIDATE_PAGE_ENABLED: 'true',
+    HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED: 'true', VAULT_CANDIDATE_OWNER_CLAIM: {fetch: claim},
+    VAULT_CANDIDATE_GATEWAY: {fetch: enrollment}, VAULT_CANDIDATE_INVITATION_GATEWAY: {fetch: legacy},
+    HIVE_VAULT_IDENTITY_PAGE_ENABLED: 'true', HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID: 'fixture-identity-app',
+    HIVE_VAULT_IDENTITY_CONTINUATION_SECRET: 'fixture-distinct-identity-continuation-secret',
+    VAULT_IDENTITY_GATEWAY: {fetch: legacy}, VAULT_REVIEW_IDENTITY_INTAKE: {fetch: legacy},
+    VAULT_REVIEW_OWNER_BINDING: {fetch: legacy},
+  })
+  return { claim, enrollment, legacy, prestage: () => { prestaged=true }, revokeAccess: () => { verified=false },
+    page: () => f.send(origin + '/vault-enrollment', undefined, {headers: navigationHeaders}),
+    post: (op: string, body: Record<string, unknown>) => f.send(entryBase + op, body, {headers: accessHeaders}) }
+}
+
+test('candidate-only bootstrap works without Vault readiness or demand, with independent Access and one-use prestage', async () => {
+  const f = await fixture({ disabled: true, receipts:true })
+  const h = handoffFixture(f)
+  const page = await h.page()
+  expect(page.status).toBe(200)
+  expect(await page.text()).not.toContain('id="invite"')
+  expect((await h.post('options', {})).status).toBe(403)
+  expect(h.enrollment).not.toHaveBeenCalled()
+  expect((await h.post('register', {id:attempt,response:{}})).status).toBe(403)
+  h.prestage()
+  const options = await h.post('options', {})
+  expect(options.status).toBe(200)
+  expect(await options.json()).toMatchObject({ enrollment_id: attempt, options: {authenticatorSelection:{userVerification:'required'}} })
+  expect((await h.post('options', {})).status).toBe(403)
+  const registered = await h.post('register', {id:attempt,response:{fixture:'registration'}})
+  expect(registered.status).toBe(200)
+  expect(await registered.json()).toMatchObject({options:{userVerification:'required'}})
+  const final = await h.post('confirm-candidate', {id:attempt,response:{fixture:'signature'}})
+  expect(final.status).toBe(200)
+  expect(await final.json()).toEqual({status:'public-credential-proposed',fingerprint:'c'.repeat(64)})
+  expect(final.headers.get('set-cookie')).toBeNull()
+  expect(f.sage).not.toHaveBeenCalled()
+  expect(f.evidence).not.toHaveBeenCalled()
+  expect(f.download).not.toHaveBeenCalled()
+  expect(h.legacy).not.toHaveBeenCalled()
+})
+
+test('candidate bootstrap denies absent/expired owner identity, Access, and arbitrary or noncanonical routes', async () => {
+  for (const settings of [{noGrant:true},{stale:true},{wrongOwner:true}]) {
+    const f = await fixture(settings)
+    const h = handoffFixture(f)
+    expect((await h.page()).status).toBe(401)
+    expect(h.claim).not.toHaveBeenCalled()
+    expect(f.sage).not.toHaveBeenCalled()
+  }
+  const f = await fixture()
+  const h = handoffFixture(f)
+  f.env.HIVE_VAULT_ENTRY_OWNER_ID = '987654'
+  expect((await h.page()).status).toBe(401)
+  expect(h.claim).not.toHaveBeenCalled()
+  f.env.HIVE_VAULT_ENTRY_OWNER_ID = ownerID
+  for (const flag of ['false', 'malformed']) {
+    f.env.HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED = flag
+    expect((await h.page()).status).toBe(503)
+  }
+  f.env.HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED = 'true'
+  f.env.HIVE_VAULT_CANDIDATE_PAGE_ENABLED = 'false'
+  expect((await h.page()).status).toBe(503)
+  f.env.HIVE_VAULT_CANDIDATE_PAGE_ENABLED = 'true'
+  const bound = f.env.VAULT_CANDIDATE_OWNER_CLAIM
+  f.env.VAULT_CANDIDATE_OWNER_CLAIM = undefined
+  expect((await h.page()).status).toBe(503)
+  f.env.VAULT_CANDIDATE_OWNER_CLAIM = bound
+  expect((await f.send(origin + '/vault-enrollment', undefined, {headers:navigationHeaders,anonymous:true})).status).toBe(401)
+  expect((await f.send(origin + '/vault-enrollment', undefined, {headers:{...navigationHeaders,'cf-access-jwt-assertion':''}})).status).toBe(403)
+  expect((await h.post('options?unexpected=1', {})).status).toBe(401)
+  expect((await h.post('options', {invite:fixtureNonce})).status).toBe(403)
+  for (const path of ['prestage','administrator','%6fptions','confirm-candidate/']) {
+    expect((await h.post(path, {})).status).toBe(404)
+  }
+  expect((await f.send(entryBase + 'options', {}, {headers:{...accessHeaders,origin:'https://other.example'}})).status).toBe(401)
+  expect(h.claim).not.toHaveBeenCalled()
+  h.revokeAccess()
+  expect((await h.page()).status).toBe(403)
+  expect((await h.post('options', {})).status).toBe(403)
+  expect(h.enrollment).not.toHaveBeenCalled()
+  expect(f.sage).not.toHaveBeenCalled()
+})
+
+test('legacy invite, identity and file review maintain exact Vault readiness and demand gating', async () => {
+  const f = await fixture({ receipts: true })
+  const h = handoffFixture(f)
+  expect((await f.send(origin+'/vault-identity', undefined, {headers:navigationHeaders})).status).toBe(503)
+  // Valid identity configuration, still no runtime receipt; no candidate capability leaks.
+  f.env.HIVE_VAULT_IDENTITY_PUBLIC_CLIENT_ID = 'fixture_identity_app'
+  expect((await f.send(origin+'/vault-identity', undefined, {headers:navigationHeaders})).status).toBe(401)
+  expect((await f.release()).status).toBe(401)
+  expect((await f.send(origin+'/api/v1/vault-approvals/review',{review_id:review},{headers:accessHeaders})).status).toBe(401)
+  expect(h.legacy).not.toHaveBeenCalled()
+  expect(f.evidence).not.toHaveBeenCalled()
+  f.env.HIVE_VAULT_CANDIDATE_HANDOFF_ENABLED = undefined
+  expect((await h.page()).status).toBe(401)
+  expect((await f.send(entryBase+'options',{invite:fixtureNonce})).status).toBe(401)
+  expect(h.claim).not.toHaveBeenCalled()
+  expect(f.sage).not.toHaveBeenCalled()
+  expect((await f.authorize()).status).toBe(200)
+  expect((await f.prepare()).status).toBe(202)
+  f.ready()
+  expect((await h.page()).status).toBe(200)
+  expect(f.sage.mock.calls.some(([r]) => r.url.endsWith('/demand') && r.method==='POST')).toBe(true)
+  f.denyDemand()
+  expect((await h.page()).status).toBe(401)
+  expect((await f.send(origin+'/vault-identity', undefined, {headers:navigationHeaders})).status).toBe(401)
+  expect((await f.release()).status).toBe(401)
+  expect(h.enrollment).not.toHaveBeenCalled()
+})

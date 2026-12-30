@@ -222,6 +222,18 @@ export async function vaultRuntimeGateway(request: Request, env: VaultRuntimeEnv
   return withCookie(jsonResult(statuses[result.state], result), await seal(secret, { ...cap, requestId: result.requestId }), cap.exp - now)
 }
 
+// Candidate bootstrap only. Its caller must select exactly the no-bearer
+// enrollment boundary; never mint a ready capability or demand Vault power.
+export async function authorizedVaultCandidateSession(env: VaultRuntimeEnv, session: SessionPayload | null,
+  readGrant: GrantReader, now = Math.floor(Date.now() / 1000)): Promise<SessionPayload | null> {
+  if (!fresh(session, now) || !valid(numericOwner, env.HIVE_VAULT_ENTRY_OWNER_ID)
+    || typeof env.HIVE_GITHUB_OWNER_LOGIN !== 'string' || !/^[A-Za-z0-9-]{1,39}$/.test(env.HIVE_GITHUB_OWNER_LOGIN)) return null
+  const grant = await readGrant().catch(() => null)
+  if (!grant || !await ownerVerified(env, grant)) return null
+  // Verification is remote and can consume the remaining session lifetime.
+  return fresh(session, Math.floor(Date.now() / 1000)) ? session : null
+}
+
 // Required separately at each existing Vault owner entry/release boundary.
 // This only supplies an authenticated owner session to the unchanged exact
 // WebAuthn, manifest, challenge and one-use release gates.
