@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { deployedLogin } from './deployed-login'
 import { runObservedBrowserJourney } from './deployed-browser-journey'
+import type { SpendResponse } from '../src/lib/llm-spend'
 
 const live = Boolean(process.env.HIVE_UI_E2E_BASE_URL)
 const acceptanceViewports = [[320, 700], [360, 800], [390, 844], [430, 932], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080], [844, 390]]
@@ -311,13 +312,20 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
     await page.route('**/api/auth/activity', (route) => route.fulfill({ json: { ok: true, authenticated: true } }))
     await page.route('**/api/health', (route) => route.fulfill({ json: { ok: true, env: 'synthetic' } }))
     await page.route('**/api/v1/chat/conversations*', (route) => route.fulfill({ json: { ok: true, conversations: [] } }))
-    await page.route('**/api/v1/system/llm-spend', (route) => route.fulfill({ json: {
-      ok: true, available: true, comparisons: [], report: {
-        date: '2026-12-02', collected_at: '2026-12-03T01:00:00Z', source: 'Fixture', scope: 'Account',
-        usd: 0.5, requests: 10, fresh: true, tokens: { tokens_prompt: 100 },
-        models: [{ model: 'fixture/model', usd: 0.5, requests: 10 }],
+    const spendReport: SpendResponse = {
+      ok: true, available: true, expected_date: '2026-12-02',
+      comparisons: [
+        { label: 'Previous day', date: '2026-12-01', available: false },
+        { label: 'Same weekday last week', date: '2026-11-25', available: false },
+      ],
+      report: {
+        date: '2026-12-02', timezone: 'Europe/London', collected_at: '2026-12-03T01:00:00Z',
+        source: 'OpenRouter Analytics API', scope: 'Whole OpenRouter account',
+        usd: 0.5, gbp: null, requests: 10, fresh: true, provisional: true, reconciled: true,
+        tokens: { tokens_prompt: 100 }, models: [{ model: 'fixture/model', usd: 0.5, requests: 10 }],
       },
-    } }))
+    }
+    await page.route('**/api/v1/system/llm-spend', (route) => route.fulfill({ json: spendReport }))
     await page.goto('/llm-spend')
     await expect(page.getByText('fixture/model', { exact: true })).toBeAttached()
     const method = page.locator('summary').filter({ hasText: 'What this report can establish' })
