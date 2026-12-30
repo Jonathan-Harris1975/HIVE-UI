@@ -21,7 +21,7 @@ import { deployedLogin } from './deployed-login'
 const usingRealDeployment = Boolean(process.env.HIVE_UI_E2E_BASE_URL)
 // Authenticated response bodies and credentials must not enter trace files.
 // The approval scope receipt below retains only explicitly selected fields.
-if (usingRealDeployment) test.use({ trace: 'off' })
+if (usingRealDeployment) test.use({ trace: 'off', screenshot: 'off' })
 
 function approvalScopeReceipt(ownerResponse: unknown, queueResponse: unknown, deployedSha: unknown) {
   const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)

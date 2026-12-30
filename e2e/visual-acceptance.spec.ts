@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { deployedLogin } from './deployed-login'
 
 const live = Boolean(process.env.HIVE_UI_E2E_BASE_URL)
 const acceptanceViewports = [[320, 700], [360, 800], [390, 844], [430, 932], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080], [844, 390]]
@@ -89,16 +90,10 @@ async function checkControlNames(page: Page, label: string) {
   expect(unnamed, label + ': visible controls need accessible names').toEqual([])
 }
 
-async function login(page: Page, baseURL: string) {
+async function login(page: Page, origin: string) {
   const key = process.env.HIVE_UI_E2E_ACCESS_KEY?.trim() || ''
   expect(key, 'Production acceptance requires the existing CI access secret').not.toBe('')
-  const origin = new URL(baseURL).origin
-  const response = await page.request.post(origin + '/api/auth/login', {
-    headers: { origin },
-    data: { access_key: key },
-  })
-  expect(response.status()).toBe(200)
-  return origin
+  await deployedLogin(page.request, origin, key)
 }
 
 test.describe('HIVE-UI safe browser visual baseline', () => {
@@ -528,12 +523,14 @@ test.describe('HIVE-UI safe browser visual baseline', () => {
 })
 
 test.describe('HIVE-UI deployed gateway browser acceptance', () => {
+  test.describe.configure({ retries: 0 })
   test.skip(!live, 'Requires live Worker and the existing HIVE_UI_ACCESS_KEY CI secret.')
 
   test('authenticated HIVE operations survive responsive layout and mobile keyboard navigation', async ({ page, baseURL }) => {
-    test.setTimeout(150_000)
-    const origin = await login(page, baseURL!)
+    test.setTimeout(300_000)
+    const origin = new URL(baseURL!).origin
     try {
+      await login(page, origin)
       await page.setViewportSize({ width: 390, height: 844 })
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await page.goto('/', { waitUntil: 'domcontentloaded' })
@@ -622,9 +619,10 @@ test.describe('HIVE-UI deployed gateway browser acceptance', () => {
   })
 
   test('real authenticated AIMS Comms Hub remains usable at phone, tablet and desktop widths', async ({ page, baseURL }) => {
-    test.setTimeout(180_000)
-    const hiveOrigin = await login(page, baseURL!)
+    test.setTimeout(330_000)
+    const hiveOrigin = new URL(baseURL!).origin
     try {
+      await login(page, hiveOrigin)
       const handoff = await page.request.get(hiveOrigin + '/api/auth/comms-handoff?format=json', {
         headers: { origin: hiveOrigin },
       })
@@ -711,14 +709,15 @@ test.describe('HIVE-UI deployed gateway secure chat acceptance', () => {
   test.skip(!live || process.env.HIVE_UI_SECURE_ACCEPTANCE !== 'true',
     'Requires a manually authorised live synthetic acceptance.')
   test('isolated Free reviewed text succeeds through the real owner interface', async ({ page, baseURL }) => {
-    test.setTimeout(90_000)
+    test.setTimeout(240_000)
     const url = new URL(baseURL!).origin
     const readinessPath = '/api/v1/system/redacted-analysis/readiness'
     const analysePath = '/api/v1/system/redacted-analysis/analyse'
     const unsigned = await page.request.get(url + readinessPath)
     expect(unsigned.status()).toBe(401)
-    const origin = await login(page, baseURL!)
+    const origin = url
     try {
+      await login(page, origin)
       const readiness = await page.request.get(origin + readinessPath)
       expect(readiness.status()).toBe(200)
       expect(await readiness.json()).toEqual({ schema: 'redacted-analysis/v1', enabled: true, mode: 'redacted_only', reason: 'ready' })
