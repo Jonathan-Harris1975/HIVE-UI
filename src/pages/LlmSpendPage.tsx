@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { Card, Section, Stat } from '../components/ui'
 import { apiFetch } from '../lib/api'
-import { comparisonHint, spendDate, spendMoney, type SpendResponse } from '../lib/llm-spend'
+import { comparisonHint, spendDate, spendMoney, verifiedSpendResponse, type SpendResponse } from '../lib/llm-spend'
 
 const count = (value: number | undefined) =>
   value === undefined ? 'Unavailable' : value.toLocaleString('en-GB')
@@ -27,13 +27,25 @@ export function LlmSpendPage() {
     setLoading(true)
     setError(null)
     setData(null)
-    void apiFetch<SpendResponse>(
-      `/v1/system/llm-spend${activeDate ? `?date=${encodeURIComponent(activeDate)}` : ''}`,
-      { signal: controller.signal },
-    )
-      .then((result) => {
-        if (!cancelled) setData(result)
-      })
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+    const path = `/v1/system/llm-spend${activeDate ? `?date=${encodeURIComponent(activeDate)}` : ''}`
+    const load = async () => {
+      let result: unknown
+      try {
+        result = await apiFetch<unknown>(path, { signal })
+      } catch (caught) {
+        // A read-only R2 lookup can be shed when the private relay is busy.
+        // Allow one bounded retry of this GET only, never auth or provider work.
+        const status = typeof caught === 'object' && caught !== null && 'status' in caught ? caught.status : null
+        if (![0, 502, 503, 504].includes(status as number) || signal.aborted) throw caught
+        await new Promise<void>(resolve => setTimeout(resolve, 300))
+        signal.throwIfAborted()
+        result = await apiFetch<unknown>(path, { signal })
+      }
+      if (!verifiedSpendResponse(result)) throw new Error('Spend evidence is unverified.')
+      if (!cancelled) setData(result)
+    }
+    void load()
       .catch(() => {
         if (!cancelled)
           setError('The spend report could not be loaded. Try again when the service is available.')

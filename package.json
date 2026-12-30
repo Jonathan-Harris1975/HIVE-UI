@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build && node scripts/prepare-worker-assets.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
-    "typecheck": "tsc -b --pretty false && tsc -p tsconfig.worker.json --pretty false",
+    "typecheck": "tsc -b --pretty false && tsc -p tsconfig.worker.json --pretty false && tsc -p tsconfig.e2e.json --pretty false",
     "check": "npm run verify:lock && npm run verify:vendor && npm run verify:source && npm run test:security && npm run test:browser-runtime && npm run test:ux-contract && npm run typecheck && npm run lint && npm run test:unit && npm run build && npm run verify:dist && npm run test:dist",
     "test:unit": "vitest run --coverage",
     "test:unit:watch": "vitest",

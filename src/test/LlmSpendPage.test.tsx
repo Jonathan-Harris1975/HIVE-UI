@@ -90,4 +90,37 @@ describe('daily LLM spend report', () => {
     expect(screen.queryByText('private upstream detail')).not.toBeInTheDocument()
     expect(screen.queryByText('Recorded USD spend')).not.toBeInTheDocument()
   })
+  it('recovers one shed read-only GET within the same bounded request budget', async () => {
+    fetchReport.mockRejectedValueOnce(Object.assign(new Error('private relay unavailable'), { status: 503 }))
+      .mockResolvedValueOnce(fixture())
+    render(<LlmSpendPage />)
+    expect(await screen.findByText('Recorded USD spend')).toBeInTheDocument()
+    expect(fetchReport).toHaveBeenCalledTimes(2)
+    expect(fetchReport.mock.calls.map(([path]) => path)).toEqual(Array(2).fill('/v1/system/llm-spend'))
+    expect(fetchReport.mock.calls[0][1]?.signal).toBe(fetchReport.mock.calls[1][1]?.signal)
+    expect(fetchReport.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true)
+  })
+
+  it('never retries an authentication failure or an uncertain response shape', async () => {
+    fetchReport.mockRejectedValueOnce(Object.assign(new Error('private auth evidence'), { status: 401 }))
+    const view = render(<LlmSpendPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('The spend report could not be loaded')
+    expect(fetchReport).toHaveBeenCalledTimes(1)
+    view.unmount()
+    fetchReport.mockResolvedValueOnce({ ...fixture(), comparisons: undefined })
+    render(<LlmSpendPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('The spend report could not be loaded')
+    expect(screen.queryByText('Recorded USD spend')).not.toBeInTheDocument()
+    expect(fetchReport).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not retry a transient failure indefinitely or fabricate zero after both attempts fail', async () => {
+    fetchReport.mockRejectedValue(Object.assign(new Error('private upstream failure'), { status: 502 }))
+    render(<LlmSpendPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('The spend report could not be loaded')
+    expect(fetchReport).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('Recorded USD spend')).not.toBeInTheDocument()
+    expect(screen.queryByText('US$0.00')).not.toBeInTheDocument()
+  })
+
 })
