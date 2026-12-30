@@ -1,11 +1,13 @@
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers'
-import { OwnerEvidence, canonical, exact, ownerPolicy } from './owner-evidence.mjs'
+import { OwnerEvidence, canonical, exact, ownerPolicy, ownerHistory } from './owner-evidence.mjs'
+import { ownerCustody, ownerCustodySelected, ownerCustodyAvailable } from './owner-custody.mjs'
+import { matchesCoverageVersion, readCoverage, recordCoverage, sameCoverage, coverageAck, readCoverageRequest } from './owner-coverage.mjs'
 
 const privateHost = 'https://vault-approval-evidence.internal'
 const MAX = 16_384
 const privatePaths = new Map()
 privatePaths.set('intake', ['/v1/stage'])
-privatePaths.set('gateway', ['/v1/review', '/v1/options', '/v1/verify', '/v1/record-proof'])
+privatePaths.set('gateway', ['/v1/review', '/v1/options', '/v1/verify', '/v1/record-proof', '/v1/arm-owner-receipt', '/v1/confirm-owner-receipt'])
 privatePaths.set('signer', ['/v1/consume'])
 privatePaths.set('relay', ['/v1/owner-delivery-evidence/inspect'])
 privatePaths.set('release', ['/v1/owner-delivery-evidence/consume'])
@@ -13,6 +15,7 @@ const methods = {
   '/v1/stage': 'stage', '/v1/review': 'review', '/v1/options': 'options', '/v1/verify': 'verify',
   '/v1/owner-delivery-evidence/inspect': 'inspectDelivery',
   '/v1/consume': 'consume', '/v1/record-proof': 'recordProof', '/v1/owner-delivery-evidence/consume': 'takeDelivery',
+  '/v1/arm-owner-receipt':'armReceipt', '/v1/confirm-owner-receipt':'claimReceipt',
 }
 function result(status, value) {
   const body = canonical(value)
@@ -77,9 +80,61 @@ export class VaultEvidenceRelease extends WorkerEntrypoint {
   fetch(request) { return internal(this.env, 'release', request) }
 }
 
+// Only this named private service binding is used by SAGE. The legacy
+// old grant/relay history is complete only after the reviewed exact immutable
+// baseline is independently recorded by both named private components.
+export class VaultEvidenceHistory extends WorkerEntrypoint {
+  async fetch(request) {
+    try {
+      const policy=ownerPolicy(this.env)
+      if(!policy || !ownerCustodySelected(this.env) || !this.env.VAULT_OWNER_STORE ||
+        !this.env.VAULT_RECEIPT_RELAY_HISTORY) return deny()
+      if(request.method==='POST'&&request.url===privateHost+'/v1/history-coverage') {
+        const marker=await readCoverageRequest(request)
+        if(!matchesCoverageVersion(this.env,marker,'evidence'))return deny()
+        const body=canonical(marker),init={method:'POST',headers:{'content-type':'application/json'},body,redirect:'error',signal:AbortSignal.timeout(4000)}
+        const relay=await this.env.VAULT_RECEIPT_RELAY_HISTORY.fetch(new Request('https://vault-release-relay-history.internal/v1/coverage',init))
+        if(relay.status!==200||relay.headers.get('cache-control')!=='no-store'||!coverageAck(await json(relay),marker))return deny()
+        return this.env.VAULT_OWNER_STORE.getByName(policy.instance).fetch(new Request(privateHost+'/v1/record-history-coverage',{...init,signal:AbortSignal.timeout(4000)}))
+      }
+      if(request.method!=='GET'||request.body||request.url!==privateHost+'/v1/history-aggregate')return deny()
+      const signal=AbortSignal.timeout(4000)
+      const [a,b]=await Promise.all([
+        this.env.VAULT_OWNER_STORE.getByName(policy.instance).fetch(new Request(privateHost+'/v1/current-history',{signal,redirect:'error'})),
+        this.env.VAULT_RECEIPT_RELAY_HISTORY.fetch(new Request('https://vault-release-relay-history.internal/v1/status',{signal,redirect:'error'})),
+      ])
+      if(a.status!==200 || b.status!==200 || [a,b].some(r=>r.headers.get('cache-control')!=='no-store')) return deny()
+      const grants=await json(a),relay=await json(b)
+      const count=v=>Number.isSafeInteger(v)&&v>=0
+      const stamp=v=>v===null||typeof v==='string'&&Number.isFinite(Date.parse(v))
+      if(!exact(grants,['revision','active','unresolved','lastActivityAt','coverage']) ||
+        !exact(relay,['revision','active','unresolved','lastActivityAt','coverage']) ||
+        !/^[a-f0-9]{64}$/.test(grants.revision) || !count(relay.revision) ||
+        ![grants.active,relay.active,grants.unresolved,relay.unresolved].every(count) ||
+        ![grants.lastActivityAt,relay.lastActivityAt].every(stamp)) return deny()
+      const complete=sameCoverage(grants.coverage,relay.coverage)&&matchesCoverageVersion(this.env,grants.coverage,'evidence')
+      const coverage=complete?grants.coverage:null
+      const last=[grants.lastActivityAt,relay.lastActivityAt].filter(Boolean).sort().at(-1)??null
+      const revision=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(
+        canonical({coverage,grants:grants.revision,relay:relay.revision,active:[grants.active,relay.active],unresolved:[grants.unresolved,relay.unresolved]})))),
+        b=>b.toString(16).padStart(2,'0')).join('')
+      return result(200,{version:1,scope:'all-vault-owner-grants-and-browser-relay',observedAt:new Date().toISOString(),
+        revision,complete,active:grants.active+relay.active,unresolved:grants.unresolved+relay.unresolved,
+        coverageSince:coverage?.coverageSince??null,lastActivityAt:last})
+    } catch {return deny()}
+  }
+}
+
 export class VaultOwnerStore extends DurableObject {
   async fetch(request) {
     const policy = ownerPolicy(this.env)
+    if (policy && ownerCustodySelected(this.env) && request.method==='GET' && !request.body &&
+      request.url===privateHost+'/v1/current-history') {
+      try {return result(200,{...await ownerHistory(await this.ctx.storage.get('v1')),coverage:await readCoverage(this.ctx.storage,this.env,'evidence')})} catch {return deny()}
+    }
+    if(policy&&ownerCustodySelected(this.env)&&request.method==='POST'&&request.url===privateHost+'/v1/record-history-coverage') {
+      try {return result(200,await recordCoverage(this.ctx.storage,this.env,'evidence',await readCoverageRequest(request)))} catch {return deny()}
+    }
     if (!policy || !this.env.VAULT_IDENTITY_OAUTH || request.method !== 'POST') return deny()
     try {
       const path = new URL(request.url).pathname
@@ -105,7 +160,18 @@ export class VaultOwnerStore extends DurableObject {
         if (response.status !== 200) throw Error('denied')
         return json(response)
       }
-      const core = new OwnerEvidence({ policy, db, oauth })
+      if (![undefined,'false','true'].includes(this.env.VAULT_OWNER_CUSTODY_ENABLED)) return deny()
+      const receipts=ownerCustodySelected(this.env)
+      if(receipts&&(!ownerCustodyAvailable(this.env,'finish')||!await readCoverage(this.ctx.storage,this.env,'evidence')))return deny()
+      const core = new OwnerEvidence({ policy, db, oauth, ownerReceipts:receipts })
+      if (operation==='armReceipt' || operation==='claimReceipt') {
+        if (!ownerCustodySelected(this.env)) return deny()
+        if (operation==='claimReceipt') {
+          const claim=await core.claimReceipt(value)
+          if (await ownerCustody(this.env,'finish',claim)!==true) return deny()
+          return result(200,await core.confirmReceipt(claim))
+        }
+      }
       return result(200, await core[operation](value))
     } catch { return deny() }
   }

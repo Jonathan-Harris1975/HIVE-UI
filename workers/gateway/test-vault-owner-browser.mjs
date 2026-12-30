@@ -186,3 +186,37 @@ test('incoming owner disconnect aborts the exact post-approval private download 
   assert.equal((await pending).status, 403)
   assert.equal(attempts, 1)
 })
+
+test('selected proof of ciphertext possession uses random challenge, exact same session and explicit receipt',async()=>{
+  const {env}=setup({HIVE_VAULT_OWNER_RECEIPTS_ENABLED:'true'})
+  const old=env.VAULT_BROWSER_OWNER_EVIDENCE.fetch
+  const oldRelay=env.VAULT_OWNER_DOWNLOAD_GATEWAY.fetch
+  let armed,claimed
+  env.VAULT_BROWSER_OWNER_EVIDENCE.fetch=async request=>{
+    if(request.url.endsWith('/arm-owner-receipt')) { armed=await request.json()
+      return jsonResult(200,{status:'receipt_armed',delivery_id:armed.delivery_id}) }
+    if(request.url.endsWith('/confirm-owner-receipt')) { claimed=await request.json()
+      return jsonResult(200,{status:'receipt_confirmed',delivery_id:claimed.delivery_id}) }
+    return old(request)
+  }
+  env.VAULT_OWNER_DOWNLOAD_GATEWAY.fetch=async request=>{
+    const r=await oldRelay(request),headers=new Headers(r.headers)
+    headers.set('x-vault-owner-protocol','receipt-v1')
+    return new Response(r.body,{status:r.status,headers})
+  }
+  const v=await ownerBrowserApproval(req('verify',{review_id,confirmation,manifest_sha256,credential:{}}),env,session,'verify',date)
+  assert.equal(v.status,200)
+  const challenge=v.headers.get('x-vault-receipt-challenge'),delivery_id=v.headers.get('x-vault-delivery-id')
+  assert.match(challenge,/^[a-f0-9]{64}$/);assert.equal(delivery_id,'c'.repeat(32))
+  const bytes=await v.arrayBuffer()
+  const proof=createHash('sha256').update(Buffer.from(challenge,'hex')).update(Buffer.from(bytes)).digest('hex')
+  assert.deepEqual(armed,{delivery_id,origin,session_id:session.sid,expected_proof:proof})
+  assert.equal(v.headers.has('x-vault-work-id'),false)
+  assert.equal(v.headers.has('x-vault-expected-proof'),false)
+  assert.equal((await ownerBrowserApproval(req('receipt',{delivery_id,proof}),env,null,'receipt',date)).status,401)
+  assert.equal((await ownerBrowserApproval(req('receipt',{delivery_id,proof}),env,session,'receipt',date)).status,200)
+  assert.deepEqual(claimed,{delivery_id,origin,session_id:session.sid,proof})
+  const page=await vaultOwnerPage(new Request(origin+'/vault-approval'),env,session).text()
+  assert.ok(page.indexOf("post('receipt'")<page.indexOf('URL.createObjectURL'))
+  assert.equal((await ownerBrowserApproval(req('receipt',{delivery_id,proof}),setup().env,session,'receipt',date)).status,403)
+})

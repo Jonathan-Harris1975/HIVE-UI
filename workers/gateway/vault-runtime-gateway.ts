@@ -5,6 +5,7 @@ import { readCookie, type SessionPayload } from './security'
 
 export interface VaultRuntimeEnv {
   HIVE_VAULT_WAKE_ENABLED?: string
+  HIVE_VAULT_OWNER_RECEIPTS_ENABLED?: string
   HIVE_VAULT_WAKE_INGRESS_TOKEN?: string
   HIVE_VAULT_WAKE_OWNER_TOKEN?: string
   VAULT_SAGE_WAKE?: Fetcher
@@ -152,6 +153,30 @@ async function sageRequest(env: VaultRuntimeEnv, requestId: string, start: boole
     return value as WakeResult
   } catch { return null }
 }
+async function admitOwnerDemand(env: VaultRuntimeEnv, requestId: string): Promise<boolean> {
+  // Warm owner grant/release paths must possess the common pair demand,
+  // not merely a prior readiness receipt. The explicit owner capability is
+  // authenticated before this fixed, body-free SAGE call. No retry.
+  if (!enabled(env) || !hex32.test(requestId)) return false
+  try {
+    const response=await env.VAULT_SAGE_WAKE!.fetch(new Request(sage+'/'+requestId+'/demand',{
+      method:'POST',redirect:'manual',headers:{
+        authorization:'Bearer '+env.HIVE_VAULT_WAKE_OWNER_TOKEN,
+        'x-sage-vault-wake-ingress-token':env.HIVE_VAULT_WAKE_INGRESS_TOKEN!,accept:'application/json'},
+      signal:AbortSignal.timeout(8_000),
+    }))
+    if (response.status!==200 || response.headers.has('location') ||
+        response.headers.get('cache-control')!=='no-store') return false
+    const value=record(await boundedJson(response,1024,false))
+    if (!value || !exact(value,['version','requestId','demandRevision','observedAt','allowed']) ||
+      value.version!==1 || value.requestId!==requestId || value.allowed!==true ||
+      !Number.isSafeInteger(value.demandRevision) || (value.demandRevision as number)<1 ||
+      typeof value.observedAt!=='string' || !iso.test(value.observedAt)) return false
+    const at=Date.parse(value.observedAt), now=Date.now()
+    return Number.isFinite(at) && at<=now+5000 && at>=now-60000
+  } catch { return false }
+}
+
 export async function vaultRuntimeGateway(request: Request, env: VaultRuntimeEnv, session: SessionPayload | null,
   secret: string, readGrant: GrantReader, now = Math.floor(Date.now() / 1000)): Promise<Response> {
   const url = new URL(request.url)
@@ -202,11 +227,14 @@ export async function vaultRuntimeGateway(request: Request, env: VaultRuntimeEnv
 // WebAuthn, manifest, challenge and one-use release gates.
 export async function authorizedVaultReadySession(request: Request, env: VaultRuntimeEnv, session: SessionPayload | null,
   secret: string, readGrant: GrantReader, now = Math.floor(Date.now() / 1000)): Promise<SessionPayload | null> {
-  if (!enabled(env) || secret.length < 24 || !fresh(session, now)) return null
+  if (!enabled(env) || secret.length < 24 || !fresh(session, now) ||
+    ![undefined,'false','true'].includes(env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED)) return null
   const grant = await readGrant().catch(() => null)
   if (!grant) return null
   const cap = await unseal(secret, request, session, env.HIVE_VAULT_ENTRY_OWNER_ID!, grant, now)
   if (!cap || !await ownerVerified(env, grant)) return null
   const result = await sageRequest(env, cap.requestId, false, Math.floor(Date.now() / 1000))
-  return result?.state === 'ready' && cap.exp > Math.floor(Date.now() / 1000) ? session : null
+  if (result?.state !== 'ready' || cap.exp <= Math.floor(Date.now() / 1000)) return null
+  if (env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED==='true' && !await admitOwnerDemand(env,cap.requestId)) return null
+  return cap.exp > Math.floor(Date.now()/1000) ? session : null
 }

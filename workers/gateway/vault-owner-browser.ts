@@ -6,11 +6,12 @@ import type { CheckedGatewaySession, VaultApprovalGatewayEnv } from './vault-app
 
 export interface VaultOwnerBrowserEnv extends VaultApprovalGatewayEnv {
   HIVE_VAULT_BROWSER_UV_ENABLED?: string
+  HIVE_VAULT_OWNER_RECEIPTS_ENABLED?: string
   VAULT_BROWSER_OWNER_EVIDENCE?: ApprovalBinding
   VAULT_OWNER_DOWNLOAD_GATEWAY?: ApprovalBinding
 }
 
-type Operation = 'review' | 'options' | 'verify'
+type Operation = 'review' | 'options' | 'verify' | 'receipt'
 const evidenceOrigin = 'https://vault-approval-evidence.internal'
 const ownerDownload = 'https://vault-owner-download.internal/v1/approved-owner-ciphertext'
 // Bound both Worker and Android buffering until separate memory acceptance.
@@ -20,6 +21,7 @@ export function ownerApprovalOperation(path: string): Operation | null {
   if (path === 'v1/vault-approvals/review') return 'review'
   if (path === 'v1/vault-approvals/options') return 'options'
   if (path === 'v1/vault-approvals/verify') return 'verify'
+  if (path === 'v1/vault-approvals/receipt') return 'receipt'
   return null
 }
 export const ownerApprovalPage = '/vault-approval'
@@ -36,7 +38,7 @@ async function service(binding: ApprovalBinding, uri: string, input: JsonRecord,
 }
 
 function enabled(env: VaultOwnerBrowserEnv) {
-  return env.HIVE_VAULT_BROWSER_UV_ENABLED === 'true' && env.HIVE_VAULT_BROWSER_APPROVAL_ENABLED === 'true'
+  return [undefined,'false','true'].includes(env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED) && env.HIVE_VAULT_BROWSER_UV_ENABLED === 'true' && env.HIVE_VAULT_BROWSER_APPROVAL_ENABLED === 'true'
     && env.VAULT_BROWSER_OWNER_EVIDENCE && env.VAULT_BROWSER_APPROVAL_SIGNER
     && env.VAULT_OWNER_DOWNLOAD_GATEWAY && validOrigin(env.HIVE_VAULT_APPROVAL_UI_ORIGIN)
 }
@@ -63,13 +65,22 @@ export async function ownerBrowserApproval(
   if (!active(session, now)) return jsonResult(401, { status: 'signed_session_required' })
   try {
     const body = record(await boundedJson(request, 12_288))
+    const context = { origin, session_id: session.sid }
+    const selected = env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED === 'true'
+    if (operation === 'receipt') {
+      if (!selected || !body || !exact(body,['delivery_id','proof']) ||
+        !valid(hex32,body.delivery_id) || !valid(hex64,body.proof)) throw new Error('approval denied')
+      const receipt = await service(evidence, evidenceOrigin+'/v1/confirm-owner-receipt',{...body,...context})
+      if (!exact(receipt,['status','delivery_id']) || receipt.status !== 'receipt_confirmed' ||
+        receipt.delivery_id !== body.delivery_id) throw new Error('approval denied')
+      return jsonResult(200,{status:'receipt_confirmed'})
+    }
     const expected = operation === 'review' ? ['review_id'] : ['review_id', 'confirmation', 'manifest_sha256']
     if (operation === 'verify') expected.push('credential')
     if (!body || !exact(body, expected) || !nonce(body.review_id)) throw new Error('approval denied')
     if (operation !== 'review' && (body.confirmation !== intentAction || !valid(hex64, body.manifest_sha256))) {
       throw new Error('approval denied')
     }
-    const context = { origin, session_id: session.sid }
     const response = await service(evidence, `${evidenceOrigin}/v1/${operation}`, { ...body, ...context })
     if (operation === 'review') {
       const { object_id, sha256, size_bytes, manifest_sha256, expires_at } = response
@@ -111,7 +122,20 @@ export async function ownerBrowserApproval(
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: canonical({ ...context, delivery_id: saved.delivery_id }), signal: relaySignal,
     }))
+    if (selected ? ciphertext.headers.get('x-vault-owner-protocol') !== 'receipt-v1' :
+      ciphertext.headers.has('x-vault-owner-protocol')) throw new Error('approval denied')
     const bytes = await exactCiphertext(ciphertext, saved.size_bytes, saved.sha256)
+    const receiptHeaders: Record<string,string> = {}
+    if (selected) {
+      const challenge = crypto.getRandomValues(new Uint8Array(32))
+      const proof = await ownerPossessionProof(challenge,bytes)
+      const armed = await service(evidence, evidenceOrigin+'/v1/arm-owner-receipt',
+        {...context,delivery_id:saved.delivery_id,expected_proof:proof})
+      if (!exact(armed,['status','delivery_id']) || armed.status!=='receipt_armed' ||
+        armed.delivery_id!==saved.delivery_id) throw new Error('approval denied')
+      receiptHeaders['x-vault-receipt-challenge']=Array.from(challenge,b=>b.toString(16).padStart(2,'0')).join('')
+      receiptHeaders['x-vault-delivery-id']=saved.delivery_id
+    }
     if (relaySignal.aborted || Math.floor(Date.now() / 1000) >= saved.expires_at) throw new Error('approval denied')
     return new Response(bytes, {
       status: 200,
@@ -124,11 +148,23 @@ export async function ownerBrowserApproval(
         'cross-origin-resource-policy': 'same-origin',
         'referrer-policy': 'no-referrer',
         'x-content-type-options': 'nosniff',
+        ...receiptHeaders,
       },
     })
   } catch {
     return jsonResult(403, { status: 'denied' })
   }
+}
+
+export async function ownerPossessionProof(challenge: Uint8Array, bytes: Uint8Array): Promise<string> {
+  if (challenge.length!==32 || !bytes.length || bytes.length>releaseMax) throw new Error('approval denied')
+  const combined=new Uint8Array(32+bytes.length)
+  combined.set(challenge)
+  combined.set(bytes,32)
+  try {
+    const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',combined))
+    return Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('')
+  } finally { combined.fill(0) }
 }
 
 async function exactCiphertext(response: Response, size: number, expected: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -161,6 +197,23 @@ async function exactCiphertext(response: Response, size: number, expected: strin
   if (taken !== size || digest !== expected) throw new Error('approval denied')
   return bytes
 }
+
+const ownerReceiptScript = `
+    const challenge = res.headers.get('x-vault-receipt-challenge')
+    const delivery_id = res.headers.get('x-vault-delivery-id')
+    {
+      if (!/^[a-f0-9]{64}$/.test(challenge || '') || !/^[a-f0-9]{32}$/.test(delivery_id || '')) throw new Error('denied')
+      const combined = new Uint8Array(32 + bytes.length)
+      combined.set(Uint8Array.from(challenge.match(/../g), pair => parseInt(pair,16)))
+      combined.set(bytes,32)
+      let proof
+      try {
+        proof = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',combined)), b=>b.toString(16).padStart(2,'0')).join('')
+      } finally { combined.fill(0) }
+      const receipt = await post('receipt',{delivery_id,proof})
+      if (receipt?.status !== 'receipt_confirmed') throw new Error('denied')
+    }
+`
 
 const ownerPageScript = `
 const api = '/api/v1/vault-approvals/'
@@ -241,6 +294,8 @@ confirm.addEventListener('click', async () => {
     }
     const sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('')
     if (read !== bytes.length || sha !== manifest.sha256) throw new Error('denied')
+    /* OWNER_RECEIPT */
+    // This is verified browser possession, not proof of an OS save.
     local = URL.createObjectURL(new Blob([bytes], {type: 'application/octet-stream'}))
     save.href = local
     save.download = name
@@ -262,11 +317,13 @@ export function vaultOwnerPage(
   if (!enabled(env) || request.method !== 'GET' || new URL(request.url).origin !== env.HIVE_VAULT_APPROVAL_UI_ORIGIN
     || new URL(request.url).search || !active(session, now)) return jsonResult(503, { status: 'unavailable' })
   const csp = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, '0')).join('')
+  const script = ownerPageScript.replace('/* OWNER_RECEIPT */',
+    env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED === 'true' ? ownerReceiptScript : '')
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Approve an encrypted vault export</title><main><h1>Approve an encrypted vault export</h1><p id="status" role="status">Loading exact file details…</p>
 <dl id="details" hidden><dt>Encrypted file reference</dt><dd><code id="object_id"></code></dd><dt>SHA-256</dt><dd><code id="sha256"></code></dd>
 <dt>Size in bytes</dt><dd id="size_bytes"></dd><dt>Approval manifest SHA-256</dt><dd><code id="manifest_sha256"></code></dd></dl>
-<button type="button" id="confirm" disabled>Approve this exact encrypted file</button><a id="save" hidden>Save encrypted file</a></main><script nonce="${csp}">${ownerPageScript}</script></html>`
+<button type="button" id="confirm" disabled>Approve this exact encrypted file</button><a id="save" hidden>Save encrypted file</a></main><script nonce="${csp}">${script}</script></html>`
   return new Response(html, { headers: {
     'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store, max-age=0', 'referrer-policy': 'no-referrer',
     'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'cross-origin-resource-policy': 'same-origin',
