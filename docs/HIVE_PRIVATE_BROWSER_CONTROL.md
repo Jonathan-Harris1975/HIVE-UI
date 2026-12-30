@@ -1,6 +1,6 @@
-# Private browser testing in HIVE
+# Historical private browser fixture tests in HIVE
 
-Public web search is a separate feature. Live browser sign-in is off.
+This page records the earlier synthetic fixture only, not current production availability. The live private browser has a separate authenticated workspace and agent controls; its availability depends on the current deployed gateway and broker. Public web search remains a separate feature. See [workspace gateway](HIVE_PRIVATE_BROWSER_WORKSPACE.md) for the boundary and current source for route contracts. Do not infer live readiness from fixture results.
 
 ## HIVE Chat simulation
 

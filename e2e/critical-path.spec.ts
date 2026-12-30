@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { writeFile } from 'node:fs/promises'
+import { deployedLogin } from './deployed-login'
 
 // End-to-end coverage for the path the readiness audit found completely
 // unverified: login through the edge layer, a session cookie, one streamed
@@ -20,7 +21,7 @@ import { writeFile } from 'node:fs/promises'
 const usingRealDeployment = Boolean(process.env.HIVE_UI_E2E_BASE_URL)
 // Authenticated response bodies and credentials must not enter trace files.
 // The approval scope receipt below retains only explicitly selected fields.
-if (usingRealDeployment) test.use({ trace: 'off' })
+if (usingRealDeployment) test.use({ trace: 'off', screenshot: 'off' })
 
 function approvalScopeReceipt(ownerResponse: unknown, queueResponse: unknown, deployedSha: unknown) {
   const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -229,19 +230,18 @@ test.describe('HIVE-UI critical path', () => {
 })
 
 test.describe('HIVE-UI deployed gateway', () => {
+  // Do not repeat a live wake or any other authenticated operation automatically.
+  test.describe.configure({ retries: 0 })
   test.skip(!usingRealDeployment, 'Requires HIVE_UI_E2E_BASE_URL pointing at the deployed Worker.')
 
   test('spend evidence renders and Operations remains fresh', async ({ page, baseURL }) => {
-    test.setTimeout(120_000)
+    test.setTimeout(300_000)
     const accessKey = process.env.HIVE_UI_E2E_ACCESS_KEY?.trim() ?? ''
     expect(Boolean(accessKey)).toBe(true)
     const origin = new URL(baseURL!).origin
-    const login = await page.request.post('/api/auth/login', {
-      headers: { origin }, data: { access_key: accessKey },
-    })
-    expect(login.status()).toBe(200)
     let clockInstalled = false
     try {
+      await deployedLogin(page.request, origin, accessKey)
       const spend = await page.request.get('/api/v1/system/llm-spend', { timeout: 20_000 })
       expect(spend.status()).toBe(200)
       const evidence = await spend.json()
@@ -286,7 +286,7 @@ test.describe('HIVE-UI deployed gateway', () => {
   })
 
   test('real Worker login, session, HIVE proxy, communications handoff and AIMS delegation', async ({ request, baseURL }, testInfo) => {
-    test.setTimeout(120_000)
+    test.setTimeout(300_000)
     const accessKey = process.env.HIVE_UI_E2E_ACCESS_KEY?.trim() ?? ''
     expect(accessKey, 'HIVE_UI_E2E_ACCESS_KEY must be configured for deployed integration').not.toBe('')
     expect(baseURL).toBeTruthy()
@@ -307,14 +307,8 @@ test.describe('HIVE-UI deployed gateway', () => {
     const anonymousRestricted = await request.get(restrictedCapability, { maxRedirects: 0, timeout: 10_000 })
     expect(anonymousRestricted.status(), 'restricted capability requires a UI session').toBe(401)
 
-    const login = await request.post('/api/auth/login', {
-      headers: { origin: hiveOrigin },
-      data: { access_key: accessKey },
-    })
-    expect(login.status()).toBe(200)
-    expect((await login.json()).authenticated).toBe(true)
-
     try {
+      await deployedLogin(request, hiveOrigin, accessKey)
       const session = await request.get('/api/auth/session', { headers: { origin: hiveOrigin } })
       expect(session.status()).toBe(200)
       expect((await session.json()).authenticated).toBe(true)
