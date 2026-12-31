@@ -33,7 +33,11 @@ test('restricted status and isolated redacted analysis use the primary on the de
     const wrangler = await readFile(join(root, 'wrangler.toml'), 'utf8')
     const compatibilityDate = /^compatibility_date\s*=\s*"([\d-]+)"\s*$/m.exec(wrangler)?.[1]
     assert.match(compatibilityDate ?? '', /^\d{4}-\d{2}-\d{2}$/)
-    assert.doesNotMatch(wrangler, /^compatibility_flags\s*=/m, 'mirror Worker flags in this fixture before changing them')
+    const flagsLine = /^compatibility_flags\s*=\s*(\[[^\n]*\])\s*$/m.exec(wrangler)?.[1]
+    assert.ok(flagsLine, 'mirror exact required Worker flags')
+    const compatibilityFlags = JSON.parse(flagsLine)
+    assert.deepEqual(compatibilityFlags, ['fetch_redirect_error', 'enable_request_signal'])
+    const flags = JSON.stringify(compatibilityFlags)
 
     const entry = join(dir, 'entry.ts')
     const template = (relative) => JSON.stringify(join(root, relative))
@@ -116,7 +120,7 @@ const config :Workerd.Config = (
   services = [
     (name = "gateway", worker = (
       modules = [(name = "gateway.mjs", esModule = embed "gateway.mjs")],
-      compatibilityDate = "${compatibilityDate}", globalOutbound = "forbidden-outbound",
+      compatibilityDate = "${compatibilityDate}", compatibilityFlags = ${flags}, globalOutbound = "forbidden-outbound",
       bindings = [
         (name = "HIVE_UI_SESSION_SECRET", text = "workerd-fixture-only-session-signing-key"),
         (name = "HIVE_ADMIN_TOKEN", text = "fixture-hive-bearer"),
@@ -219,5 +223,86 @@ const config :Workerd.Config = (
       await stopped
     }
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+// Reproduce the actual cross-Worker request construction and deserialize path:
+// fetch_redirect_error must be present on BOTH old-date Workers. A redirect
+// may not reach an alternate host, and explicit cancellation stays fail-closed.
+test('Vault old-date named bindings support strict redirect rejection and explicit abort', {timeout:15_000}, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hive-vault-compat-workerd-'))
+  let child
+  let output = ''
+  try {
+    const wrangler = await readFile(join(root, 'wrangler.toml'), 'utf8')
+    const gatewayFlags = JSON.parse(/^compatibility_flags\s*=\s*(\[[^\n]*\])\s*$/m.exec(wrangler)[1])
+    const gatewayDate = /^compatibility_date\s*=\s*"([\d-]+)"\s*$/m.exec(wrangler)[1]
+    for (const file of [
+      'workers/gateway/wrangler.vault-approval-signer.jsonc',
+      'services/vault-owner-evidence/wrangler.entry-producer.jsonc',
+      'services/vault-owner-evidence/wrangler.prerequisites.jsonc',
+      'services/vault-owner-evidence/wrangler.delivery-access.jsonc',
+      'services/vault-owner-evidence/wrangler.jsonc',
+      'services/vault-owner-download/wrangler.jsonc',
+    ]) {
+      const source = await readFile(join(root, file), 'utf8')
+      const flags = JSON.parse(/"compatibility_flags"\s*:\s*(\[[^\n]*\])/.exec(source)[1])
+      assert.ok(flags.includes('fetch_redirect_error'), file)
+    }
+    const receiver = await readFile(join(root, 'services/vault-owner-evidence/wrangler.entry-producer.jsonc'), 'utf8')
+    const receiverFlags = JSON.parse(/"compatibility_flags"\s*:\s*(\[[^\n]*\])/.exec(receiver)[1])
+    const receiverDate = /"compatibility_date"\s*:\s*"([\d-]+)"/.exec(receiver)[1]
+    await writeFile(join(dir,'caller.mjs'), `
+      export default {async fetch(r,env) {
+        const path=new URL(r.url).pathname
+        const controller=new AbortController()
+        const target=new Request('https://fixed.internal'+path,{method:'POST',redirect:'error',signal:controller.signal,body:'fixture'})
+        if(path==='/abort')setTimeout(()=>controller.abort(),80)
+        try {
+          const response=await env.VAULT.fetch(target)
+          if(response.status!==200)return new Response('blocked',{status:403})
+          return new Response(await response.text(),{status:response.status})
+        } catch {return new Response('blocked',{status:403})}
+      }}
+    `)
+    await writeFile(join(dir,'receiver.mjs'), `
+      import { WorkerEntrypoint } from 'cloudflare:workers'
+      export class Fixture extends WorkerEntrypoint {
+        async fetch(r) {
+          const path=new URL(r.url).pathname
+          if(path==='/redirect')return Response.redirect('https://must-not-follow.invalid/',307)
+          if(path==='/abort')return new Promise(resolve=>{
+            r.signal.addEventListener('abort',()=>resolve(new Response('aborted',{status:403})),{once:true})
+            setTimeout(()=>resolve(new Response('missed',{status:500})),700)
+          })
+          return r.method==='POST'&&await r.text()==='fixture' ? new Response('strict'):new Response('invalid',{status:500})
+        }
+      }
+      export default {fetch(){return new Response('denied',{status:403})}}
+    `)
+    await writeFile(join(dir,'fixture.capnp'),`
+      using Workerd = import "/workerd/workerd.capnp";
+      const config :Workerd.Config = (services=[
+        (name="caller",worker=(modules=[(name="caller.mjs",esModule=embed "caller.mjs")],compatibilityDate="${gatewayDate}",compatibilityFlags=${JSON.stringify(gatewayFlags)},bindings=[(name="VAULT",service=(name="receiver",entrypoint="Fixture"))],globalOutbound="internet")),
+        (name="receiver",worker=(modules=[(name="receiver.mjs",esModule=embed "receiver.mjs")],compatibilityDate="${receiverDate}",compatibilityFlags=${JSON.stringify(receiverFlags)},globalOutbound="internet")),
+        (name="internet",network=(allow=[]))
+      ],sockets=[(name="http",address="127.0.0.1:0",http=(),service="caller")]);
+    `)
+    const socket=createServer().listen(0,'127.0.0.1');await once(socket,'listening')
+    const {port}=socket.address();await new Promise(resolve=>socket.close(resolve))
+    child=spawn(process.env.WORKERD_BIN ?? 'workerd',['serve','-s',`http=127.0.0.1:${port}`,'fixture.capnp'],{cwd:dir})
+    child.stderr.on('data',b=>output+=b);child.stdout.on('data',b=>output+=b)
+    let response
+    for(let i=0;i<80;i++){try{response=await fetch(`http://127.0.0.1:${port}/ok`);break}catch{}await delay(40)}
+    assert.equal(response?.status,200,output);assert.equal(await response.text(),'strict')
+    const redirect=await fetch(`http://127.0.0.1:${port}/redirect`,{redirect:'manual'})
+    // RPC fetch does not follow the response redirect; the caller must still
+    // reject any non-200 response. It cannot contact the alternate location.
+    assert.equal(redirect.status,403,output)
+    const aborted=await fetch(`http://127.0.0.1:${port}/abort`)
+    assert.equal(aborted.status,403,output)
+  } finally {
+    if(child&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited}
+    await rm(dir,{recursive:true,force:true})
   }
 })
