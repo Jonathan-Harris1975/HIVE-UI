@@ -85,3 +85,44 @@ test('extended closed-path coverage binds independently pinned inventory, count,
   const changed={...marker,deploymentCount:53}
   await assert.rejects(recordCoverage(storage,{...e,VAULT_OWNER_CUSTODY_DEPLOYMENT_COUNT:'53'},'evidence',changed))
 })
+
+test('v3 detached coverage verifies exact post-upload role IDs and full SAGE-approved baseline without circular version pin',async()=>{
+  const {validCoverage,matchesCoverageVersion,recordCoverage,readCoverage}=await import('./owner-coverage.mjs')
+  const key=await crypto.subtle.generateKey('Ed25519',true,['sign','verify'])
+  const marker={version:3,baselineId:'a'.repeat(32),evidenceHash:'b'.repeat(64),ownerPathsClosed:true,workerCount:14,deploymentCount:58,
+    coverageSince:new Date().toISOString(),ownerEvidenceVersion:'11111111-1111-4111-8111-111111111111',relayVersion:'22222222-2222-4222-8222-222222222222',
+    selectedSourceSha:'c'.repeat(40),inventoryHash:'d'.repeat(64),deploymentEvidenceHash:'e'.repeat(64),coverageSigningKid:'coverage-test-key'}
+  const canonical=v=>JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])))
+  const sig=await crypto.subtle.sign('Ed25519',key.privateKey,new TextEncoder().encode('sage-vault-owner-coverage/v3\n'+canonical(marker)))
+  marker.coverageSignature=Buffer.from(sig).toString('base64url')
+  const e={VAULT_OWNER_CUSTODY_ENABLED:'true',VAULT_OWNER_CUSTODY_SOURCE_SHA:marker.selectedSourceSha,CF_VERSION_METADATA:{id:marker.ownerEvidenceVersion},
+    VAULT_OWNER_COVERAGE_SIGNING_KID:marker.coverageSigningKid,VAULT_OWNER_COVERAGE_PUBLIC_KEY_SPKI:Buffer.from(await crypto.subtle.exportKey('spki',key.publicKey)).toString('base64url'),
+    VAULT_OWNER_CUSTODY_INVENTORY_HASH:marker.inventoryHash,VAULT_OWNER_CUSTODY_DEPLOYMENT_EVIDENCE_HASH:marker.deploymentEvidenceHash,VAULT_OWNER_CUSTODY_DEPLOYMENT_COUNT:String(marker.deploymentCount)}
+  assert.equal(validCoverage(marker),true);assert.equal(matchesCoverageVersion(e,marker,'evidence'),true)
+  let saved
+  const storage={get:async()=>saved,transaction:async fn=>fn({get:async()=>saved,put:async(k,v)=>{saved=v}})}
+  for(const field of ['evidenceHash','relayVersion','coverageSince','baselineId']){
+    const wrong={...marker,[field]:field==='evidenceHash'?'f'.repeat(64):field==='relayVersion'?'33333333-3333-4333-8333-333333333333':field==='baselineId'?'f'.repeat(32):'2020-01-01T00:00:00.000Z'}
+    await assert.rejects(recordCoverage(storage,e,'evidence',wrong))
+  }
+  const forged={...marker,coverageSignature:'A'.repeat(86)}
+  await assert.rejects(recordCoverage(storage,e,'evidence',forged))
+  for(const field of ['VAULT_OWNER_COVERAGE_PUBLIC_KEY_SPKI','VAULT_OWNER_COVERAGE_SIGNING_KID','VAULT_OWNER_CUSTODY_INVENTORY_HASH','VAULT_OWNER_CUSTODY_DEPLOYMENT_COUNT','VAULT_OWNER_CUSTODY_DEPLOYMENT_EVIDENCE_HASH'])await assert.rejects(recordCoverage(storage,{...e,[field]:undefined},'evidence',marker))
+  const {coverageSigningKid,coverageSignature,...unsigned}=marker
+  assert.equal(matchesCoverageVersion({...e,VAULT_OWNER_CUSTODY_BASELINE_HASH:marker.evidenceHash},{...unsigned,version:2},'evidence'),false)
+  await assert.rejects(recordCoverage(storage,e,'relay',marker))
+  assert.equal((await recordCoverage(storage,e,'evidence',marker)).covered,true)
+  assert.deepEqual(await readCoverage(storage,e,'evidence'),marker)
+  assert.equal(await readCoverage(storage,{...e,CF_VERSION_METADATA:{id:marker.relayVersion}},'evidence'),null)
+  const relay={...e,CF_VERSION_METADATA:{id:marker.relayVersion}}
+  let other;const rs={get:async()=>other,transaction:async fn=>fn({get:async()=>other,put:async(k,v)=>{other=v}})}
+  assert.equal((await recordCoverage(rs,relay,'relay',marker)).covered,true)
+  saved=forged;assert.equal(await readCoverage(storage,e,'evidence'),null)
+})
+
+test('malformed versions fail closed before lookup without key coercion or inherited properties',async()=>{
+  const {validCoverage}=await import('./owner-coverage.mjs')
+  for(const version of ['constructor','__proto__','toString','3',{}, {toString:null},[],null,0,4]){
+    assert.equal(validCoverage({version}),false)
+  }
+})

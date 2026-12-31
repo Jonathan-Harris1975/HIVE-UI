@@ -55,3 +55,16 @@ owner-pinned baseline digest, inventory digest, provider evidence digest and
 deployment count. No count alone proves completeness; a missing or differing
 pin, selected source or provider version denies. An already recorded marker
 cannot be overwritten by another one.
+
+Version 3 coverage retains the independently pinned fourteen-role historical
+inventory and exact selected source/provider IDs, but uses a detached Ed25519
+signature from SAGE over the entire verified projection including the full
+owner-approved baseline hash. Cloudflare assigns selected version IDs only
+after upload; pinning that same full-body hash inside those versions would be
+self-referential. Evidence and relay pin only the distinct coverage public key
+and key ID plus exact independent inventory, provider history and count before
+upload. After the actual versions are issued, SAGE pins the complete approved
+baseline and signs its projection. Both private roles authenticate that
+signature on record and read, with immutable marker and exact current version
+checks. A configured v3 key rejects older unsigned markers. The SAGE signing
+key is separate from both HIVE-login intent and file release credentials.
