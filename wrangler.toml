@@ -49,10 +49,6 @@ run_worker_first = true
 name = "LOGIN_RATE_LIMITER"
 class_name = "LoginRateLimiter"
 
-[[migrations]]
-tag = "login-rate-limiter-v1"
-new_sqlite_classes = ["LoginRateLimiter"]
-
 
 # Existing durable alert sources; the notification object issues SELECT only.
 [[d1_databases]]
@@ -69,17 +65,9 @@ database_id = "1c926f7c-4c5d-4fac-b26d-839db5e6c66e"
 name = "NOTIFICATION_PUSH_HUB"
 class_name = "NotificationPushHub"
 
-[[migrations]]
-tag = "notification-push-hub-v1"
-new_sqlite_classes = ["NotificationPushHub"]
-
 [[durable_objects.bindings]]
 name = "PRIVATE_BROWSER_TEST"
 class_name = "PrivateBrowserTest"
-
-[[migrations]]
-tag = "private-browser-test-v1"
-new_sqlite_classes = ["PrivateBrowserTest"]
 
 [[services]]
 binding = "HIVE_PRIVATE_BROWSER_BROKER"
@@ -114,3 +102,17 @@ entrypoint = "VaultCandidateOwnerClaim"
 binding = "VAULT_CANDIDATE_GATEWAY"
 service = "hive-vault-owner-prerequisites"
 entrypoint = "VaultCandidateGateway"
+
+# Existing provisioned SQLite namespaces, now declared in the provider's
+# current exports format. Never delete, rename or recreate these classes.
+[exports.LoginRateLimiter]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.NotificationPushHub]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.PrivateBrowserTest]
+type = "durable-object"
+storage = "sqlite"

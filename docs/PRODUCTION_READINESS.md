@@ -46,14 +46,14 @@ The production Wrangler contract is:
 name = "LOGIN_RATE_LIMITER"
 class_name = "LoginRateLimiter"
 
-[[migrations]]
-tag = "login-rate-limiter-v1"
-new_sqlite_classes = ["LoginRateLimiter"]
+[exports.LoginRateLimiter]
+type = "durable-object"
+storage = "sqlite"
 ```
 
 Operationally, a limiter outage blocks new login completion rather than reducing authentication protection. Existing signed sessions do not consult the limiter and remain governed by their normal absolute/idle expiry and the availability of downstream services. Operators should investigate `login_rate_limiter_unavailable` 503 responses and restore the binding/Durable Object path; they must not introduce a fail-open bypass.
 
-`scripts/verify-source.mjs` checks that the Worker source, Wrangler binding/migration and production documentation continue to agree on this contract.
+`scripts/verify-source.mjs` checks that the Worker source, Wrangler binding/export declaration and production documentation continue to agree on this contract.
 
 ## Browser and build controls
 
@@ -92,7 +92,7 @@ These controls are genuinely unimplemented and are not required for the current 
 ## September 2026 remediation update
 
 - Reconciled authentication documentation with the implemented Durable Object limiter and fail-closed login path.
-- Added source/documentation checks for the required Durable Object binding and migration so the deployment contract cannot silently disappear.
+- Added source/documentation checks for the required Durable Object binding and live SQLite export so the deployment contract cannot silently disappear.
 - Tightened React Router to the reviewed `8.4.0` release and documented routing compatibility expectations.
 - Corrected environment guidance so mandatory independent signing secrets are no longer described as optional.
 

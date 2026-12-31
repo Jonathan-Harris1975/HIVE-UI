@@ -39,7 +39,7 @@ Every login is protected by the required `LOGIN_RATE_LIMITER` Durable Object bin
 - A successful credential check must clear the stored failure state before a session is issued.
 - If the binding is missing or the limiter request/clear operation fails, login returns HTTP 503 with `login_rate_limiter_unavailable`. Authentication does not fail open.
 
-The production `wrangler.toml` must retain `LOGIN_RATE_LIMITER` -> `LoginRateLimiter` and the SQLite Durable Object migration for `LoginRateLimiter`.
+The production `wrangler.toml` must retain `LOGIN_RATE_LIMITER` -> `LoginRateLimiter` and the live SQLite Durable Object export declaration for `LoginRateLimiter`.
 
 ### Session restore
 

@@ -148,12 +148,22 @@ if (custodyBindings.length !== 1 || !/^\s*class_name\s*=\s*"LoginRateLimiter"\s*
 if (/^\s*HIVE_(?:SESSION|POWER)_CUSTODY_ENABLED\s*=/m.test(wranglerSource)) {
   throw new Error('HIVE session custody selection must remain operator-controlled.')
 }
-const durableObjectMigrations = [...wranglerSource.matchAll(/\[\[migrations\]\]([\s\S]*?)(?=\n\[\[|$)/g)].map((match) => match[1])
-const hasLoginLimiterMigration = durableObjectMigrations.some((migration) => (
-  /new_sqlite_classes\s*=\s*\[[^\]]*"LoginRateLimiter"[^\]]*\]/.test(migration)
-))
-if (!hasLoginLimiterMigration) {
-  throw new Error('wrangler.toml must retain a SQLite Durable Object migration for LoginRateLimiter.')
+// The live worker already uses declarative exports. The exact three existing
+// namespaces must remain live SQLite classes, without tombstones or migrations.
+if (/^\s*\[\[migrations\]\]/m.test(wranglerSource)) throw new Error('Do not combine legacy migrations with Durable Object exports.')
+const classExports = [...wranglerSource.matchAll(/^\[exports\.([A-Za-z0-9_]+)\]\s*\n([\s\S]*?)(?=^\[|(?![\s\S]))/gm)]
+const expectedClasses = ['LoginRateLimiter', 'NotificationPushHub', 'PrivateBrowserTest']
+if (classExports.length !== expectedClasses.length) throw new Error('Production requires exactly three existing Durable Object exports.')
+for (const name of expectedClasses) {
+  const matches = classExports.filter(match => match[1] === name)
+  const lines = (matches[0]?.[2] ?? '').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'))
+  if (matches.length !== 1 || JSON.stringify(lines.sort()) !== JSON.stringify(['storage = "sqlite"', 'type = "durable-object"'])) {
+    throw new Error(`Production must retain ${name} as an existing live SQLite export, without tombstones.`)
+  }
+}
+for (const [binding, className] of [['NOTIFICATION_PUSH_HUB','NotificationPushHub'], ['PRIVATE_BROWSER_TEST','PrivateBrowserTest']]) {
+  const matches = durableBindings.filter(block => new RegExp(`^\\s*name\\s*=\\s*"${binding}"\\s*$`, 'm').test(block))
+  if (matches.length !== 1 || !new RegExp(`^\\s*class_name\\s*=\\s*"${className}"\\s*$`, 'm').test(matches[0])) throw new Error(`Production must preserve ${binding} -> ${className}.`)
 }
 
 const productionDocs = {
@@ -184,7 +194,7 @@ if (!apiContract.includes('HIVE_UI_SESSION_SECRET') || !apiContract.includes('lo
 }
 
 const productionReadiness = productionDocs['docs/PRODUCTION_READINESS.md']
-for (const required of ['10 minutes', 'fifth', 'HTTP 503', 'login_rate_limiter_unavailable', 'new_sqlite_classes']) {
+for (const required of ['10 minutes', 'fifth', 'HTTP 503', 'login_rate_limiter_unavailable', 'storage = "sqlite"']) {
   if (!productionReadiness.includes(required)) {
     throw new Error(`Production-readiness documentation is missing login limiter detail: ${required}`)
   }
