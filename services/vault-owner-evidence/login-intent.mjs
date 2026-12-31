@@ -1,6 +1,16 @@
 // Verify the exact short-lived server assertion independently of the producer.
 // No cookie, password, hardware credential, private key or OAuth token.
-import { canonical, exact, decode } from './owner-evidence.mjs'
+// Standalone codec: the selected login path does not load WebAuthn or OAuth dependencies.
+const canonical=v=>JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:a>b?1:0)))
+const exact=(v,fields)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype
+  &&Object.keys(v).length===fields.length&&fields.every(k=>Object.hasOwn(v,k))
+function decode(v,max) {
+  if(typeof v!=='string'||!v.length||v.length>max||!/^[a-zA-Z0-9_-]+$/.test(v))throw Error('denied')
+  const bytes=Uint8Array.from(atob(v.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
+  const encoded=btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+  if(encoded!==v)throw Error('denied')
+  return bytes
+}
 const hex32=/^[0-9a-f]{32}$/,hex64=/^[0-9a-f]{64}$/,sid=/^[A-Za-z0-9_-]{16,64}$/,opaque=/^[A-Za-z0-9_-]{43}$/
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true})
 const check=v=>{if(!v)throw Error('denied')}
