@@ -119,3 +119,10 @@ test('v3 detached coverage verifies exact post-upload role IDs and full SAGE-app
   assert.equal((await recordCoverage(rs,relay,'relay',marker)).covered,true)
   saved=forged;assert.equal(await readCoverage(storage,e,'evidence'),null)
 })
+
+test('malformed versions fail closed before lookup without key coercion or inherited properties',async()=>{
+  const {validCoverage}=await import('./owner-coverage.mjs')
+  for(const version of ['constructor','__proto__','toString','3',{}, {toString:null},[],null,0,4]){
+    assert.equal(validCoverage({version}),false)
+  }
+})

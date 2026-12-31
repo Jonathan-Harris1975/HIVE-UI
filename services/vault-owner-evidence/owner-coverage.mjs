@@ -9,14 +9,15 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const match=(v,re)=>typeof v==='string'&&re.test(v)
 const canonical=v=>JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])))
 export function validCoverage(v, now=Date.now()) {
+  if(!v||Object.getPrototypeOf(v)!==Object.prototype||![1,2,3].includes(v.version))return false
   const versionFields={
     1:fields,
     2:[...fields,...extended],
     3:[...fields,...extended,...signed],
   }
-  const selected=versionFields[v?.version]??fields
-  return v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===selected.length&&
-    selected.every(k=>Object.hasOwn(v,k))&&[1,2,3].includes(v.version)&&match(v.baselineId,/^[a-f0-9]{32}$/)&&
+  const selected=versionFields[v.version]
+  return Object.keys(v).length===selected.length&&
+    selected.every(k=>Object.hasOwn(v,k))&&match(v.baselineId,/^[a-f0-9]{32}$/)&&
     match(v.evidenceHash,/^[a-f0-9]{64}$/)&&v.ownerPathsClosed===true&&
     (v.version===1 ? v.workerCount===10&&v.deploymentCount===19 :
       v.workerCount===14&&Number.isSafeInteger(v.deploymentCount)&&v.deploymentCount>=23&&v.deploymentCount<=3584
