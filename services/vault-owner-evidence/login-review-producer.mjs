@@ -15,7 +15,8 @@ export async function verifiedLoginReview({policy,input,signal,provenance,stage,
   const grant=[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('')
   const manifest={action:'export-ciphertext',expires_at:Math.min(claim.login_at+300,now+90),grant,instance:policy.instance,issued_at:now,object_id:source.object_id,sha256:source.sha256,size_bytes:source.size_bytes,version:1}
   const raw=enc.encode(canonical(manifest))
-  const result=await stage({manifest_b64:base64url(raw),assertion:input.assertion})
+  // The evidence HTTP entrypoint requires canonical key ordering; preserve it across the named binding.
+  const result=await stage({assertion:input.assertion,manifest_b64:base64url(raw)})
   const sha=[...new Uint8Array(await crypto.subtle.digest('SHA-256',raw))].map(b=>b.toString(16).padStart(2,'0')).join('')
   check(!signal?.aborted&&clock()<claim.exp&&exact(result,['review_id','object_id','sha256','size_bytes','manifest_sha256','expires_at'])
     &&match(result.review_id,/^[A-Za-z0-9_-]{43}$/)&&match(result.object_id,hex32)&&result.object_id===manifest.object_id&&result.sha256===manifest.sha256&&result.size_bytes===manifest.size_bytes&&result.manifest_sha256===sha&&Number.isSafeInteger(result.expires_at)&&result.expires_at>clock()&&result.expires_at<=manifest.expires_at)

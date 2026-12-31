@@ -20,7 +20,7 @@ function fixture(){
     const result=chain.then(async()=>{const x=await change(structuredClone(state));state=x.after;return x.result})
     chain=result.then(()=>{},()=>{});return result
   }},oauth:()=>{throw Error('OAuth forbidden')},webauthn:{generateAuthenticationOptions(){throw Error('device auth forbidden')},verifyAuthenticationResponse(){throw Error('device auth forbidden')}}})
-  const stage=token=>verifiedLoginReview({policy,input:{assertion:token},clock:()=>clock,provenance:async()=>{reads++;return {instance:id,object_id:obj,sha256:digest,size_bytes:129,status:'verified'}},stage:x=>core.stageLogin(x)})
+  const stage=token=>verifiedLoginReview({policy,input:{assertion:token},clock:()=>clock,provenance:async()=>{reads++;return {instance:id,object_id:obj,sha256:digest,size_bytes:129,status:'verified'}},stage:x=>{assert.equal(JSON.stringify(x),canonical(x));return core.stageLogin(x)}})
   return {core,stage,reads:()=>reads,clock:n=>clock=n}
 }
 test('normal login only creates exact metadata review, requires explicit signed confirmation, consumes once, no OAuth or WebAuthn',async()=>{
