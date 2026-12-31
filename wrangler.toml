@@ -102,3 +102,15 @@ service = "sage-edge"
 [[durable_objects.bindings]]
 name = "HIVE_SESSION_CUSTODY"
 class_name = "LoginRateLimiter"
+
+# Candidate-only role bindings. Activation and owner identity pins remain operator-controlled.
+# Never bind trusted administrative or legacy invitation entrypoints in the UI.
+[[services]]
+binding = "VAULT_CANDIDATE_OWNER_CLAIM"
+service = "hive-vault-entry-producer"
+entrypoint = "VaultCandidateOwnerClaim"
+
+[[services]]
+binding = "VAULT_CANDIDATE_GATEWAY"
+service = "hive-vault-owner-prerequisites"
+entrypoint = "VaultCandidateGateway"
