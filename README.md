@@ -60,16 +60,16 @@ The implemented limiter semantics are:
 - a successful credential check clears the stored failure record before the session is issued; and
 - if the binding, Durable Object or limiter request is unavailable, login fails closed with HTTP 503 and `login_rate_limiter_unavailable`.
 
-The binding and migration in `wrangler.toml` are production requirements, not optional enhancements:
+The binding and live SQLite export in `wrangler.toml` are production requirements, not optional enhancements:
 
 ```toml
 [[durable_objects.bindings]]
 name = "LOGIN_RATE_LIMITER"
 class_name = "LoginRateLimiter"
 
-[[migrations]]
-tag = "login-rate-limiter-v1"
-new_sqlite_classes = ["LoginRateLimiter"]
+[exports.LoginRateLimiter]
+type = "durable-object"
+storage = "sqlite"
 ```
 
 An outage of this limiter blocks new login completion, including the failure-state clear performed after a valid credential. Existing authenticated sessions are not revalidated through the limiter and can continue until their normal session/idle expiry, subject to the availability of the requested backend service.
@@ -96,7 +96,7 @@ Required secret material includes:
 - `HIVE_COMMS_HANDOFF_SECRET` for independent HIVE-to-AIMS hand-off signing; and
 - `KOYEB_TOKEN` for session-driven AIMS lifecycle control, when enabled.
 
-Required Cloudflare resource configuration includes the `LOGIN_RATE_LIMITER` Durable Object binding and its `LoginRateLimiter` SQLite migration. See `wrangler.toml`, `docs/DEPLOYMENT_CHECKLIST.md` and `SECURITY.md` for the production contract.
+Required Cloudflare resource configuration includes the `LOGIN_RATE_LIMITER` Durable Object binding and its `LoginRateLimiter` SQLite export. See `wrangler.toml`, `docs/DEPLOYMENT_CHECKLIST.md` and `SECURITY.md` for the production contract.
 
 ## Local development and verification
 
@@ -133,7 +133,7 @@ Production deploys the validated `dist` assets through the Worker on `https://hi
 Before deployment:
 
 1. confirm the Worker variables/secrets in `docs/DEPLOYMENT_CHECKLIST.md`;
-2. confirm `LOGIN_RATE_LIMITER` still maps to `LoginRateLimiter` and the migration remains declared;
+2. confirm `LOGIN_RATE_LIMITER` still maps to `LoginRateLimiter` and the live SQLite export remains declared;
 3. run the full verification gates above; and
 4. deploy through the canonical Worker path (`npm run deploy` or the repository CI deployment workflow).
 

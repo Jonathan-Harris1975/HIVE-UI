@@ -15,7 +15,7 @@ For each client key, the `LoginRateLimiter` Durable Object persists an `attempt`
 
 Authentication is deliberately fail closed. If `LOGIN_RATE_LIMITER` is missing, the Durable Object cannot be reached, or the limiter returns a non-success response, the Worker returns HTTP 503 with `login_rate_limiter_unavailable`. Do not add a fallback that bypasses this check.
 
-`wrangler.toml` must retain both the `LOGIN_RATE_LIMITER` -> `LoginRateLimiter` binding and the `login-rate-limiter-v1` SQLite-class migration. Deployment checks must verify both before exposing the login endpoint.
+`wrangler.toml` must retain both the `LOGIN_RATE_LIMITER` -> `LoginRateLimiter` binding and the live `exports.LoginRateLimiter` SQLite declaration (no rename, deletion or recreation). Deployment checks must verify both before exposing the login endpoint.
 
 ## Secret handling
 

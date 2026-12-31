@@ -83,7 +83,7 @@ result points to delivery timing or the AIMS instance handling the callback.
 An `aims_kdp_forward_unauthorized` result points to the gateway's AIMS
 authentication. These diagnostics never contain SMS content, codes or secrets.
 
-### Required Durable Object binding and migration
+### Required Durable Object binding and live SQLite export
 
 `LOGIN_RATE_LIMITER` is not an environment variable. It is a required Durable Object namespace and must remain configured in `wrangler.toml` as:
 
@@ -92,14 +92,14 @@ authentication. These diagnostics never contain SMS content, codes or secrets.
 name = "LOGIN_RATE_LIMITER"
 class_name = "LoginRateLimiter"
 
-[[migrations]]
-tag = "login-rate-limiter-v1"
-new_sqlite_classes = ["LoginRateLimiter"]
+[exports.LoginRateLimiter]
+type = "durable-object"
+storage = "sqlite"
 ```
 
 The limiter stores per-client failed-login state (`failures` and `resetAt`) in Durable Object storage. Five failed attempts within the fixed 10-minute window block login until the original window expires. If the binding or Durable Object path is unavailable, the Worker deliberately fails login closed with HTTP 503 (`login_rate_limiter_unavailable`). Do not deploy a fallback that bypasses this control.
 
-After changing Worker bindings or migrations, deploy through Wrangler/CI and confirm the migration is accepted before testing authentication.
+After changing Worker bindings or exports, deploy through Wrangler/CI and confirm the exact existing namespaces are retained before testing authentication.
 
 ## 3. HIVE backend alignment
 
