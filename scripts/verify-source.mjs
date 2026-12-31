@@ -107,6 +107,25 @@ if (vaultWake.length !== 1 || !/^\s*service\s*=\s*"sage-edge"\s*$/m.test(vaultWa
   || /^\s*HIVE_VAULT_WAKE_ENABLED\s*=/m.test(wranglerSource)) {
   throw new Error('Vault wake must retain its distinct route-less SAGE binding and operator-controlled activation.')
 }
+// Candidate enrollment persists exact narrow named roles only. Activation and
+// verified client-disconnect handling remain independent production gates.
+for (const [binding, service, entrypoint] of [
+  ['VAULT_CANDIDATE_OWNER_CLAIM', 'hive-vault-entry-producer', 'VaultCandidateOwnerClaim'],
+  ['VAULT_CANDIDATE_GATEWAY', 'hive-vault-owner-prerequisites', 'VaultCandidateGateway'],
+]) {
+  const value = (block, field) => [...block.matchAll(new RegExp(`^\\s*${field}\\s*=\\s*"([^"\\n]+)"\\s*$`, 'gm'))].map(match => match[1])
+  const matches = services.filter(block => value(block, 'binding').includes(binding))
+  if (matches.length !== 1 || JSON.stringify(value(matches[0], 'binding')) !== JSON.stringify([binding])
+    || JSON.stringify(value(matches[0], 'service')) !== JSON.stringify([service])
+    || JSON.stringify(value(matches[0], 'entrypoint')) !== JSON.stringify([entrypoint])) {
+    throw new Error(`Vault candidate must persist the exact named ${binding} service role.`)
+  }
+}
+if (/^\s*(?:HIVE_VAULT_(?:CANDIDATE_PAGE|CANDIDATE_HANDOFF|IDENTITY_PAGE)_ENABLED|VAULT_CANDIDATE_INVITATION_GATEWAY)\s*=/m.test(wranglerSource)
+  || services.some(block => /^\s*binding\s*=\s*"VAULT_CANDIDATE_INVITATION_GATEWAY"\s*$/m.test(block)
+    || /^\s*entrypoint\s*=\s*"(?:VaultCandidatePrestageAdmin|VaultCandidateAdminRead|VaultCandidateInvitationGateway)"\s*$/m.test(block))) {
+  throw new Error('Vault candidate activation and administrative roles must remain outside committed UI configuration.')
+}
 if (/^\s*HIVE_API_(?:BASE_URL|FALLBACK_URLS)\s*=/m.test(wranglerSource)) {
   throw new Error('HIVE production ingress must not configure a direct or fallback origin.')
 }
