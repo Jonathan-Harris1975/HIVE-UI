@@ -36,6 +36,7 @@ function sleep(signal: AbortSignal, ms: number): Promise<void> {
 
 export function VaultRuntimePage() {
   const [availability, setAvailability] = useState<Availability | null>(null)
+  const [loginOnly, setLoginOnly] = useState(false)
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0)
   const [state, setState] = useState<WakeState | 'idle'>('idle')
   const [busy, setBusy] = useState(false)
@@ -49,7 +50,7 @@ export function VaultRuntimePage() {
     const controller = new AbortController()
     request('/availability', controller.signal).then(({ status, data }) => {
       if (controller.signal.aborted) return
-      if (status === 200 && data?.ok === true && ['off', 'available', 'owner_required', 'reauth'].includes(data.state)) setAvailability(data.state)
+      if (status === 200 && data?.ok === true && ['off', 'available', 'owner_required', 'reauth'].includes(data.state)) {setAvailability(data.state);setLoginOnly(data.authorization==='hive-login')}
       else setAvailability('unavailable')
     }).catch(() => { if (!controller.signal.aborted) setAvailability('unavailable') })
     return () => { controller.abort(); active.current?.abort(); clearTimeout(expiry.current) }
@@ -63,7 +64,7 @@ export function VaultRuntimePage() {
     clearTimeout(expiry.current)
     setBusy(true)
     setState('starting')
-    setDetail('Verifying the enrolled owner and preparing the private runtimes.')
+    setDetail(loginOnly?'Verifying your signed-in HIVE session and preparing the private runtimes.':'Verifying the enrolled owner and preparing the private runtimes.')
     let attempt = crypto.randomUUID().replaceAll('-', '')
     let wakeAttempted = false
     const deadline = Date.now() + 300_000
@@ -93,7 +94,8 @@ export function VaultRuntimePage() {
       if (auth.status !== 200 || auth.data?.requestId !== attempt || auth.data?.state !== 'authorized') {
         setState('blocked')
         setDetail(auth.data?.reason === 'vault_fresh_session_required'
-          ? 'Sign out and back into HIVE to renew the private session.' : 'The enrolled owner could not be verified. Connect the owner account before preparing Vault.')
+          ? 'Sign out and back into HIVE to renew the private session.' : loginOnly?'Your HIVE session could not authorize this preparation. Review the original attempt or sign in again.'
+            :'The enrolled owner could not be verified. Connect the owner account before preparing Vault.')
         return
       }
       let result: Wake | null
@@ -116,7 +118,8 @@ export function VaultRuntimePage() {
             hold('A current readiness proof could not be verified.'); return
           }
           setState('ready')
-          setDetail('Vault is ready. Existing encrypted-file approvals will recheck the verified owner and current readiness.')
+          setDetail(loginOnly?'Vault is ready. Your HIVE session authorises use; any encrypted-file download requires explicit approval.'
+            :'Vault is ready. Existing encrypted-file approvals will recheck the verified owner and current readiness.')
           expiry.current = setTimeout(verifiedReadyExpired, validUntil - Date.now())
           return
         }
@@ -187,6 +190,7 @@ export function VaultRuntimePage() {
                 onClick={() => { setAvailability(null); setAvailabilityAttempt(value => value + 1) }}>
                 Retry availability check
               </button>}
+              {loginOnly && state === 'ready' && <a href="/vault-approval" className="mt-3 inline-block text-sm text-cyan-200 underline">Review an encrypted file for download</a>}
               {availability === 'owner_required' && <Link to="/github-approvals" className="mt-3 inline-block text-sm text-cyan-200 underline">Connect GitHub owner</Link>}
               {availability === 'available' && <button
                 className="mt-4 flex items-center gap-2 rounded-hive-md border border-cyan-300/20 bg-cyan-300/8 px-4 py-2 text-sm text-cyan-100 disabled:opacity-50"
@@ -197,7 +201,8 @@ export function VaultRuntimePage() {
             </div>
           </div>
           <p className="mt-5 border-t border-hive-border pt-4 text-xs leading-5 text-hive-muted">
-            Preparation is not file approval. Existing passkey, exact manifest and one-use release checks remain required.
+            {loginOnly?'Preparation is not file approval. The exact file and one-use release must still be explicitly approved.'
+              :'Preparation is not file approval. Existing passkey, exact manifest and one-use release checks remain required.'}
             Never use ordinary Files uploads for unredacted sensitive material.
           </p>
         </section>

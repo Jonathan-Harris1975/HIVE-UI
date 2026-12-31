@@ -2,8 +2,9 @@
 // never a file-release grant. Existing WebAuthn and manifest gates stay intact.
 import { boundedJson, decodeBase64Url, encodeBase64Url, exact, hex32, jsonResult, numericOwner, record, valid } from './vault-approval-protocol'
 import { readCookie, type SessionPayload } from './security'
+import { loginOwnerSession, loginState, selectedLoginOwner, type VaultLoginStateEnv } from './vault-login-state'
 
-export interface VaultRuntimeEnv {
+export interface VaultRuntimeEnv extends VaultLoginStateEnv {
   HIVE_VAULT_WAKE_ENABLED?: string
   HIVE_VAULT_OWNER_RECEIPTS_ENABLED?: string
   HIVE_VAULT_WAKE_INGRESS_TOKEN?: string
@@ -43,7 +44,7 @@ function enabled(env: VaultRuntimeEnv) {
   const owner = env.HIVE_VAULT_WAKE_OWNER_TOKEN
   return env.HIVE_VAULT_WAKE_ENABLED === 'true' && !!env.VAULT_SAGE_WAKE && valid(tokenPattern, ingress)
     && valid(tokenPattern, owner) && ingress !== owner && valid(numericOwner, env.HIVE_VAULT_ENTRY_OWNER_ID)
-    && typeof env.HIVE_GITHUB_OWNER_LOGIN === 'string' && /^[A-Za-z0-9-]{1,39}$/.test(env.HIVE_GITHUB_OWNER_LOGIN)
+    && (selectedLoginOwner(env) || typeof env.HIVE_GITHUB_OWNER_LOGIN === 'string' && /^[A-Za-z0-9-]{1,39}$/.test(env.HIVE_GITHUB_OWNER_LOGIN))
     && !Object.entries(env).some(([name, value]) => !['HIVE_VAULT_WAKE_INGRESS_TOKEN', 'HIVE_VAULT_WAKE_OWNER_TOKEN'].includes(name)
       && /TOKEN|KEY|SECRET|PASSWORD/.test(name) && (value === ingress || value === owner))
 }
@@ -188,6 +189,32 @@ export async function vaultRuntimeGateway(request: Request, env: VaultRuntimeEnv
   if (!session || secret.length < 24) return fail(401, 'vault_session_required')
   if (!enabled(env)) return path === root + '/availability' ? jsonResult(200, { ok: true, state: 'off' }) : fail(503, 'vault_wake_disabled')
   if (!fresh(session, now)) return path === root + '/availability' ? jsonResult(200, { ok: true, state: 'reauth' }) : fail(403, 'vault_fresh_session_required')
+  if (selectedLoginOwner(env)) {
+    if (!loginOwnerSession(env,session,now)) return fail(403,'vault_login_owner_required')
+    if (path === root + '/availability') return jsonResult(200,{ok:true,state:'available',authorization:'hive-login'})
+    if (path === root + '/authorize') {
+      let input
+      try { input=record(await boundedJson(request,256)) } catch {return fail(400,'vault_request_invalid')}
+      if (!input||!exact(input,['action','requestId'])||input.action!=='authorize-vault-prepare'||!valid(hex32,input.requestId))return fail(400,'vault_request_invalid')
+      const state=await loginState(env,session,'authorize',input.requestId)
+      return state?jsonResult(200,{ok:true,state:'authorized',requestId:state.id}):fail(409,'vault_original_attempt_held')
+    }
+    if (id) {
+      const state=await loginState(env,session,'read')
+      if(!state||state.phase==='authorized'||state.effectiveId!==id)return fail(403,'vault_attempt_denied')
+      const result=await sageRequest(env,id,false,now)
+      return result?jsonResult(statuses[result.state],result):fail(503,'vault_status_unverified')
+    }
+    let input
+    try {input=record(await boundedJson(request,128))}catch{return fail(400,'vault_request_invalid')}
+    if(!input||!exact(input,['requestId'])||!valid(hex32,input.requestId))return fail(403,'vault_attempt_denied')
+    const state=await loginState(env,session,'claim',input.requestId)
+    if(!state)return fail(409,'vault_original_attempt_held')
+    const result=await sageRequest(env,state.id,true,now)
+    if(!result)return fail(503,'vault_status_unverified')
+    if(!await loginState(env,session,'settle',state.id,result.requestId))return fail(503,'vault_status_unverified')
+    return jsonResult(statuses[result.state],result)
+  }
   const grant = await readGrant().catch(() => null)
   if (path === root + '/availability') return jsonResult(200, { ok: true, state: grant ? 'available' : 'owner_required' })
   if (!grant) return fail(403, 'vault_owner_required')
@@ -226,6 +253,7 @@ export async function vaultRuntimeGateway(request: Request, env: VaultRuntimeEnv
 // enrollment boundary; never mint a ready capability or demand Vault power.
 export async function authorizedVaultCandidateSession(env: VaultRuntimeEnv, session: SessionPayload | null,
   readGrant: GrantReader, now = Math.floor(Date.now() / 1000)): Promise<SessionPayload | null> {
+  if (selectedLoginOwner(env)) return null
   if (!fresh(session, now) || !valid(numericOwner, env.HIVE_VAULT_ENTRY_OWNER_ID)
     || typeof env.HIVE_GITHUB_OWNER_LOGIN !== 'string' || !/^[A-Za-z0-9-]{1,39}$/.test(env.HIVE_GITHUB_OWNER_LOGIN)) return null
   const grant = await readGrant().catch(() => null)
@@ -241,6 +269,15 @@ export async function authorizedVaultReadySession(request: Request, env: VaultRu
   secret: string, readGrant: GrantReader, now = Math.floor(Date.now() / 1000)): Promise<SessionPayload | null> {
   if (!enabled(env) || secret.length < 24 || !fresh(session, now) ||
     ![undefined,'false','true'].includes(env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED)) return null
+  if (selectedLoginOwner(env)) {
+    if (!loginOwnerSession(env,session,now)||env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED!=='true') return null
+    const state=await loginState(env,session,'read')
+    if (!state||state.phase==='authorized')return null
+    const result=await sageRequest(env,state.effectiveId,false,Math.floor(Date.now()/1000))
+    if(result?.state!=='ready'||!loginOwnerSession(env,session))return null
+    if(env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED==='true'&&!await admitOwnerDemand(env,state.effectiveId))return null
+    return loginOwnerSession(env,session)?session:null
+  }
   const grant = await readGrant().catch(() => null)
   if (!grant) return null
   const cap = await unseal(secret, request, session, env.HIVE_VAULT_ENTRY_OWNER_ID!, grant, now)

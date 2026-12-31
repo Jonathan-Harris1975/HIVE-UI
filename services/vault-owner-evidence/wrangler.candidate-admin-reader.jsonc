@@ -1,0 +1,11 @@
+{
+  "name":"hive-vault-candidate-admin-reader",
+  "main":"candidate-admin-reader.mjs",
+  "compatibility_date":"2026-12-30",
+  "workers_dev":false,
+  "preview_urls":false,
+  "observability":{"enabled":false},
+  "vars":{"VAULT_ADMIN_READER_ENABLED":"false"},
+  "services":[{"binding":"VAULT_ADMIN_CANDIDATE_READ","service":"hive-vault-owner-prerequisites","entrypoint":"VaultCandidateAdminRead"}],
+  "workflows":[{"name":"hive-vault-candidate-admin-reader","binding":"VAULT_CONFIRMED_CANDIDATE_READER","class_name":"VaultConfirmedCandidateReader"}]
+}

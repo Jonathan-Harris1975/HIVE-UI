@@ -1,3 +1,4 @@
+import { verifyLoginIntent } from './login-intent.mjs'
 import { generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server'
 
 const ID = /^[a-f0-9]{32}$/
@@ -38,6 +39,14 @@ export function ownerPolicy(env) {
   try {
     const origin = new URL(env.VAULT_EVIDENCE_ORIGIN)
     const rpID = origin.hostname
+    if(env.VAULT_LOGIN_OWNER_EVIDENCE_ENABLED==='true') {
+      demand(env.VAULT_OWNER_EVIDENCE_ENABLED==='true'&&origin.origin===env.VAULT_EVIDENCE_ORIGIN&&origin.protocol==='https:'&&!origin.port
+        &&matches(env.VAULT_EVIDENCE_INSTANCE,ID)&&matches(env.VAULT_EVIDENCE_OWNER_ID,UID)
+        &&matches(env.VAULT_LOGIN_GATEWAY_KID,/^[A-Za-z0-9_-]{8,80}$/)&&decode(env.VAULT_LOGIN_GATEWAY_PUBLIC_KEY_SPKI,160).length===44)
+      return {origin:origin.origin,instance:env.VAULT_EVIDENCE_INSTANCE,owner:env.VAULT_EVIDENCE_OWNER_ID,id:'hive-ui-login-v1',initialCounter:0,
+        loginOnly:true,loginKid:env.VAULT_LOGIN_GATEWAY_KID,loginPublicKey:env.VAULT_LOGIN_GATEWAY_PUBLIC_KEY_SPKI}
+    }
+    demand([undefined,'false'].includes(env.VAULT_LOGIN_OWNER_EVIDENCE_ENABLED))
     const item = JSON.parse(env.VAULT_WEBAUTHN_OWNER_CREDENTIAL)
     demand(env.VAULT_OWNER_EVIDENCE_ENABLED === 'true' && origin.origin === env.VAULT_EVIDENCE_ORIGIN &&
       origin.protocol === 'https:' && !origin.port && rpID === env.VAULT_WEBAUTHN_RPID &&
@@ -107,7 +116,7 @@ export class OwnerEvidence {
   // Only a dedicated trusted intake gateway may call this; no browser path.
   // Identity metadata comes from separately verified OAuth evidence, not browser.
   async stage(input) {
-    demand(this.policy && exact(input, ['manifest_b64', 'session_id', 'origin', 'identity_ref', 'identity_at', 'owner_id']) &&
+    demand(this.policy && !this.policy.loginOnly && exact(input, ['manifest_b64', 'session_id', 'origin', 'identity_ref', 'identity_at', 'owner_id']) &&
       input.origin === this.policy.origin && input.owner_id === this.policy.owner &&
       matches(input.identity_ref, ID) && matches(input.session_id, SESSION) && tick(input.identity_at))
     const manifest = await verifiedManifest(input.manifest_b64, this.policy, this.clock())
@@ -125,6 +134,34 @@ export class OwnerEvidence {
     })
   }
 
+  async stageLogin(input) {
+    demand(this.policy?.loginOnly===true&&exact(input,['manifest_b64','assertion']))
+    const claim=await verifyLoginIntent(input.assertion,this.policy,'stage-export',this.clock())
+    const manifest=await verifiedManifest(input.manifest_b64,this.policy,this.clock())
+    demand(manifest.value.object_id===claim.object_id)
+    const id=random(32)
+    return this.transact((state,now)=>{
+      const expires=Math.min(claim.iat+lifetime,claim.login_at+300,manifest.value.expires_at)
+      demand(now<claim.exp&&now<expires&&Object.keys(state.records).length<32&&!state.records[id]
+        &&!Object.values(state.records).some(r=>r.manifest.grant===manifest.value.grant||r.login_nonce===claim.nonce))
+      state.records[id]={origin:claim.origin,session_id:claim.session_id,identity_at:claim.iat,login_at:claim.login_at,
+        login_nonce:claim.nonce,owner_id:claim.owner_id,manifest_b64:input.manifest_b64,manifest_sha256:manifest.sha,manifest:manifest.value,expires,status:'staged'}
+      return {review_id:id,...projection(state.records[id])}
+    })
+  }
+  async verifyLogin(input) {
+    demand(this.policy?.loginOnly===true&&exact(input,['review_id','origin','session_id','manifest_sha256','confirmation','assertion']))
+    const {assertion,...intent}=input
+    demand(arm(intent))
+    const claim=await verifyLoginIntent(assertion,this.policy,'approve-export',this.clock())
+    demand(claim.review_id===input.review_id&&claim.manifest_sha256===input.manifest_sha256&&claim.origin===input.origin&&claim.session_id===input.session_id)
+    return this.transact((state,now)=>{
+      const row=recordFor(state,input,this.policy,now)
+      demand(row.status==='reviewed'&&row.manifest_sha256===input.manifest_sha256&&row.login_at===claim.login_at&&row.presented_at<=claim.iat&&now<claim.exp&&claim.nonce!==row.login_nonce)
+      row.approval_session_nonce=random(32);row.verified_at=now;row.status='verified'
+      return {review_id:input.review_id,manifest_sha256:row.manifest_sha256,status:'owner_verified'}
+    })
+  }
   async review(input) {
     demand(exact(input, ['review_id', 'origin', 'session_id']))
     return this.transact((state, now) => {
@@ -139,7 +176,7 @@ export class OwnerEvidence {
   }
 
   async options(input) {
-    demand(this.policy && arm(input))
+    demand(this.policy && !this.policy.loginOnly && arm(input))
     const options = await this.webauthn.generateAuthenticationOptions({
       rpID: this.policy.rpID, allowCredentials: [{ id: this.policy.id }], userVerification: 'required', timeout: 45_000,
     })
@@ -155,7 +192,7 @@ export class OwnerEvidence {
   }
 
   async verify(input) {
-    demand(this.policy && exact(input, ['review_id', 'origin', 'session_id', 'manifest_sha256', 'confirmation', 'credential']))
+    demand(this.policy && !this.policy.loginOnly && exact(input, ['review_id', 'origin', 'session_id', 'manifest_sha256', 'confirmation', 'credential']))
     const { credential, ...intent } = input
     demand(arm(intent) && credential?.id === this.policy.id && credential.rawId === this.policy.id &&
       credential.type === 'public-key' && credential.response &&
@@ -203,6 +240,11 @@ export class OwnerEvidence {
       found.status = 'consumed'
       return structuredClone(found)
     })
+    if(this.policy.loginOnly) return {
+      ...input, issuer:'hive-ui-owner-login',owner_id:row.owner_id,identity_at:row.identity_at,authenticated_at:row.verified_at,presented_at:row.presented_at,
+      approval_session_nonce:row.approval_session_nonce,instance:row.manifest.instance,grant:row.manifest.grant,object_id:row.manifest.object_id,
+      sha256:row.manifest.sha256,size_bytes:row.manifest.size_bytes,manifest_issued_at:row.manifest.issued_at,manifest_expires_at:row.manifest.expires_at,
+    }
     const github = await this.oauth({
       identity_ref: row.identity_ref, session_id: row.session_id, identity_at: row.identity_at, owner_id: row.owner_id,
     })

@@ -2,13 +2,19 @@
 // Only the existing private named history binding can propose this marker.
 const KEY='owner-coverage-v1'
 const fields=['version','baselineId','evidenceHash','ownerPathsClosed','workerCount','deploymentCount','coverageSince','ownerEvidenceVersion','relayVersion','selectedSourceSha']
+const extended=['inventoryHash','deploymentEvidenceHash']
+const digest=/^[a-f0-9]{64}$/
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const match=(v,re)=>typeof v==='string'&&re.test(v)
 const canonical=v=>JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])))
 export function validCoverage(v, now=Date.now()) {
-  return v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===fields.length&&
-    fields.every(k=>Object.hasOwn(v,k))&&v.version===1&&match(v.baselineId,/^[a-f0-9]{32}$/)&&
-    match(v.evidenceHash,/^[a-f0-9]{64}$/)&&v.ownerPathsClosed===true&&v.workerCount===10&&v.deploymentCount===19&&
+  const selected=v?.version===2?[...fields,...extended]:fields
+  return v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===selected.length&&
+    selected.every(k=>Object.hasOwn(v,k))&&[1,2].includes(v.version)&&match(v.baselineId,/^[a-f0-9]{32}$/)&&
+    match(v.evidenceHash,/^[a-f0-9]{64}$/)&&v.ownerPathsClosed===true&&
+    (v.version===1 ? v.workerCount===10&&v.deploymentCount===19 :
+      v.workerCount===14&&Number.isSafeInteger(v.deploymentCount)&&v.deploymentCount>=23&&v.deploymentCount<=3584
+      &&match(v.inventoryHash,digest)&&match(v.deploymentEvidenceHash,digest))&&
     match(v.coverageSince,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)&&Number.isFinite(Date.parse(v.coverageSince))&&
     new Date(v.coverageSince).toISOString()===v.coverageSince&&Date.parse(v.coverageSince)<=now&&
     match(v.ownerEvidenceVersion,UUID)&&match(v.relayVersion,UUID)&&v.ownerEvidenceVersion!==v.relayVersion&&
@@ -17,7 +23,12 @@ export function validCoverage(v, now=Date.now()) {
 export function matchesCoverageVersion(env, v, role) {
   return Boolean(validCoverage(v)&&['evidence','relay'].includes(role)&&env.VAULT_OWNER_CUSTODY_ENABLED==='true'&&
     env.VAULT_OWNER_CUSTODY_SOURCE_SHA===v.selectedSourceSha&&
-    env.CF_VERSION_METADATA?.id===v[role==='evidence'?'ownerEvidenceVersion':'relayVersion'])
+    env.CF_VERSION_METADATA?.id===v[role==='evidence'?'ownerEvidenceVersion':'relayVersion']&&
+    (v.version===1 ||
+      env.VAULT_OWNER_CUSTODY_BASELINE_HASH===v.evidenceHash&&
+      env.VAULT_OWNER_CUSTODY_INVENTORY_HASH===v.inventoryHash&&
+      env.VAULT_OWNER_CUSTODY_DEPLOYMENT_EVIDENCE_HASH===v.deploymentEvidenceHash&&
+      env.VAULT_OWNER_CUSTODY_DEPLOYMENT_COUNT===String(v.deploymentCount)))
 }
 export async function readCoverage(storage,env,role) {
   const v=await storage.get(KEY)

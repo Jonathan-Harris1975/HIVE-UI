@@ -14,6 +14,7 @@ export interface CheckedGatewaySession {
   iat: number
   exp: number
   idle_exp: number
+  browser_fixture_operator?: true
 }
 
 const browserPath = '/api/v1/vault-approvals/issue'
