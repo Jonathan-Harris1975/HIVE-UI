@@ -3,14 +3,15 @@
 const KEY='owner-coverage-v1'
 const fields=['version','baselineId','evidenceHash','ownerPathsClosed','workerCount','deploymentCount','coverageSince','ownerEvidenceVersion','relayVersion','selectedSourceSha']
 const extended=['inventoryHash','deploymentEvidenceHash']
+const signed=['coverageSigningKid','coverageSignature']
 const digest=/^[a-f0-9]{64}$/
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const match=(v,re)=>typeof v==='string'&&re.test(v)
 const canonical=v=>JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])))
 export function validCoverage(v, now=Date.now()) {
-  const selected=v?.version===2?[...fields,...extended]:fields
+  const selected=v?.version===3?[...fields,...extended,...signed]:v?.version===2?[...fields,...extended]:fields
   return v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===selected.length&&
-    selected.every(k=>Object.hasOwn(v,k))&&[1,2].includes(v.version)&&match(v.baselineId,/^[a-f0-9]{32}$/)&&
+    selected.every(k=>Object.hasOwn(v,k))&&[1,2,3].includes(v.version)&&match(v.baselineId,/^[a-f0-9]{32}$/)&&
     match(v.evidenceHash,/^[a-f0-9]{64}$/)&&v.ownerPathsClosed===true&&
     (v.version===1 ? v.workerCount===10&&v.deploymentCount===19 :
       v.workerCount===14&&Number.isSafeInteger(v.deploymentCount)&&v.deploymentCount>=23&&v.deploymentCount<=3584
@@ -18,24 +19,39 @@ export function validCoverage(v, now=Date.now()) {
     match(v.coverageSince,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)&&Number.isFinite(Date.parse(v.coverageSince))&&
     new Date(v.coverageSince).toISOString()===v.coverageSince&&Date.parse(v.coverageSince)<=now&&
     match(v.ownerEvidenceVersion,UUID)&&match(v.relayVersion,UUID)&&v.ownerEvidenceVersion!==v.relayVersion&&
-    match(v.selectedSourceSha,/^[a-f0-9]{40}$/)
+    match(v.selectedSourceSha,/^[a-f0-9]{40}$/)&&
+    (v.version!==3||match(v.coverageSigningKid,/^[A-Za-z0-9_-]{8,80}$/)&&match(v.coverageSignature,/^[A-Za-z0-9_-]{86}$/))
 }
 export function matchesCoverageVersion(env, v, role) {
-  return Boolean(validCoverage(v)&&['evidence','relay'].includes(role)&&env.VAULT_OWNER_CUSTODY_ENABLED==='true'&&
+  return Boolean(validCoverage(v)&&(env.VAULT_OWNER_COVERAGE_SIGNING_KID===undefined||v.version===3)&&['evidence','relay'].includes(role)&&env.VAULT_OWNER_CUSTODY_ENABLED==='true'&&
     env.VAULT_OWNER_CUSTODY_SOURCE_SHA===v.selectedSourceSha&&
     env.CF_VERSION_METADATA?.id===v[role==='evidence'?'ownerEvidenceVersion':'relayVersion']&&
     (v.version===1 ||
-      env.VAULT_OWNER_CUSTODY_BASELINE_HASH===v.evidenceHash&&
+      (v.version===2?env.VAULT_OWNER_CUSTODY_BASELINE_HASH===v.evidenceHash:
+        env.VAULT_OWNER_COVERAGE_SIGNING_KID===v.coverageSigningKid&&match(env.VAULT_OWNER_COVERAGE_PUBLIC_KEY_SPKI,/^[A-Za-z0-9_-]{59}$/))&&
       env.VAULT_OWNER_CUSTODY_INVENTORY_HASH===v.inventoryHash&&
       env.VAULT_OWNER_CUSTODY_DEPLOYMENT_EVIDENCE_HASH===v.deploymentEvidenceHash&&
       env.VAULT_OWNER_CUSTODY_DEPLOYMENT_COUNT===String(v.deploymentCount)))
 }
+async function verifyCoverageSignature(env,v) {
+  if(v.version!==3)return true
+  try {
+    const decode=s=>{
+      const bytes=Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
+      if(btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')!==s)throw Error('coverage denied')
+      return bytes
+    }
+    const {coverageSignature,...payload}=v
+    const key=await crypto.subtle.importKey('spki',decode(env.VAULT_OWNER_COVERAGE_PUBLIC_KEY_SPKI),'Ed25519',false,['verify'])
+    return await crypto.subtle.verify('Ed25519',key,decode(coverageSignature),new TextEncoder().encode('sage-vault-owner-coverage/v3\n'+canonical(payload)))
+  } catch {return false}
+}
 export async function readCoverage(storage,env,role) {
   const v=await storage.get(KEY)
-  return matchesCoverageVersion(env,v,role)?v:null
+  return matchesCoverageVersion(env,v,role)&&await verifyCoverageSignature(env,v)?v:null
 }
 export async function recordCoverage(storage,env,role,v) {
-  if(!matchesCoverageVersion(env,v,role)) throw Error('coverage denied')
+  if(!matchesCoverageVersion(env,v,role)||!await verifyCoverageSignature(env,v)) throw Error('coverage denied')
   return storage.transaction(async tx=>{
     const before=await tx.get(KEY)
     // Equality is the only allowed re-read. Never overwrite a historical baseline.
