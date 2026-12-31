@@ -6,13 +6,13 @@ import { matchesCoverageVersion, readCoverage, recordCoverage, sameCoverage, cov
 const privateHost = 'https://vault-approval-evidence.internal'
 const MAX = 16_384
 const privatePaths = new Map()
-privatePaths.set('intake', ['/v1/stage'])
-privatePaths.set('gateway', ['/v1/review', '/v1/options', '/v1/verify', '/v1/record-proof', '/v1/arm-owner-receipt', '/v1/confirm-owner-receipt'])
+privatePaths.set('intake', ['/v1/stage','/v1/stage-login'])
+privatePaths.set('gateway', ['/v1/review', '/v1/options', '/v1/verify', '/v1/verify-login', '/v1/record-proof', '/v1/arm-owner-receipt', '/v1/confirm-owner-receipt'])
 privatePaths.set('signer', ['/v1/consume'])
 privatePaths.set('relay', ['/v1/owner-delivery-evidence/inspect'])
 privatePaths.set('release', ['/v1/owner-delivery-evidence/consume'])
 const methods = {
-  '/v1/stage': 'stage', '/v1/review': 'review', '/v1/options': 'options', '/v1/verify': 'verify',
+  '/v1/stage': 'stage','/v1/stage-login':'stageLogin','/v1/verify-login':'verifyLogin', '/v1/review': 'review', '/v1/options': 'options', '/v1/verify': 'verify',
   '/v1/owner-delivery-evidence/inspect': 'inspectDelivery',
   '/v1/consume': 'consume', '/v1/record-proof': 'recordProof', '/v1/owner-delivery-evidence/consume': 'takeDelivery',
   '/v1/arm-owner-receipt':'armReceipt', '/v1/confirm-owner-receipt':'claimReceipt',
@@ -135,7 +135,7 @@ export class VaultOwnerStore extends DurableObject {
     if(policy&&ownerCustodySelected(this.env)&&request.method==='POST'&&request.url===privateHost+'/v1/record-history-coverage') {
       try {return result(200,await recordCoverage(this.ctx.storage,this.env,'evidence',await readCoverageRequest(request)))} catch {return deny()}
     }
-    if (!policy || !this.env.VAULT_IDENTITY_OAUTH || request.method !== 'POST') return deny()
+    if (!policy || !policy.loginOnly && !this.env.VAULT_IDENTITY_OAUTH || request.method !== 'POST') return deny()
     try {
       const path = new URL(request.url).pathname
       const operation = methods[path]

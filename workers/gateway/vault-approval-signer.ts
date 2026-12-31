@@ -7,6 +7,7 @@ import {
 
 export interface VaultSignerEnv {
   VAULT_BROWSER_SIGNING_ENABLED?: string
+  VAULT_LOGIN_OWNER_SIGNING_ENABLED?: string
   VAULT_APPROVAL_UI_ORIGIN?: string
   VAULT_APPROVAL_GITHUB_OWNER_ID?: string
   VAULT_APPROVAL_GITHUB_APP_ID?: string
@@ -26,6 +27,7 @@ type Config = {
   origin: string; owner: string; appId: string; appSecret: string
   instance: string; issuer: string; audience: string; kid: string; signingKey: string
   evidence: ApprovalBinding
+  loginOnly: boolean
 }
 
 const githubCredential = /^[A-Za-z0-9_]{12,256}$/
@@ -44,11 +46,13 @@ function config(env: VaultSignerEnv): Config | undefined {
     VAULT_APPROVAL_ISSUER: issuer, VAULT_APPROVAL_AUDIENCE: audience, VAULT_APPROVAL_KID: kid,
     VAULT_APPROVAL_SIGNING_KEY_PKCS8: signingKey, VAULT_BROWSER_APPROVAL_EVIDENCE: evidence,
   } = env
+  const loginOnly=env.VAULT_LOGIN_OWNER_SIGNING_ENABLED==='true'
+  if (![undefined,'false','true'].includes(env.VAULT_LOGIN_OWNER_SIGNING_ENABLED))return
   if (env.VAULT_BROWSER_SIGNING_ENABLED !== 'true' || !evidence || !validOrigin(origin) || !valid(numericOwner, owner)
-    || !valid(githubCredential, appId) || !valid(githubCredential, appSecret) || !valid(githubCredential, prAppId)
-    || appId === prAppId || !valid(hex32, instance) || !valid(pinnedWord, issuer) || !valid(pinnedWord, audience)
+    || !loginOnly && (!valid(githubCredential, appId) || !valid(githubCredential, appSecret) || !valid(githubCredential, prAppId) || appId===prAppId)
+    || !valid(hex32, instance) || !valid(pinnedWord, issuer) || !valid(pinnedWord, audience)
     || issuer === audience || !valid(/^[A-Za-z0-9_-]{8,80}$/, kid) || !valid(/^[A-Za-z0-9_-]{50,160}$/, signingKey)) return
-  return { origin, owner, appId, appSecret, instance, issuer, audience, kid, signingKey, evidence }
+  return { origin, owner, appId:appId??'', appSecret:appSecret??'', instance, issuer, audience, kid, signingKey, evidence, loginOnly }
 }
 
 function boundIntent(raw: unknown, expectedOrigin: string): BoundIntent | undefined {
@@ -61,18 +65,18 @@ function boundIntent(raw: unknown, expectedOrigin: string): BoundIntent | undefi
 
 function boundEvidence(raw: unknown, input: BoundIntent, c: Config, now: number) {
   const data = record(raw)
-  if (!data || !exact(data, evidenceKeys) || data.challenge !== input.challenge || data.confirmation !== intentAction
+  if (!data || !exact(data, c.loginOnly?evidenceKeys.filter(k=>k!=='approval_oauth_token'):evidenceKeys) || data.challenge !== input.challenge || data.confirmation !== intentAction
     || data.manifest_sha256 !== input.manifest_sha256 || data.origin !== input.origin || data.session_id !== input.session_id
-    || data.issuer !== 'dedicated-vault-github-oauth' || data.owner_id !== c.owner || !nonce(data.approval_session_nonce)
+    || data.issuer !== (c.loginOnly?'hive-ui-owner-login':'dedicated-vault-github-oauth') || data.owner_id !== c.owner || !nonce(data.approval_session_nonce)
     || data.approval_session_nonce === input.challenge || data.instance !== c.instance || !valid(hex32, data.grant)
     || !valid(hex32, data.object_id) || !valid(hex64, data.sha256) || !sec(data.size_bytes) || data.size_bytes > 34603008
     || !sec(data.identity_at) || !sec(data.authenticated_at) || !sec(data.presented_at) || !sec(data.manifest_issued_at) || !sec(data.manifest_expires_at)
     || data.identity_at > data.presented_at || data.presented_at > data.authenticated_at || data.authenticated_at > now
     || now - data.identity_at >= proofMaxSeconds || now - data.authenticated_at >= proofMaxSeconds || data.manifest_issued_at > data.presented_at
     || now >= data.manifest_expires_at || data.manifest_expires_at - data.manifest_issued_at > 600
-    || !valid(githubOAuthToken, data.approval_oauth_token)) return
+    || !c.loginOnly&&!valid(githubOAuthToken, data.approval_oauth_token)) return
   return {
-    authenticatedAt: data.authenticated_at, identityAt: data.identity_at, manifestExpiresAt: data.manifest_expires_at, token: data.approval_oauth_token,
+    authenticatedAt: data.authenticated_at, identityAt: data.identity_at, manifestExpiresAt: data.manifest_expires_at, token: typeof data.approval_oauth_token==='string'?data.approval_oauth_token:'',
     nonce: data.approval_session_nonce, instance: c.instance, grant: data.grant, object_id: data.object_id,
     sha256: data.sha256, size_bytes: data.size_bytes, manifest_sha256: input.manifest_sha256,
   }
@@ -145,7 +149,7 @@ export async function issueInPrivateSigner(
     if (response.status !== 200) throw new Error('approval denied')
     const sourceRecord = await boundedJson(response, 4096)
     const proof = boundEvidence(sourceRecord, input, c, clock())
-    if (!proof || !(await githubOwner(c, proof.token, proof.identityAt, fetcher))) throw new Error('approval denied')
+    if (!proof || !c.loginOnly&&!(await githubOwner(c, proof.token, proof.identityAt, fetcher))) throw new Error('approval denied')
 
     const iat = clock()
     const exact = boundEvidence(sourceRecord, input, c, iat)
