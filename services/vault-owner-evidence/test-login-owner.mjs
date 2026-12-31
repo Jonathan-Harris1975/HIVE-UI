@@ -61,3 +61,27 @@ test('explicit closed flag and malformed public pin fail closed',()=>{
   assert.equal(ownerPolicy({...env,VAULT_LOGIN_GATEWAY_PUBLIC_KEY_SPKI:'bad'}),null)
   assert.equal(ownerPolicy({...env,VAULT_LOGIN_OWNER_EVIDENCE_ENABLED:'false'}),null)
 })
+
+test('extended closed-path coverage binds independently pinned inventory, count, evidence hash and selected version',async()=>{
+  const {validCoverage,matchesCoverageVersion,recordCoverage}=await import('./owner-coverage.mjs')
+  const marker={version:2,baselineId:'a'.repeat(32),evidenceHash:'b'.repeat(64),ownerPathsClosed:true,workerCount:14,deploymentCount:52,
+    coverageSince:new Date().toISOString(),ownerEvidenceVersion:'11111111-1111-4111-8111-111111111111',relayVersion:'22222222-2222-4222-8222-222222222222',
+    selectedSourceSha:'c'.repeat(40),inventoryHash:'d'.repeat(64),deploymentEvidenceHash:'e'.repeat(64)}
+  const e={VAULT_OWNER_CUSTODY_ENABLED:'true',VAULT_OWNER_CUSTODY_SOURCE_SHA:marker.selectedSourceSha,CF_VERSION_METADATA:{id:marker.ownerEvidenceVersion},
+    VAULT_OWNER_CUSTODY_BASELINE_HASH:marker.evidenceHash,VAULT_OWNER_CUSTODY_INVENTORY_HASH:marker.inventoryHash,
+    VAULT_OWNER_CUSTODY_DEPLOYMENT_EVIDENCE_HASH:marker.deploymentEvidenceHash,VAULT_OWNER_CUSTODY_DEPLOYMENT_COUNT:String(marker.deploymentCount)}
+  assert.equal(validCoverage(marker),true);assert.equal(matchesCoverageVersion(e,marker,'evidence'),true)
+  for(const k of ['VAULT_OWNER_CUSTODY_BASELINE_HASH','VAULT_OWNER_CUSTODY_INVENTORY_HASH','VAULT_OWNER_CUSTODY_DEPLOYMENT_EVIDENCE_HASH','VAULT_OWNER_CUSTODY_DEPLOYMENT_COUNT']){
+    assert.equal(matchesCoverageVersion({...e,[k]:undefined},marker,'evidence'),false)
+  }
+  assert.equal(validCoverage({...marker,workerCount:13}),false)
+  assert.equal(matchesCoverageVersion(e,{...marker,deploymentCount:53},'evidence'),false)
+  assert.equal(matchesCoverageVersion(e,{...marker,inventoryHash:'f'.repeat(64)},'evidence'),false)
+  assert.equal(matchesCoverageVersion(e,marker,'relay'),false)
+  let saved
+  const storage={transaction:async fn=>fn({get:async()=>saved,put:async(k,v)=>{saved=v}})}
+  assert.equal((await recordCoverage(storage,e,'evidence',marker)).covered,true)
+  assert.equal((await recordCoverage(storage,e,'evidence',marker)).covered,true)
+  const changed={...marker,deploymentCount:53}
+  await assert.rejects(recordCoverage(storage,{...e,VAULT_OWNER_CUSTODY_DEPLOYMENT_COUNT:'53'},'evidence',changed))
+})

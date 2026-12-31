@@ -45,3 +45,13 @@ approve/receipt and both guarded pause/wake cycles. The historical closed
 baseline and current distinct role versions must be independently reconciled
 before custody or power authority selection. Current legacy WebAuthn protocol
 is not silently weakened, and no old credential or authorization is migrated.
+
+The original v1 closed-history contract is preserved exactly (10 classic owner
+paths and 19 historical deployments). A new v2 reviewed inventory includes the
+four later closed private roles, 14 exact Workers in total, all prior coverage,
+a canonical per-worker deployment inventory hash and a full provider evidence
+hash. The selected evidence and relay versions independently require the exact
+owner-pinned baseline digest, inventory digest, provider evidence digest and
+deployment count. No count alone proves completeness; a missing or differing
+pin, selected source or provider version denies. An already recorded marker
+cannot be overwritten by another one.
