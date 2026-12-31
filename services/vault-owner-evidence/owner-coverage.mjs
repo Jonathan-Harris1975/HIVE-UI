@@ -9,7 +9,12 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const match=(v,re)=>typeof v==='string'&&re.test(v)
 const canonical=v=>JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])))
 export function validCoverage(v, now=Date.now()) {
-  const selected=v?.version===3?[...fields,...extended,...signed]:v?.version===2?[...fields,...extended]:fields
+  const versionFields={
+    1:fields,
+    2:[...fields,...extended],
+    3:[...fields,...extended,...signed],
+  }
+  const selected=versionFields[v?.version]??fields
   return v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===selected.length&&
     selected.every(k=>Object.hasOwn(v,k))&&[1,2,3].includes(v.version)&&match(v.baselineId,/^[a-f0-9]{32}$/)&&
     match(v.evidenceHash,/^[a-f0-9]{64}$/)&&v.ownerPathsClosed===true&&
