@@ -32,6 +32,7 @@ import {
 import { isPrivilegedBrowserPath } from './proxy-policy'
 import { ownerApprovalOperation, ownerApprovalPage, ownerBrowserApproval, vaultOwnerPage, type VaultOwnerBrowserEnv } from './vault-owner-browser'
 import { candidateHandoffRequest, ownerEntryReserved, vaultOwnerEntry, type VaultOwnerEntryEnv } from './vault-owner-entry'
+import { vaultLoginStateObject, vaultLoginStateOrigin, selectedLoginOwner } from './vault-login-state'
 import { authorizedVaultCandidateSession, authorizedVaultReadySession, vaultRuntimeGateway, vaultRuntimeReserved, type VaultRuntimeEnv } from './vault-runtime-gateway'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
@@ -1020,7 +1021,12 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
     const authenticated = secret.length >= 24 ? await readSession(request, secret, env) : null
     const owner = await authorizedVaultReadySession(request, env, authenticated, secret, vaultGrantReader(request, env, secret, authenticated))
-    const result = await ownerBrowserApproval(request, env, owner, operation)
+    const result = await ownerBrowserApproval(request, env, owner, operation,Math.floor(Date.now()/1000),async()=>{
+      if(!owner||secret.length<24)return false
+      const current=await readSession(request,secret,env)
+      return !!current&&current.sid===owner.sid&&current.iat===owner.iat&&current.browser_fixture_operator===true
+        &&current.iat+300>Math.floor(Date.now()/1000)
+    })
     const headers = hardenHeaders(new Headers(result.headers), requestId)
     if (headers.get('content-type') === 'application/octet-stream') headers.set('cache-control', 'no-store, max-age=0, no-transform')
     return new Response(result.body, { status: result.status, headers })
@@ -1429,6 +1435,13 @@ async function serveAssets(request: Request, env: Env): Promise<Response> {
 
 export class LoginRateLimiter {
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {}
+  async alarm() {
+    await this.state.storage.transaction(async txn=>{
+      const row=await txn.get<{expires:number}>('vault-login-preparation-v1')
+      if(row&&Number.isSafeInteger(row.expires)&&row.expires*1000<=Date.now())await txn.delete('vault-login-preparation-v1')
+    })
+  }
+
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
@@ -1441,6 +1454,7 @@ export class LoginRateLimiter {
       if (!custodyObject) return new Response('Not found', { status: 404 })
       return new HiveSessionCustody(this.state, this.env).fetch(request)
     }
+    if (url.origin === vaultLoginStateOrigin) return vaultLoginStateObject(request,this.state,this.env)
     const wakeId = this.env.LOGIN_RATE_LIMITER?.idFromName(HIVE_WAKE_CLAIM_OBJECT)
     const wakeObject = !!wakeId && this.state.id.toString() === wakeId.toString()
     if (url.origin === HIVE_WAKE_CLAIM_ORIGIN) {
@@ -1512,6 +1526,7 @@ export default {
     }
     if (vaultRuntimeReserved(url.pathname) && !url.pathname.startsWith('/api/')) return errorResponse('vault_path_denied', 'Unknown Vault route.', 404, getRequestId(request))
     if (ownerEntryReserved(url.pathname)) {
+      if(selectedLoginOwner(env))return errorResponse('vault_enrollment_unavailable','Vault uses the signed-in HIVE session.',404,getRequestId(request))
       const secret = await resolveSessionSigningSecret(env.HIVE_UI_SESSION_SECRET)
       const session = secret.length >= 24 ? await readSession(request, secret, env) : null
       const separate = env.HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?.trim()

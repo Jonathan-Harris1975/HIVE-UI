@@ -6,7 +6,7 @@ import test from 'node:test'
 
 registerHooks({
   resolve(specifier, context, next) {
-    const local = ['./vault-approval-protocol', './vault-approval-gateway', './vault-owner-browser']
+    const local = ['./vault-approval-protocol', './vault-approval-gateway', './vault-owner-browser','./vault-login-intent']
     return next(local.includes(specifier) ? `${specifier}.ts` : specifier, context)
   },
 })
@@ -219,4 +219,46 @@ test('selected proof of ciphertext possession uses random challenge, exact same 
   const page=await vaultOwnerPage(new Request(origin+'/vault-approval'),env,session).text()
   assert.ok(page.indexOf("post('receipt'")<page.indexOf('URL.createObjectURL'))
   assert.equal((await ownerBrowserApproval(req('receipt',{delivery_id,proof}),setup().env,session,'receipt',date)).status,403)
+})
+
+test('HIVE login-only page has no device credential flow and exact fresh session assertion, explicit confirmation and current session recheck',async()=>{
+  const keys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify'])
+  const priv=Buffer.from(await crypto.subtle.exportKey('pkcs8',keys.privateKey)).toString('base64url')
+  const pub=Buffer.from(await crypto.subtle.exportKey('spki',keys.publicKey)).toString('base64url')
+  const {verifyLoginIntent}=await import('../../services/vault-owner-evidence/login-intent.mjs')
+  const login={...session,browser_fixture_operator:true}
+  const inst='f'.repeat(32),owner='123456',kid='fixture-login-key'
+  const {env,calls}=setup({HIVE_VAULT_LOGIN_OWNER_ENABLED:'true',HIVE_VAULT_BROWSER_UV_ENABLED:'false',HIVE_VAULT_OWNER_RECEIPTS_ENABLED:'true',
+    HIVE_VAULT_ENTRY_OWNER_ID:owner,VAULT_LOGIN_INSTANCE:inst,VAULT_LOGIN_GATEWAY_KID:kid,VAULT_LOGIN_GATEWAY_SIGNING_KEY_PKCS8:priv})
+  const policy={loginOnly:true,origin,owner,instance:inst,loginKid:kid,loginPublicKey:pub}
+  const metadata={review_id,object_id:'a'.repeat(32),sha256:'d'.repeat(64),size_bytes:4,manifest_sha256,expires_at:date+60}
+  env.VAULT_LOGIN_REVIEW_PRODUCER={async fetch(r){
+    calls.push('start');assert.equal(r.url,'https://vault-review-intake.internal/v1/start-login-review')
+    const body=await r.json();assert.deepEqual(Object.keys(body),['assertion'])
+    const claim=await verifyLoginIntent(body.assertion,policy,'stage-export',Math.floor(Date.now()/1000))
+    assert.equal(claim.object_id,metadata.object_id);assert.equal(claim.session_id,login.sid)
+    return jsonResult(200,metadata)
+  }}
+  env.VAULT_BROWSER_OWNER_EVIDENCE={async fetch(r){
+    calls.push(new URL(r.url).pathname)
+    const body=await r.json()
+    if(r.url.endsWith('/verify-login')){
+      const claim=await verifyLoginIntent(body.assertion,policy,'approve-export',Math.floor(Date.now()/1000))
+      assert.equal(claim.review_id,review_id);assert.equal(claim.manifest_sha256,manifest_sha256)
+      return jsonResult(200,{status:'owner_verified',review_id,manifest_sha256})
+    }
+    throw Error('unexpected')
+  }}
+  const html=await vaultOwnerPage(new Request(origin+'/vault-approval'),env,login).text()
+  assert.match(html,/Review file/);assert.match(html,/Approve this exact encrypted file/)
+  assert.doesNotMatch(html,/navigator\.credentials|PublicKeyCredential|localStorage|sessionStorage|indexedDB/)
+  assert.match(html,/const res=await post\('verify',intent,true\)/)
+  assert.equal((await ownerBrowserApproval(req('start',{object_id:metadata.object_id}),env,login,'start',date,async()=>true)).status,200)
+  const intent={review_id,confirmation,manifest_sha256}
+  assert.equal((await ownerBrowserApproval(req('options',intent),env,login,'options',date,async()=>true)).status,403)
+  assert.equal((await ownerBrowserApproval(req('verify',{...intent,credential:{}}),env,login,'verify',date,async()=>true)).status,403)
+  let checks=0
+  assert.equal((await ownerBrowserApproval(req('verify',intent),env,login,'verify',date,async()=>++checks===1)).status,403)
+  assert.deepEqual(calls,['start','/v1/verify-login'])
+  assert.equal((await ownerBrowserApproval(req('start',{object_id:metadata.object_id}),env,session,'start',date,async()=>true)).status,403)
 })

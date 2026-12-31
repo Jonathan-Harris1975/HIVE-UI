@@ -1,5 +1,7 @@
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers'
 import { CandidateOwnerHandoff, CandidateStaging, ReviewProducer } from './entry-producer.mjs'
+import { ownerPolicy } from './owner-evidence.mjs'
+import { verifiedLoginReview } from './login-review-producer.mjs'
 import { candidateHumanAccess } from './candidate-owner-access.mjs'
 import { atomic, deny, json, out, route } from './prerequisite-http.mjs'
 
@@ -22,6 +24,24 @@ async function send(request,env,host,path,flag,name) {
     if(!enabled(env,flag)||!env.VAULT_ENTRY_PRODUCER_STATE)return deny()
     return await env.VAULT_ENTRY_PRODUCER_STATE.getByName(env.VAULT_ENTRY_PRODUCER_INSTANCE+':'+name).fetch(request)
   } catch { return deny() }
+}
+// Only HIVE-UI's checked-login gateway receives this named binding.
+export class VaultReviewLoginIntake extends WorkerEntrypoint {
+  async fetch(r) {
+    try {
+      const e=this.env
+      route(r,producer,['/v1/start-login-review'])
+      if(e.VAULT_REVIEW_LOGIN_ENABLED!=='true'||!e.VAULT_PRODUCER_VERIFIED_CUSTODY||!e.VAULT_REVIEW_EVIDENCE_INTAKE||r.signal.aborted)return deny()
+      const policy=ownerPolicy({VAULT_LOGIN_OWNER_EVIDENCE_ENABLED:'true',VAULT_OWNER_EVIDENCE_ENABLED:'true',
+        VAULT_EVIDENCE_ORIGIN:e.VAULT_ENTRY_PRODUCER_ORIGIN,VAULT_EVIDENCE_INSTANCE:e.VAULT_ENTRY_PRODUCER_INSTANCE,
+        VAULT_EVIDENCE_OWNER_ID:e.VAULT_ENTRY_PRODUCER_OWNER,VAULT_LOGIN_GATEWAY_KID:e.VAULT_LOGIN_GATEWAY_KID,
+        VAULT_LOGIN_GATEWAY_PUBLIC_KEY_SPKI:e.VAULT_LOGIN_GATEWAY_PUBLIC_KEY_SPKI})
+      const value=await verifiedLoginReview({policy,input:await json(r,2048),signal:r.signal,
+        provenance:body=>call(e.VAULT_PRODUCER_VERIFIED_CUSTODY,'https://vault-provenance.internal/v1/verified-ciphertext-provenance',body,r.signal),
+        stage:body=>call(e.VAULT_REVIEW_EVIDENCE_INTAKE,'https://vault-approval-evidence.internal/v1/stage-login',body,r.signal)})
+      return out(200,value)
+    }catch{return deny()}
+  }
 }
 export class VaultReviewIntentAdmin extends WorkerEntrypoint {
   fetch(r) { return send(r,this.env,producer,paths.reviewAuthorize,'VAULT_REVIEW_PRODUCER_ENABLED','review') }

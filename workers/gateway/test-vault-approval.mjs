@@ -212,3 +212,19 @@ test('malformed or mismatched private signer response is never forwarded', async
   assert.equal((await issueVaultApproval(browser(), gateway, SESSION, NOW)).status, 403)
   assert.deepEqual(events, ['gateway'])
 })
+
+test('login-only signer independently signs exact one-use evidence without any GitHub request',async()=>{
+  const {approval_oauth_token:ignored,...rest}=EVIDENCE
+  assert.ok(ignored)
+  const evidence={...rest,issuer:'hive-ui-owner-login'}
+  const disabled=await fixture({evidence})
+  assert.equal((await issueVaultApproval(browser(),disabled.gateway,SESSION,NOW)).status,403)
+  const selected=await fixture({evidence,signerEnv:{VAULT_LOGIN_OWNER_SIGNING_ENABLED:'true',VAULT_APPROVAL_GITHUB_APP_ID:undefined,VAULT_APPROVAL_GITHUB_APP_SECRET:undefined,VAULT_APPROVAL_FORBIDDEN_PR_APP_ID:undefined}})
+  const reply=await issueVaultApproval(browser(),selected.gateway,SESSION,NOW)
+  assert.equal(reply.status,201)
+  assert.deepEqual(selected.events,['gateway','evidence'])
+  const proof=(await reply.json()).approval_proof
+  const [h,p,s]=proof.split('.')
+  assert.ok(await crypto.subtle.verify('Ed25519',selected.pair.publicKey,Buffer.from(s,'base64url'),Buffer.from(h+'.'+p)))
+  assert.equal((await issueVaultApproval(browser(),selected.gateway,SESSION,NOW)).status,403)
+})

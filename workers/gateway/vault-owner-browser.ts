@@ -2,22 +2,25 @@ import {
   boundedJson, canonical, exact, gatewayToSignerUrl, hex32, hex64, intentAction,
   jsonResult, nonce, record, sec, sessionId, valid, validOrigin, type ApprovalBinding, type JsonRecord,
 } from './vault-approval-protocol'
+import { loginIntent, loginIntentConfigured, type VaultLoginIntentEnv } from './vault-login-intent'
 import type { CheckedGatewaySession, VaultApprovalGatewayEnv } from './vault-approval-gateway'
 
-export interface VaultOwnerBrowserEnv extends VaultApprovalGatewayEnv {
+export interface VaultOwnerBrowserEnv extends VaultApprovalGatewayEnv, VaultLoginIntentEnv {
+  VAULT_LOGIN_REVIEW_PRODUCER?: ApprovalBinding
   HIVE_VAULT_BROWSER_UV_ENABLED?: string
   HIVE_VAULT_OWNER_RECEIPTS_ENABLED?: string
   VAULT_BROWSER_OWNER_EVIDENCE?: ApprovalBinding
   VAULT_OWNER_DOWNLOAD_GATEWAY?: ApprovalBinding
 }
 
-type Operation = 'review' | 'options' | 'verify' | 'receipt'
+type Operation = 'start' | 'review' | 'options' | 'verify' | 'receipt'
 const evidenceOrigin = 'https://vault-approval-evidence.internal'
 const ownerDownload = 'https://vault-owner-download.internal/v1/approved-owner-ciphertext'
 // Bound both Worker and Android buffering until separate memory acceptance.
 const releaseMax = 9 * 1024 * 1024
 const apiPrefix = '/api/v1/vault-approvals/'
 export function ownerApprovalOperation(path: string): Operation | null {
+  if (path === 'v1/vault-approvals/start') return 'start'
   if (path === 'v1/vault-approvals/review') return 'review'
   if (path === 'v1/vault-approvals/options') return 'options'
   if (path === 'v1/vault-approvals/verify') return 'verify'
@@ -38,7 +41,10 @@ async function service(binding: ApprovalBinding, uri: string, input: JsonRecord,
 }
 
 function enabled(env: VaultOwnerBrowserEnv) {
-  return [undefined,'false','true'].includes(env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED) && env.HIVE_VAULT_BROWSER_UV_ENABLED === 'true' && env.HIVE_VAULT_BROWSER_APPROVAL_ENABLED === 'true'
+  const selected = env.HIVE_VAULT_LOGIN_OWNER_ENABLED==='true'
+    ? loginIntentConfigured(env)&&!!env.VAULT_LOGIN_REVIEW_PRODUCER&&env.HIVE_VAULT_BROWSER_UV_ENABLED!=='true'&&env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED==='true'
+    : env.HIVE_VAULT_BROWSER_UV_ENABLED==='true'
+  return [undefined,'false','true'].includes(env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED) && selected && env.HIVE_VAULT_BROWSER_APPROVAL_ENABLED === 'true'
     && env.VAULT_BROWSER_OWNER_EVIDENCE && env.VAULT_BROWSER_APPROVAL_SIGNER
     && env.VAULT_OWNER_DOWNLOAD_GATEWAY && validOrigin(env.HIVE_VAULT_APPROVAL_UI_ORIGIN)
 }
@@ -51,6 +57,7 @@ function active(s: CheckedGatewaySession | null, now: number): s is CheckedGatew
 export async function ownerBrowserApproval(
   request: Request, env: VaultOwnerBrowserEnv, session: CheckedGatewaySession | null, operation: Operation,
   now = Math.floor(Date.now() / 1000),
+  recheck?: () => Promise<boolean>,
 ): Promise<Response> {
   const origin = env.HIVE_VAULT_APPROVAL_UI_ORIGIN
   const evidence = env.VAULT_BROWSER_OWNER_EVIDENCE
@@ -67,6 +74,18 @@ export async function ownerBrowserApproval(
     const body = record(await boundedJson(request, 12_288))
     const context = { origin, session_id: session.sid }
     const selected = env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED === 'true'
+    const loginOnly=env.HIVE_VAULT_LOGIN_OWNER_ENABLED==='true'
+    if(loginOnly&&(session.browser_fixture_operator!==true||!recheck||!await recheck()))throw new Error('approval denied')
+    if(operation==='start'){
+      if(!loginOnly||!env.VAULT_LOGIN_REVIEW_PRODUCER||!body||!exact(body,['object_id'])||!valid(hex32,body.object_id))throw new Error('approval denied')
+      const assertion=await loginIntent(env,session,'stage-export',body)
+      const r=await service(env.VAULT_LOGIN_REVIEW_PRODUCER,'https://vault-review-intake.internal/v1/start-login-review',{assertion})
+      if(!exact(r,['review_id','object_id','sha256','size_bytes','manifest_sha256','expires_at'])||!nonce(r.review_id)||r.object_id!==body.object_id
+        ||!valid(hex64,r.sha256)||!sec(r.size_bytes)||r.size_bytes>releaseMax||!valid(hex64,r.manifest_sha256)||!sec(r.expires_at)||r.expires_at<=now)throw new Error('approval denied')
+      return jsonResult(200,r)
+    }
+    if(loginOnly&&operation==='options')throw new Error('approval denied')
+
     if (operation === 'receipt') {
       if (!selected || !body || !exact(body,['delivery_id','proof']) ||
         !valid(hex32,body.delivery_id) || !valid(hex64,body.proof)) throw new Error('approval denied')
@@ -76,12 +95,13 @@ export async function ownerBrowserApproval(
       return jsonResult(200,{status:'receipt_confirmed'})
     }
     const expected = operation === 'review' ? ['review_id'] : ['review_id', 'confirmation', 'manifest_sha256']
-    if (operation === 'verify') expected.push('credential')
+    if (operation === 'verify'&&!loginOnly) expected.push('credential')
     if (!body || !exact(body, expected) || !nonce(body.review_id)) throw new Error('approval denied')
     if (operation !== 'review' && (body.confirmation !== intentAction || !valid(hex64, body.manifest_sha256))) {
       throw new Error('approval denied')
     }
-    const response = await service(evidence, `${evidenceOrigin}/v1/${operation}`, { ...body, ...context })
+    const assertion=loginOnly&&operation==='verify'?await loginIntent(env,session,'approve-export',body):undefined
+    const response = await service(evidence, `${evidenceOrigin}/v1/${assertion?'verify-login':operation}`, { ...body, ...context, ...(assertion?{assertion}:{}) })
     if (operation === 'review') {
       const { object_id, sha256, size_bytes, manifest_sha256, expires_at } = response
       if (!exact(response, ['object_id', 'sha256', 'size_bytes', 'manifest_sha256', 'expires_at']) ||
@@ -98,6 +118,7 @@ export async function ownerBrowserApproval(
     }
     if (!exact(response, ['status', 'manifest_sha256', 'review_id']) || response.status !== 'owner_verified'
       || response.manifest_sha256 !== body.manifest_sha256 || response.review_id !== body.review_id) throw new Error('approval denied')
+    if(loginOnly&&(!recheck||!await recheck()))throw new Error('approval denied')
     const proof = await service(signer, gatewayToSignerUrl, {
       ...context, challenge: body.review_id, confirmation: intentAction, manifest_sha256: body.manifest_sha256,
     })
@@ -118,6 +139,7 @@ export async function ownerBrowserApproval(
     const browserSignal = request.signal
     const relaySignal = browserSignal ? AbortSignal.any([browserSignal, deadline]) : deadline
     if (relaySignal.aborted) throw new Error('approval denied')
+    if(loginOnly&&(!recheck||!await recheck()))throw new Error('approval denied')
     const ciphertext = await download.fetch(new Request(ownerDownload, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: canonical({ ...context, delivery_id: saved.delivery_id }), signal: relaySignal,
@@ -215,7 +237,7 @@ const ownerReceiptScript = `
     }
 `
 
-const ownerPageScript = `
+const ownerPageScript = (loginOnly:boolean) => `
 const api = '/api/v1/vault-approvals/'
 const status = document.getElementById('status')
 const confirm = document.getElementById('confirm')
@@ -235,7 +257,7 @@ save.addEventListener('click', () => {
   status.textContent = 'Save requested in your browser. Check your Downloads for the encrypted file.'
   setTimeout(forget, 1000)
 })
-const review_id = location.hash.slice(1)
+let review_id = ${loginOnly?"''":'location.hash.slice(1)'}
 let manifest = null
 const canonical = (obj) => JSON.stringify(Object.fromEntries(Object.keys(obj).sort().map((k) => [k, obj[k]])))
 async function post(route, body, binary = false) {
@@ -248,8 +270,13 @@ async function post(route, body, binary = false) {
   return binary ? res : res.json()
 }
 async function show() {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(review_id) || !window.isSecureContext ||
-    typeof PublicKeyCredential?.parseRequestOptionsFromJSON !== 'function') throw new Error('unavailable')
+  ${loginOnly?`if (!window.isSecureContext) throw new Error('denied')
+  const object_id = document.getElementById('object-input').value.trim()
+  if (!/^[a-f0-9]{32}$/.test(object_id)) throw new Error('denied')
+  const staged=await post('start',{object_id})
+  review_id=staged.review_id
+  if(!/^[A-Za-z0-9_-]{43}$/.test(review_id))throw new Error('denied')`:`if (!/^[A-Za-z0-9_-]{43}$/.test(review_id) || !window.isSecureContext ||
+    typeof PublicKeyCredential?.parseRequestOptionsFromJSON !== 'function') throw new Error('unavailable')`}
   manifest = await post('review', {review_id})
   for (const k of ['object_id','sha256','size_bytes','manifest_sha256']) {
     document.getElementById(k).textContent = String(manifest[k])
@@ -263,15 +290,15 @@ async function show() {
 confirm.addEventListener('click', async () => {
   if (!manifest) return
   confirm.disabled = true
-  status.textContent = 'Verify your identity with your enrolled vault passkey.'
+  status.textContent = '${loginOnly?'Approving the exact encrypted file with your signed-in HIVE session.':'Verify your identity with your enrolled vault passkey.'}'
   const intent = {review_id, manifest_sha256: manifest.manifest_sha256, confirmation: 'approve-exact-ciphertext'}
   try {
-    const {options} = await post('options', intent)
+    ${loginOnly?`const res=await post('verify',intent,true)`:`const {options} = await post('options', intent)
     const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options)
     if (publicKey.userVerification !== 'required') throw new Error('denied')
     const assertion = await navigator.credentials.get({publicKey, signal: AbortSignal.timeout(45_000)})
     if (!assertion || typeof assertion.toJSON !== 'function') throw new Error('denied')
-    const res = await post('verify', {...intent, credential: assertion.toJSON()}, true)
+    const res = await post('verify', {...intent, credential: assertion.toJSON()}, true)`}
     const name = 'vault-' + manifest.object_id + '.gpg'
     if (res.headers.get('content-type') !== 'application/octet-stream' ||
       res.headers.get('content-length') !== String(manifest.size_bytes) || res.headers.get('x-vault-sha256') !== manifest.sha256 ||
@@ -307,7 +334,13 @@ confirm.addEventListener('click', async () => {
     status.textContent = 'Approval or retrieval could not be confirmed. Start a fresh request rather than retrying this challenge.'
   }
 })
-show().catch(() => { status.textContent = 'Vault approval is unavailable or expired. No file was downloaded.' })
+${loginOnly?`document.getElementById('review-file').addEventListener('click', async () => {
+  if (manifest) return
+  document.getElementById('review-file').disabled=true
+  try { await show() } catch { status.textContent='Vault approval is unavailable or expired. No file was downloaded.' }
+})
+status.textContent='Enter the verified encrypted file reference to review it. Nothing is downloaded until you approve and save.'`:
+  `show().catch(() => { status.textContent = 'Vault approval is unavailable or expired. No file was downloaded.' })`}
 `
 
 export function vaultOwnerPage(
@@ -317,17 +350,21 @@ export function vaultOwnerPage(
   if (!enabled(env) || request.method !== 'GET' || new URL(request.url).origin !== env.HIVE_VAULT_APPROVAL_UI_ORIGIN
     || new URL(request.url).search || !active(session, now)) return jsonResult(503, { status: 'unavailable' })
   const csp = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, '0')).join('')
-  const script = ownerPageScript.replace('/* OWNER_RECEIPT */',
+  const loginOnly=env.HIVE_VAULT_LOGIN_OWNER_ENABLED==='true'
+  if(loginOnly&&session.browser_fixture_operator!==true)return jsonResult(403,{status:'denied'})
+  const script = ownerPageScript(loginOnly).replace('/* OWNER_RECEIPT */',
     env.HIVE_VAULT_OWNER_RECEIPTS_ENABLED === 'true' ? ownerReceiptScript : '')
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Approve an encrypted vault export</title><main><h1>Approve an encrypted vault export</h1><p id="status" role="status">Loading exact file details…</p>
+${loginOnly?`<label for="object-input">Encrypted file reference</label><input id="object-input" type="text" autocomplete="off" spellcheck="false" maxlength="32">
+<button type="button" id="review-file">Review file</button>`: ''}
 <dl id="details" hidden><dt>Encrypted file reference</dt><dd><code id="object_id"></code></dd><dt>SHA-256</dt><dd><code id="sha256"></code></dd>
 <dt>Size in bytes</dt><dd id="size_bytes"></dd><dt>Approval manifest SHA-256</dt><dd><code id="manifest_sha256"></code></dd></dl>
 <button type="button" id="confirm" disabled>Approve this exact encrypted file</button><a id="save" hidden>Save encrypted file</a></main><script nonce="${csp}">${script}</script></html>`
   return new Response(html, { headers: {
     'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store, max-age=0', 'referrer-policy': 'no-referrer',
     'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'cross-origin-resource-policy': 'same-origin',
-    'permissions-policy': 'publickey-credentials-get=(self), publickey-credentials-create=()',
+    'permissions-policy': loginOnly?'publickey-credentials-get=(), publickey-credentials-create=()':'publickey-credentials-get=(self), publickey-credentials-create=()',
     'content-security-policy': `default-src 'none'; script-src 'nonce-${csp}'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
   } })
 }
