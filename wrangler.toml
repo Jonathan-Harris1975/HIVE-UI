@@ -10,7 +10,7 @@ pattern = "hive.jonathan-harris.online"
 custom_domain = true
 
 [vars]
-HIVE_SECURE_CF_CHAT_ENABLED = "false"
+# Redacted Free Chat is default-off when unset; verified production activation is preserved by keep_vars.
 HIVE_PRIVATE_BROWSER_ENABLED = "true"
 HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS = "true"
 HIVE_PRIVATE_BROWSER_AGENT = "true"

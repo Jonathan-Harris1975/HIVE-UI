@@ -61,3 +61,9 @@ test('redaction policies and script tag pin the actual editor source', () => {
   assert.ok(editor.includes(`script-src '${expected}';`))
   assert.ok(gateway.includes(`script-src '${expected}';`))
 })
+
+test('production build preserves the operator-controlled redacted Chat flag', () => {
+  const config = source('wrangler.toml')
+  assert.match(config, /^keep_vars\s*=\s*true$/m)
+  assert.doesNotMatch(config, /^\s*HIVE_SECURE_CF_CHAT_ENABLED\s*=/m)
+})

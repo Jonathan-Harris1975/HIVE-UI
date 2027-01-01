@@ -240,3 +240,14 @@ it('finds unverified per-repository gates even when the aggregate is current', a
   expect(screen.getByText('Showing 1 of 8 repositories')).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'HIVE' })).not.toBeInTheDocument()
 })
+
+
+it('passes only a full revision from a complete fresh exact production report to snapshot details', async () => {
+  const value = report()
+  value.repositories[1].gate_evidence.sha = 'incomplete'
+  request.mockResolvedValue(value)
+  render(<EcosystemProductionPanel renderRepositoryDetails={(id, revision) => <span>{id} observed {revision || 'unknown'}</span>} />)
+  await screen.findByText('Release decision: Allowed')
+  expect(screen.getByText('HIVE observed ' + 'a'.repeat(40))).toBeInTheDocument()
+  expect(screen.getByText('HIVE-UI observed unknown')).toBeInTheDocument()
+})
