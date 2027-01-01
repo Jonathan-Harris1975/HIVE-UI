@@ -45,7 +45,7 @@ const navigationGroups = [
     items: [
       { to: '/overview', label: 'Overview', icon: LayoutDashboard, routes: ['/overview'] },
       { to: '/communications', label: 'Communications', icon: RadioTower, routes: ['/communications'] },
-      { to: '/chat', label: 'Chat', icon: Bot, routes: ['/chat', '/redacted-analysis', '/restricted-workspace'] },
+      { to: '/chat', label: 'Chat', icon: Bot, routes: ['/chat', '/chat/redacted-free', '/redacted-analysis', '/restricted-workspace'] },
       { to: '/files', label: 'Files', icon: Files, routes: ['/files', '/files/vault'] },
       { to: '/repositories', label: 'Repositories', icon: FolderGit2, routes: ['/repositories', '/memory', '/intelligence'] },
     ],
@@ -85,6 +85,7 @@ const sectionTabs = [
 const pageMeta: Record<string, { title: string; subtitle: string }> = {
   '/overview': { title: 'Overview', subtitle: 'Ecosystem command centre' },
   '/chat': { title: 'Chat', subtitle: 'Private model routing and persistent conversations' },
+  '/chat/redacted-free': { title: 'Redacted Free Chat', subtitle: 'Single reviewed text-only turn' },
   '/files': { title: 'Files', subtitle: 'Authenticated files and storage' },
   '/files/vault': { title: 'Private Vault', subtitle: 'Owner-only encrypted runtime preparation' },
   '/redacted-analysis': { title: 'Redacted text analysis', subtitle: 'Single-pass analysis of approved text' },

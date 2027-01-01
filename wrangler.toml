@@ -10,6 +10,7 @@ pattern = "hive.jonathan-harris.online"
 custom_domain = true
 
 [vars]
+HIVE_SECURE_CF_CHAT_ENABLED = "false"
 HIVE_PRIVATE_BROWSER_ENABLED = "true"
 HIVE_PRIVATE_BROWSER_PUBLIC_HTTPS = "true"
 HIVE_PRIVATE_BROWSER_AGENT = "true"
@@ -104,6 +105,27 @@ binding = "VAULT_CANDIDATE_GATEWAY"
 service = "hive-vault-owner-prerequisites"
 entrypoint = "VaultCandidateGateway"
 
+# Existing private login-only Vault entrypoints. Keep all authority flags and
+# credentials operator-controlled; these bindings create no public route.
+[[services]]
+binding = "VAULT_BROWSER_APPROVAL_SIGNER"
+service = "hive-vault-approval-signer"
+
+[[services]]
+binding = "VAULT_BROWSER_OWNER_EVIDENCE"
+service = "hive-vault-owner-evidence"
+entrypoint = "VaultEvidenceGateway"
+
+[[services]]
+binding = "VAULT_LOGIN_REVIEW_PRODUCER"
+service = "hive-vault-entry-producer"
+entrypoint = "VaultReviewLoginIntake"
+
+[[services]]
+binding = "VAULT_OWNER_DOWNLOAD_GATEWAY"
+service = "hive-vault-owner-download"
+entrypoint = "VaultOwnerDownloadGateway"
+
 # Existing provisioned SQLite namespaces, now declared in the provider's
 # current exports format. Never delete, rename or recreate these classes.
 [exports.LoginRateLimiter]
@@ -117,3 +139,15 @@ storage = "sqlite"
 [exports.PrivateBrowserTest]
 type = "durable-object"
 storage = "sqlite"
+
+# Closed server-only OAuth custody and private original-owner decision role.
+# The existing SQLite class is used with a distinct dedicated object identity.
+[[durable_objects.bindings]]
+name = "HIVE_GITHUB_OWNER_GRANT_CUSTODY"
+class_name = "LoginRateLimiter"
+
+# Deploy HIVE-SAGE named entrypoint before this exact HIVE-UI source.
+[[services]]
+binding = "HIVE_SAGE_OWNER_DECISION"
+service = "hive-sage"
+entrypoint = "HiveOwnerDecision"

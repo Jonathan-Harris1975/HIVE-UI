@@ -678,7 +678,9 @@ export function ChatPage() {
                   title="Chat mode"
                   onChange={(event) => {
                     const next = event.target.value
-                    if (next === 'redacted_analysis') {
+                    if (next === 'redacted_free_chat') {
+                      if (!streaming) navigate('/chat/redacted-free')
+                    } else if (next === 'redacted_analysis') {
                       if (!streaming) navigate('/redacted-analysis')
                     } else if (modeOptions.some(option => option.value === next)) {
                       setMode(next as ChatMode)
@@ -687,6 +689,7 @@ export function ChatPage() {
                   className="h-11 w-full appearance-none rounded-hive bg-transparent pl-2 pr-6 text-xs font-medium text-slate-300 outline-none hover:bg-white/[0.055]"
                 >
                   {modeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  <option value="redacted_free_chat" disabled={streaming}>Redacted Free Chat</option>
                   <option value="redacted_analysis" disabled={streaming}>
                     Redacted text analysis{streaming ? ' (generation running)' : ''}
                   </option>

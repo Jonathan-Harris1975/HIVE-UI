@@ -34,6 +34,9 @@ import { ownerApprovalOperation, ownerApprovalPage, ownerBrowserApproval, vaultO
 import { candidateHandoffRequest, ownerEntryReserved, vaultOwnerEntry, type VaultOwnerEntryEnv } from './vault-owner-entry'
 import { vaultLoginStateObject, vaultLoginStateOrigin, selectedLoginOwner } from './vault-login-state'
 import { authorizedVaultCandidateSession, authorizedVaultReadySession, vaultRuntimeGateway, vaultRuntimeReserved, type VaultRuntimeEnv } from './vault-runtime-gateway'
+import { claimMatchesDecision, grantObjectName, grantOrigin, ownerGrantMigrationAllowed, ownerGrantObject,
+   ownerVaultConfigured, ownerVaultSelected, readOwnerGrant, revokeOwnerGrant, storeOwnerGrant, submitOwnerDecision,
+   type GithubOwnerVaultEnv } from './github-owner-vault'
 import { HIVE_UI_VERSION } from '../../shared/version'
 import { HIVE_UI_BUILD_BRANCH, HIVE_UI_BUILD_SHA } from './build-meta'
 import { backendTimeoutMs, configuredBackends, isRetryableUpstreamStatus, isTimeoutError, validateBackendBaseUrl } from './upstream'
@@ -47,8 +50,8 @@ import { validGrowthMonth } from '../../shared/growth-intelligence'
 import { readGrowthIntelligence } from './growth-intelligence'
 import { restrictedCapabilityPath } from '../../shared/restricted-workspace'
 import { readRestrictedStatus } from './restricted-workspace'
-import { redactedGatewayBase } from '../../shared/redacted-analysis'
-import { handleRedactedAnalysis } from './redacted-analysis'
+import { redactedGatewayBase, redactedFreeChatPath } from '../../shared/redacted-analysis'
+import { handleRedactedAnalysis, handleRedactedFreeChat } from './redacted-analysis'
 import { handlePublicWebSearch } from './public-web-search'
 import { webSearchPath } from '../../shared/public-web-search'
 import { decodeFixtureBody, fixtureRoot } from './browser-control-custody'
@@ -57,7 +60,7 @@ import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fix
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv, SessionCustodyEnv, VaultRuntimeEnv {
+interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv, SessionCustodyEnv, VaultRuntimeEnv, GithubOwnerVaultEnv {
   HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?: string
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
@@ -66,6 +69,7 @@ interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGa
   HIVE_WEB_SEARCH_ENABLED?: string
   HIVE_PRIVATE_BROWSER_TEST_ENABLED?: string
   PRIVATE_BROWSER_TEST?: DurableObjectNamespace
+  HIVE_SECURE_CF_CHAT_ENABLED?: string
   HIVE_REDACTED_ANALYSIS_ENABLED?: string
   HIVE_REDACTED_ANALYSIS_PAID_ENABLED?: string
   AIMS_API_BASE_URL?: string
@@ -408,6 +412,16 @@ async function readGitHubOwnerCredential(request: Request, env: Env, sessionSecr
   const scope = githubOwnerGrantScope(request, env, sessionSecret)
   const grant = readCookie(request, GITHUB_OWNER_GRANT_COOKIE_NAME)
   if (!scope) return { token: null, scope, legacy: false, invalidGrant: Boolean(grant) }
+  if (ownerVaultSelected(env)) {
+    if (!ownerVaultConfigured(env)) return { token: null, scope, legacy: false, invalidGrant: false, unavailable: true }
+    try {
+      const stored = await readOwnerGrant(env, scope, session)
+      if (stored) return { token: stored.token, scope, legacy: false, invalidGrant: false }
+    } catch { return { token: null, scope, legacy: false, invalidGrant: false, unavailable: true } }
+    // No old ciphertext is used for decisions or Vault access. Status may
+    // migrate it after verifying the actual owner and successfully saving it.
+    return { token: null, scope, legacy: false, invalidGrant: false }
+  }
   if (grant) {
     const token = await openGitHubOwnerGrant(grant, scope)
     return { token, scope, legacy: false, invalidGrant: !token }
@@ -536,7 +550,10 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
         return errorResponse('github_oauth_session_invalid', 'The HIVE session expired during GitHub authorisation. Sign in and start again.', 401, requestId, clearState)
       }
       const cookies = new Headers(clearState)
-      cookies.append('set-cookie', githubOwnerGrantCookie(encryptedGrant))
+      if (ownerVaultSelected(env)) {
+        await storeOwnerGrant(env, githubOwnerGrantScope(request, env, sessionSecret), session, ownerToken)
+        cookies.append('set-cookie', clearGitHubOwnerGrantCookie())
+      } else cookies.append('set-cookie', githubOwnerGrantCookie(encryptedGrant))
       cookies.append('set-cookie', clearGitHubOwnerTokenCookie())
       return jsonResponse({ ok: true, connected: true }, 200, requestId, cookies)
     } catch {
@@ -704,6 +721,10 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     }
     if (path === 'auth/github/disconnect') {
       if (request.method !== 'POST') return errorResponse('method_not_allowed', 'Use POST to disconnect GitHub owner authorisation.', 405, requestId, { allow: 'POST' })
+      if (ownerVaultSelected(env)) {
+        try { await revokeOwnerGrant(env, githubOwnerGrantScope(request, env, sessionSecret), session) }
+        catch { return errorResponse('github_owner_grant_unavailable', 'Server owner grant could not be revoked; try again.', 503, requestId) }
+      }
       return jsonResponse({ ok: true, enabled: ownerAuthEnabled, connected: false }, 200, requestId, clearGitHubOwnerCredentials(true))
     }
     if (!ownerAuthEnabled) return errorResponse('github_owner_auth_not_configured', 'GitHub owner authorisation is not configured.', 503, requestId)
@@ -720,7 +741,17 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
     }
     if (path === 'auth/github/status') {
       if (request.method !== 'GET') return errorResponse('method_not_allowed', 'Use GET to inspect GitHub owner authorisation.', 405, requestId, { allow: 'GET' })
-      const { token, scope, legacy, invalidGrant } = await readGitHubOwnerCredential(request, env, sessionSecret, session)
+      const credential = await readGitHubOwnerCredential(request, env, sessionSecret, session)
+      if (credential.unavailable) return errorResponse('github_owner_grant_unavailable','Server owner grant temporarily unavailable; reconnecting is not required.',503,requestId)
+      const { scope } = credential
+      let { token, legacy, invalidGrant } = credential
+      if (ownerVaultSelected(env) && !token && ownerVaultConfigured(env) && scope && await ownerGrantMigrationAllowed(env,scope,session).catch(()=>false)) {
+        // Safe migration of an existing sealed cookie on the next authenticated status read only.
+        const remembered = readCookie(request, GITHUB_OWNER_GRANT_COOKIE_NAME)
+        token = remembered ? await openGitHubOwnerGrant(remembered, scope) : await decryptGitHubOwnerToken(readCookie(request, GITHUB_OWNER_COOKIE_NAME), sessionSecret, session.sid)
+        legacy = Boolean(token)
+        invalidGrant = Boolean(remembered && !token)
+      }
       if (!token) return jsonResponse({ ok: true, enabled: true, connected: false, expected_owner: ownerLogin }, 200, requestId,
         invalidGrant ? clearGitHubOwnerCredentials() : undefined)
       try {
@@ -734,6 +765,7 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
           signal: AbortSignal.timeout(10_000),
         })
         if (response.status === 401) {
+          if (ownerVaultSelected(env)) await revokeOwnerGrant(env, scope, session)
           return jsonResponse({ ok: true, enabled: true, connected: false, expected_owner: ownerLogin }, 200, requestId, clearGitHubOwnerCredentials())
         }
         if (!response.ok) throw new Error('GitHub identity check unavailable')
@@ -741,7 +773,12 @@ async function handleAuth(request: Request, env: Env, path: string, requestId: s
         if (typeof owner.login !== 'string' || !owner.login) throw new Error('GitHub identity response invalid')
         const connected = owner.login.toLowerCase() === ownerLogin.toLowerCase()
         const headers = connected ? new Headers() : clearGitHubOwnerCredentials()
-        if (connected && legacy && scope) {
+        if (ownerVaultSelected(env)) {
+          if (connected && legacy && scope) await storeOwnerGrant(env, scope, session, token, true)
+          if (!connected) await revokeOwnerGrant(env, scope, session)
+          headers.append('set-cookie', clearGitHubOwnerGrantCookie())
+          headers.append('set-cookie', clearGitHubOwnerTokenCookie())
+        } else if (connected && legacy && scope) {
           headers.append('set-cookie', githubOwnerGrantCookie(await sealGitHubOwnerGrant(token, scope)))
           headers.append('set-cookie', clearGitHubOwnerTokenCookie())
         }
@@ -1109,6 +1146,22 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     const response = await handlePublicWebSearch(request, isStatus, env.HIVE_WEB_SEARCH_ENABLED, ingress.base, env.HIVE_ADMIN_TOKEN, ingress.fetcher)
     return new Response(response.body, { status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId) })
   }
+  if (restrictedNamespace === redactedFreeChatPath.slice(1)) {
+    const url = new URL(request.url)
+    const status = path === redactedFreeChatPath.slice(1) + '/status'
+    if (decodedPath !== path || url.search || (!status && path !== redactedFreeChatPath.slice(1))) {
+      return errorResponse('redacted_chat_path_denied', 'Unknown redacted Chat route.', 404, requestId)
+    }
+    const method = status ? 'GET' : 'POST'
+    if (request.method !== method) return errorResponse('method_not_allowed', 'Unsupported redacted Chat method.', 405, requestId, { allow: method })
+    if (!status && request.headers.get('origin') !== url.origin) {
+      return errorResponse('cross_origin_denied', 'Same-origin Chat is required.', 403, requestId)
+    }
+    const ingress = hiveIngress(env)
+    const enabled = env.HIVE_SAGE_INGRESS_ENABLED === 'true' ? env.HIVE_SECURE_CF_CHAT_ENABLED : undefined
+    const response = await handleRedactedFreeChat(request, status, enabled, ingress.base, env.HIVE_ADMIN_TOKEN, ingress.fetcher)
+    return new Response(response.body, { status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId) })
+  }
   if (restrictedNamespace === redactedGatewayBase.slice(1)) {
     const url = new URL(request.url)
     const prefix = redactedGatewayBase.slice(1) + '/'
@@ -1171,7 +1224,11 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
   }
 
   let ownerToken: string | null = null
-  if (path === 'v1/github-approvals/decision') {
+  const sageOwnerDecision = path === 'v1/github-approvals/decision' && ownerVaultSelected(env)
+  if (sageOwnerDecision && (!ownerVaultConfigured(env) || env.HIVE_SAGE_INGRESS_ENABLED !== 'true')) {
+    return errorResponse('github_owner_grant_unavailable', 'Private owner decision transport is unavailable.', 503, requestId)
+  }
+  if (path === 'v1/github-approvals/decision' && !sageOwnerDecision) {
     ownerToken = (await readGitHubOwnerCredential(request, env, sessionSecret, session)).token
     if (!ownerToken) return errorResponse('github_owner_auth_required', 'Connect the configured repository-owner GitHub account before submitting a review.', 401, requestId)
   }
@@ -1217,7 +1274,22 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
 
   const incomingUrl = new URL(request.url)
   const retrySafe = request.method === 'GET' || request.method === 'HEAD'
-  const requestBody = retrySafe ? undefined : await request.arrayBuffer()
+  let requestBody = retrySafe ? undefined : await request.arrayBuffer()
+  let privateOwnerGrant: Awaited<ReturnType<typeof readOwnerGrant>> = null
+  let originalOwnerDecision: Record<string,unknown> | null = null
+  if (sageOwnerDecision) {
+    try {
+      if (request.method !== 'POST' || incomingUrl.search || !requestBody || requestBody.byteLength>8192) throw new Error('invalid')
+      privateOwnerGrant = await readOwnerGrant(env, githubOwnerGrantScope(request,env,sessionSecret),session)
+      if (!privateOwnerGrant) return errorResponse('github_owner_auth_required','Connect the configured repository owner account before deciding.',401,requestId)
+      const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(requestBody)) as Record<string,unknown>
+      const keys=['repository','number','expected_head_sha','expected_base_sha','expected_policy_version','review_snapshot_id','decision','note','idempotency_key']
+      if (!parsed || Object.keys(parsed).length!==keys.length || !keys.every(k=>Object.hasOwn(parsed,k))) throw new Error('invalid')
+      originalOwnerDecision=parsed
+      const data=new TextEncoder().encode(JSON.stringify({...parsed,sage_owner_context:privateOwnerGrant.context}))
+      requestBody=data.buffer as ArrayBuffer
+    } catch {return errorResponse('github_owner_preflight_unavailable','Owner decision was not submitted; check current state.',503,requestId)}
+  }
   const defaultTimeoutMs = backendTimeoutMs(env.HIVE_API_TIMEOUT_MS)
   // File chat does retrieval, model generation and persistence before returning JSON.
   // The streaming route needs room for the body as well as the first response headers.
@@ -1280,6 +1352,33 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
         continue
       }
 
+      if (sageOwnerDecision && privateOwnerGrant && upstream.status===200) {
+        try {
+          const preflight=await upstream.json() as {ok?:unknown,state?:unknown,provider_action?:unknown,claim?:unknown,replayed?:unknown,review_id?:unknown,audit_id?:unknown,decision?:unknown}
+          if (preflight.ok===true && preflight.replayed===true && typeof preflight.review_id==='number'
+            && preflight.review_id>0 && preflight.audit_id==='github-pr-review:'+originalOwnerDecision?.idempotency_key
+            && preflight.decision===originalOwnerDecision?.decision) return jsonResponse(preflight,
+            200,requestId)
+          if (preflight.ok!==true || preflight.state!=='preflight' || preflight.provider_action!==false
+            || !originalOwnerDecision || !await claimMatchesDecision(preflight.claim,originalOwnerDecision)) throw new Error('invalid')
+          // Re-read current session and grant identity before side effect; only an authenticated encrypted grant envelope leaves HIVE-UI for the private owner binding.
+          const liveSession=await readSession(request,sessionSecret,env)
+          const currentGrant=liveSession&&await readOwnerGrant(env,githubOwnerGrantScope(request,env,sessionSecret),liveSession)
+          if (!currentGrant || currentGrant.context.session_digest!==privateOwnerGrant.context.session_digest
+            || currentGrant.context.grant_digest!==privateOwnerGrant.context.grant_digest
+            || currentGrant.context.grant_expires_at!==privateOwnerGrant.context.grant_expires_at) throw new Error('invalid')
+          const executed=await submitOwnerDecision(env,preflight.claim,currentGrant)
+          if (executed.status!==200) {await executed.body?.cancel();throw new Error('unconfirmed')}
+          const result=await executed.json() as {ok?:unknown,review_id?:unknown,audit_id?:unknown,
+            repository?:unknown,pull_request?:unknown,head_sha?:unknown,decision?:unknown,authenticated_actor?:unknown}
+          if (result.ok!==true || typeof result.review_id!=='number' || !Number.isSafeInteger(result.review_id)
+            || result.review_id<=0 || result.audit_id!=='github-pr-review:'+originalOwnerDecision.idempotency_key
+            || result.repository!==originalOwnerDecision.repository || result.pull_request!==originalOwnerDecision.number
+            || result.head_sha!==originalOwnerDecision.expected_head_sha || result.decision!==originalOwnerDecision.decision
+            || typeof result.authenticated_actor!=='string' || result.authenticated_actor.toLowerCase()!==currentGrant.context.actor.toLowerCase()) throw new Error('unconfirmed')
+          return jsonResponse(result,200,requestId)
+        } catch {return errorResponse('github_owner_decision_unverified','Owner decision outcome unverified; reconcile the original durable attempt before retrying.',502,requestId)}
+      }
       const responseHeaders = buildResponseHeaders(upstream.headers, requestId)
       responseHeaders.set('x-hive-backend-origin', backend.host)
       if (index > 0) responseHeaders.set(retryHealth ? 'x-hive-backend-retry' : 'x-hive-backend-failover', String(index))
@@ -1450,6 +1549,10 @@ export class LoginRateLimiter {
     // and an exact host boundary. Neither protocol may access the other's state.
     const custodyId = this.env.HIVE_SESSION_CUSTODY?.idFromName(HIVE_SESSION_CUSTODY_OBJECT_NAME)
     const custodyObject = !!custodyId && this.state.id.toString() === custodyId.toString()
+    const grantId=this.env.HIVE_GITHUB_OWNER_GRANT_CUSTODY?.idFromName(grantObjectName)
+    const grantObject=!!grantId && this.state.id.toString()===grantId.toString()
+    if (url.origin===grantOrigin) return ownerGrantObject(request,this.state,this.env)
+    if (grantObject) return new Response('Not found',{status:404})
     if (url.origin === HIVE_SESSION_CUSTODY_ORIGIN) {
       if (!custodyObject) return new Response('Not found', { status: 404 })
       return new HiveSessionCustody(this.state, this.env).fetch(request)
