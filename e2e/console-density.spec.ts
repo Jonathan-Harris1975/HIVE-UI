@@ -44,7 +44,7 @@ test('repository and connector exceptions remain visible while current evidence 
   await expect(verified).toBeVisible()
   const observer = page.getByRole('region', { name: 'SAGE repository observer' })
   await expect(observer.getByRole('heading', { name: /SAGE.*ninth repository/ })).toBeVisible()
-  await expect(observer.getByText('Unverified', { exact: true })).toHaveCount(2)
+  await expect(observer.locator('[title=Unverified]')).toHaveCount(2)
   await expect(readiness.getByRole('heading', { name: 'RAMS' })).toBeVisible()
   await expect(readiness.getByText(/LongWorkflowNameWithoutSpaces/)).toBeVisible()
   await expect(readiness.getByRole('heading', { name: 'AIMS', exact: true })).toHaveCount(0)
