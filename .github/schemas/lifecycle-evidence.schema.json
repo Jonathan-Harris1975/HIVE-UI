@@ -111,28 +111,28 @@
       "additionalProperties": false,
       "required": [
         "boundary",
-        "isolated_full_scan",
-        "evidence_run_id",
+        "isolatedFullScan",
+        "evidenceRunId",
         "scope"
       ],
       "properties": {
         "boundary": {
           "$ref": "#/$defs/status"
         },
-        "isolated_full_scan": {
-          "$ref": "#/$defs/status"
-        },
-        "evidence_run_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "scope": {
           "type": "string",
           "enum": [
             "isolated fixture; not live ingress evidence",
             "not collected"
+          ]
+        },
+        "isolatedFullScan": {
+          "$ref": "#/$defs/status"
+        },
+        "evidenceRunId": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -141,26 +141,26 @@
           "if": {
             "required": [
               "boundary",
-              "isolated_full_scan"
+              "isolatedFullScan"
             ],
             "properties": {
               "boundary": {
                 "const": "pass"
               },
-              "isolated_full_scan": {
+              "isolatedFullScan": {
                 "const": "pass"
               }
             }
           },
           "then": {
             "properties": {
-              "evidence_run_id": {
+              "scope": {
+                "const": "isolated fixture; not live ingress evidence"
+              },
+              "evidenceRunId": {
                 "type": "string",
                 "minLength": 1,
                 "pattern": "^[0-9]+$"
-              },
-              "scope": {
-                "const": "isolated fixture; not live ingress evidence"
               }
             }
           }
