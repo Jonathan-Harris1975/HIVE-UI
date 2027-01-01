@@ -93,3 +93,23 @@ export function redactedFailure(value: unknown): RedactedReason | null {
       return null
   }
 }
+
+export const redactedFreeChatPath = '/v1/chat/redacted-free'
+export const redactedFreeChatModel = '@cf/openai/gpt-oss-120b'
+
+export function redactedFreeChatInput(value: unknown): string | null {
+  if (!exactKeys(value, ['text', 'acknowledged']) || value.acknowledged !== true ||
+    typeof value.text !== 'string' || redactedTextIssue(value.text) !== null) return null
+  return value.text
+}
+
+export function redactedFreeChatEnabled(value: unknown): boolean {
+  return exactKeys(value, ['enabled']) && value.enabled === true
+}
+
+export function redactedFreeChatReply(value: unknown): string | null {
+  if (!exactKeys(value, ['ok', 'reply', 'model']) || value.ok !== true ||
+    value.model !== redactedFreeChatModel || typeof value.reply !== 'string' ||
+    redactedTextIssue(value.reply) !== null) return null
+  return value.reply
+}
