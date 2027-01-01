@@ -9,9 +9,17 @@ test('repository and connector exceptions remain visible while current evidence 
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/auth/session')) return route.fulfill({ json: { ok: true, authenticated: true } })
     if (path.endsWith('/v1/repositories')) return route.fulfill({ json: { repositories: ids.map(repository_id => ({
-      repository_id, snapshot_current: true, memory_freshness: 'current', intelligence_current: true,
+      repository_id, fingerprint: 'fixture-exact-fingerprint', source_fingerprint: 'fixture-exact-fingerprint',
+      source_commit_sha: 'a'.repeat(40), snapshot_status: 'current', memory_status: 'ready', memory_ready: true,
+      intelligence_status: 'current', intelligence_ready: true, ai_search_status: 'ready',
+      qa_status: 'current', council_status: 'current', repair_required: false,
       file_count: 7, total_bytes: 1200, indexed_version: 3,
     })) } })
+    if (path.endsWith('/v1/system/sage-repository-evidence')) return route.fulfill({ json: {
+      repository: 'SAGE', observer_only: true, native_protected_auto_merge: 'unverified',
+      native_scope: ['sage-edge', 'hive-sage', 'rams-sage-staging'],
+      ci_status: 'unverified', deployment_status: 'unverified', ci: null, deployment: null,
+    } })
     if (path.endsWith('/system/production-manager')) return route.fulfill({ json: {
       ok: true, state: 'DEGRADED', release_decision: 'HOLD', generated_at: now,
       repositories: ids.map(repository_id => ({
@@ -34,12 +42,16 @@ test('repository and connector exceptions remain visible while current evidence 
   const readiness = page.getByRole('region', { name: 'Ecosystem production readiness' })
   const verified = readiness.getByText('7 repositories with current evidence', { exact: true })
   await expect(verified).toBeVisible()
+  const observer = page.getByRole('region', { name: 'SAGE repository observer' })
+  await expect(observer.getByRole('heading', { name: /SAGE.*ninth repository/ })).toBeVisible()
+  await expect(observer.getByText('Unverified', { exact: true })).toHaveCount(2)
   await expect(readiness.getByRole('heading', { name: 'RAMS' })).toBeVisible()
   await expect(readiness.getByText(/LongWorkflowNameWithoutSpaces/)).toBeVisible()
   await expect(readiness.getByRole('heading', { name: 'AIMS', exact: true })).toHaveCount(0)
   for (const width of [320, 360, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     expect(await readiness.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(width)
+    expect(await observer.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(width)
     expect(await readiness.getByLabel('Find repository').evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
     await expect(readiness.getByRole('heading', { name: 'RAMS' })).toBeVisible()
   }
