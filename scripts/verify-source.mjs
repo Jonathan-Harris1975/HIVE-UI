@@ -102,6 +102,13 @@ if (/^\s*HIVE_SAGE_INGRESS_ENABLED\s*=/m.test(wranglerSource)) {
   throw new Error('HIVE SAGE ingress selection must remain operator-controlled, not committed in vars.')
 }
 
+const githubOwner = services.filter(service => /^\s*binding\s*=\s*"HIVE_SAGE_OWNER_DECISION"\s*$/m.test(service))
+if (githubOwner.length !== 1 || !/^\s*service\s*=\s*"hive-sage"\s*$/m.test(githubOwner[0])
+  || !/^\s*entrypoint\s*=\s*"HiveOwnerDecision"\s*$/m.test(githubOwner[0])
+  || /^\s*HIVE_GITHUB_OWNER_SAGE_ENABLED\s*=/m.test(wranglerSource)) {
+  throw new Error('GitHub owner decisions require the exact private named SAGE role and operator-selected activation.')
+}
+
 const vaultWake = services.filter(service => /^\s*binding\s*=\s*"VAULT_SAGE_WAKE"\s*$/m.test(service))
 if (vaultWake.length !== 1 || !/^\s*service\s*=\s*"sage-edge"\s*$/m.test(vaultWake[0]) || /^\s*entrypoint\s*=/m.test(vaultWake[0])
   || /^\s*HIVE_VAULT_WAKE_ENABLED\s*=/m.test(wranglerSource)) {
@@ -141,6 +148,10 @@ if (!/name\s*=\s*"LOGIN_RATE_LIMITER"/.test(durableObjectBinding) || !/class_nam
   throw new Error('wrangler.toml must bind LOGIN_RATE_LIMITER to the LoginRateLimiter Durable Object class.')
 }
 const durableBindings = [...wranglerSource.matchAll(/\[\[durable_objects\.bindings\]\]([\s\S]*?)(?=\n\[\[|$)/g)].map(match => match[1])
+const ownerGrantBindings = durableBindings.filter(binding => /^\s*name\s*=\s*"HIVE_GITHUB_OWNER_GRANT_CUSTODY"\s*$/m.test(binding))
+if (ownerGrantBindings.length !== 1 || !/^\s*class_name\s*=\s*"LoginRateLimiter"\s*$/m.test(ownerGrantBindings[0])) {
+  throw new Error('GitHub owner grant custody must use the existing private SQLite class with separate object identity.')
+}
 const custodyBindings = durableBindings.filter(binding => /^\s*name\s*=\s*"HIVE_SESSION_CUSTODY"\s*$/m.test(binding))
 if (custodyBindings.length !== 1 || !/^\s*class_name\s*=\s*"LoginRateLimiter"\s*$/m.test(custodyBindings[0])) {
   throw new Error('wrangler.toml must persist the route-less HIVE session custody Durable Object.')
