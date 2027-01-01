@@ -222,3 +222,62 @@ describe('Operations snapshot refresh', () => {
     expect(screen.queryByText(/Upstream unavailable/)).not.toBeInTheDocument()
   })
 })
+
+describe('Operational inbox deletion ordering', () => {
+  it.each(['all', 'single'] as const)('does not restore an old alert after successful %s deletion', async (mode) => {
+    const alert = (event_id: string, title: string) => ({
+      event_id, title, severity: 'warning', service: 'HIVE', source: 'synthetic',
+      event_type: 'synthetic', summary: 'Synthetic alert',
+    })
+    const old = alert('old', 'Old alert fixture')
+    const keep = alert('keep', 'Other alert fixture')
+    const fresh = alert('new', 'New alert fixture')
+    let inbox = [old, keep]
+    let holdHistory = false
+    let releaseHistory: (() => void) | undefined
+    let deletes = 0
+    fetchApi.mockImplementation(async (path, init) => {
+      if (path.includes('/ops-events') && init?.method === 'DELETE') {
+        deletes += 1
+        expect(path).toBe(mode === 'all'
+          ? '/v1/system/ops-events?clear_all=true'
+          : '/v1/system/ops-events?event_id=old')
+        inbox = mode === 'all' ? [] : [keep]
+        return { ok: true }
+      }
+      if (path.includes('/ops-events')) return { ok: true, items: inbox, count: inbox.length }
+      if (path.includes('/lifecycle-reports/history') && holdHistory) {
+        return new Promise(resolve => { releaseHistory = () => resolve({ items: [] }) })
+      }
+      return response(path)
+    })
+    await mount()
+    expect(screen.getByText('Old alert fixture')).toBeInTheDocument()
+    holdHistory = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(releaseHistory).toBeTypeOf('function')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {
+        name: mode === 'all' ? 'Delete all operational alerts' : 'Delete alert: Old alert fixture',
+      }))
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: mode === 'all' ? /^Delete all alerts$/ : /^Delete alert$/ }))
+    })
+    expect(deletes).toBe(1)
+    expect(screen.queryByText('Old alert fixture')).not.toBeInTheDocument()
+    expect(screen.getByText(mode === 'all' ? 'All operational alerts deleted.' : 'Operational alert deleted.')).toBeInTheDocument()
+    holdHistory = false
+    await act(async () => { releaseHistory?.() })
+    expect(screen.queryByText('Old alert fixture')).not.toBeInTheDocument()
+    if (mode === 'single') expect(screen.getByText('Other alert fixture')).toBeInTheDocument()
+    else expect(screen.queryByText('Other alert fixture')).not.toBeInTheDocument()
+    expect(screen.getByTestId('ops-snapshot-time')).toBeInTheDocument()
+    expect(screen.getByText(/weekly-2026-W44/)).toBeInTheDocument()
+    inbox = [...inbox, fresh]
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(screen.getByText('New alert fixture')).toBeInTheDocument()
+    expect(screen.queryByText('Old alert fixture')).not.toBeInTheDocument()
+    expect(deletes).toBe(1)
+  })
+})
