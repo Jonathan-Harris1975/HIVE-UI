@@ -10,6 +10,7 @@ import { InspectorProvider } from './context/InspectorContext'
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((module) => ({ default: module.OverviewPage })))
 const ChatPage = lazy(() => import('./pages/ChatPage').then((module) => ({ default: module.ChatPage })))
 const RestrictedWorkspacePage = lazy(() => import('./pages/RestrictedWorkspacePage').then((module) => ({ default: module.RestrictedWorkspacePage })))
+const RedactedFreeChatPage = lazy(() => import('./pages/RedactedFreeChatPage').then((module) => ({ default: module.RedactedFreeChatPage })))
 const RedactedAnalysisPage = lazy(() =>
   import('./pages/RedactedAnalysisPage').then((module) => ({ default: module.RedactedAnalysisPage })),
 )
@@ -75,6 +76,7 @@ export default function App() {
               <Route index element={<Navigate to="/overview" replace />} />
               <Route path="overview" element={<OverviewPage />} />
               <Route path="chat" element={<ChatPage />} />
+              <Route path="chat/redacted-free" element={<RedactedFreeChatPage />} />
               <Route path="files" element={<FilesPage />} />
               <Route path="files/vault" element={<VaultRuntimePage />} />
               <Route path="restricted-workspace" element={<RestrictedWorkspacePage />} />
