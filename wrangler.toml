@@ -117,3 +117,15 @@ storage = "sqlite"
 [exports.PrivateBrowserTest]
 type = "durable-object"
 storage = "sqlite"
+
+# Closed server-only OAuth custody and private original-owner decision role.
+# The existing SQLite class is used with a distinct dedicated object identity.
+[[durable_objects.bindings]]
+name = "HIVE_GITHUB_OWNER_GRANT_CUSTODY"
+class_name = "LoginRateLimiter"
+
+# Deploy HIVE-SAGE named entrypoint before this exact HIVE-UI source.
+[[services]]
+binding = "HIVE_SAGE_OWNER_DECISION"
+service = "hive-sage"
+entrypoint = "HiveOwnerDecision"
