@@ -119,12 +119,16 @@ if (vaultWake.length !== 1 || !/^\s*service\s*=\s*"sage-edge"\s*$/m.test(vaultWa
 for (const [binding, service, entrypoint] of [
   ['VAULT_CANDIDATE_OWNER_CLAIM', 'hive-vault-entry-producer', 'VaultCandidateOwnerClaim'],
   ['VAULT_CANDIDATE_GATEWAY', 'hive-vault-owner-prerequisites', 'VaultCandidateGateway'],
+  ['VAULT_BROWSER_APPROVAL_SIGNER', 'hive-vault-approval-signer', null],
+  ['VAULT_BROWSER_OWNER_EVIDENCE', 'hive-vault-owner-evidence', 'VaultEvidenceGateway'],
+  ['VAULT_LOGIN_REVIEW_PRODUCER', 'hive-vault-entry-producer', 'VaultReviewLoginIntake'],
+  ['VAULT_OWNER_DOWNLOAD_GATEWAY', 'hive-vault-owner-download', 'VaultOwnerDownloadGateway'],
 ]) {
   const value = (block, field) => [...block.matchAll(new RegExp(`^\\s*${field}\\s*=\\s*"([^"\\n]+)"\\s*$`, 'gm'))].map(match => match[1])
   const matches = services.filter(block => value(block, 'binding').includes(binding))
   if (matches.length !== 1 || JSON.stringify(value(matches[0], 'binding')) !== JSON.stringify([binding])
     || JSON.stringify(value(matches[0], 'service')) !== JSON.stringify([service])
-    || JSON.stringify(value(matches[0], 'entrypoint')) !== JSON.stringify([entrypoint])) {
+    || JSON.stringify(value(matches[0], 'entrypoint')) !== JSON.stringify(entrypoint === null ? [] : [entrypoint])) {
     throw new Error(`Vault candidate must persist the exact named ${binding} service role.`)
   }
 }

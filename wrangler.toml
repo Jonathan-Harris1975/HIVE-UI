@@ -104,6 +104,27 @@ binding = "VAULT_CANDIDATE_GATEWAY"
 service = "hive-vault-owner-prerequisites"
 entrypoint = "VaultCandidateGateway"
 
+# Existing private login-only Vault entrypoints. Keep all authority flags and
+# credentials operator-controlled; these bindings create no public route.
+[[services]]
+binding = "VAULT_BROWSER_APPROVAL_SIGNER"
+service = "hive-vault-approval-signer"
+
+[[services]]
+binding = "VAULT_BROWSER_OWNER_EVIDENCE"
+service = "hive-vault-owner-evidence"
+entrypoint = "VaultEvidenceGateway"
+
+[[services]]
+binding = "VAULT_LOGIN_REVIEW_PRODUCER"
+service = "hive-vault-entry-producer"
+entrypoint = "VaultReviewLoginIntake"
+
+[[services]]
+binding = "VAULT_OWNER_DOWNLOAD_GATEWAY"
+service = "hive-vault-owner-download"
+entrypoint = "VaultOwnerDownloadGateway"
+
 # Existing provisioned SQLite namespaces, now declared in the provider's
 # current exports format. Never delete, rename or recreate these classes.
 [exports.LoginRateLimiter]
