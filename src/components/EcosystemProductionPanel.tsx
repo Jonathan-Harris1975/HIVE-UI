@@ -87,7 +87,7 @@ function gateTone(gates: Gate[]): string {
 const decisionLabel = (decision?: string) => decision === 'ALLOW' ? 'Allowed' : decision === 'BLOCK' ? 'Blocked' : decision || 'Unknown'
 
 export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNeedsAttention, initialQuery = '' }: {
-  renderRepositoryDetails?: (id: string) => ReactNode; repositoryNeedsAttention?: (id: string) => boolean; initialQuery?: string
+  renderRepositoryDetails?: (id: string, latestObservedRevision?: string) => ReactNode; repositoryNeedsAttention?: (id: string) => boolean; initialQuery?: string
 }) {
   const [report, setReport] = useState<ProductionReport | null>(null)
   const [loading, setLoading] = useState(true)
@@ -194,6 +194,7 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNe
     const ci = current ? gateTone(Object.values(gates?.required_workflows || {})) : 'unknown'
     const deployment = current && gates?.deployment ? gateTone([gates.deployment]) : 'unknown'
     const runtime = current ? tone(item?.runtime_state) : 'unknown'
+    const observedRevision = current && /^[a-f0-9]{40}$/.test(gates?.sha || '') ? gates?.sha || undefined : undefined
     return (
       <article key={id} className="hive-repository-card min-w-0 border bg-hive-surface p-3 text-xs text-slate-400">
         <div className="flex items-center justify-between gap-2">
@@ -220,7 +221,7 @@ export function EcosystemProductionPanel({ renderRepositoryDetails, repositoryNe
           <summary className="cursor-pointer py-2 text-slate-300">Detailed evidence</summary>
         <p className="mt-2">Runtime: {current ? runtimeLabel(item?.runtime_state) : 'Not verified'}</p>
         <p className="mt-1">Deployment: {current ? gates?.deployment?.status || 'Unknown' : 'Not verified'}</p>
-        {renderRepositoryDetails?.(id)}
+        {renderRepositoryDetails?.(id, observedRevision)}
         {current && item?.runtime_state !== 'GREEN' && (
           <div className="mt-2 text-amber-200">
             <p>Health: {item?.health_status || 'Unknown'} · Readiness: {item?.readiness_status || 'Unknown'}</p>

@@ -6,6 +6,7 @@ import {
   RefreshCcw,
   ShieldCheck,
 } from 'lucide-react'
+import { SageRepositoryObserver } from '../components/SageRepositoryObserver'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { EcosystemProductionPanel } from '../components/EcosystemProductionPanel'
@@ -27,54 +28,71 @@ type OverviewState = {
 
 function freshnessStatus(
   repo: RepositorySummary,
-  domain: 'snapshot' | 'memory' | 'intelligence',
+  domain: 'snapshot' | 'memory' | 'intelligence' | 'index',
 ): string {
   if (repo.rehydrated) return 'stale'
+  // The current API derives status from exact D1/manifest fingerprint joins.
+  // A conflicting identity must never be presented as current.
+  const exactSource = Boolean(repo.source_fingerprint && repo.source_fingerprint === repo.fingerprint)
+  if (repo.source_fingerprint && !exactSource) return 'warning'
+
+  if (domain === 'index') {
+    if (repo.ai_search_status === 'failed') return 'error'
+    if (repo.ai_search_status === 'stale') return 'warning'
+    return repo.ai_search_status === 'ready' && exactSource ? 'ready' : 'readonly'
+  }
 
   if (domain === 'snapshot') {
     const state = repo.freshness?.snapshot ?? repo.snapshot_status
+    if (repo.snapshot_current === false || state === 'stale' || ['stale', 'not_loaded'].includes(repo.snapshot_status || '')) return 'warning'
     if (repo.snapshot_current === true || state === 'current') return 'ready'
-    if (repo.snapshot_current === false || state === 'stale') return 'warning'
     return 'readonly'
   }
 
   if (domain === 'memory') {
     const state = repo.freshness?.memory ?? repo.memory_freshness
     const fingerprint = repo.freshness?.memory_fingerprint ?? repo.memory_fingerprint
-    if (state === 'current') return 'ready'
-    if (state === 'stale') return 'warning'
     if (repo.memory_status === 'unavailable') return 'error'
+    if (state === 'stale' || ['stale', 'partial', 'empty'].includes(repo.memory_status || '') || repo.memory_ready === false) return 'warning'
+    if (state === 'current') return 'ready'
+    if (repo.memory_status === 'ready' && repo.memory_ready === true && exactSource) return 'ready'
     if (repo.memory_ready && fingerprint && fingerprint === repo.fingerprint) return 'ready'
     return repo.memory_ready ? 'readonly' : 'warning'
   }
 
   const state = repo.freshness?.intelligence ?? repo.intelligence_freshness
   const fingerprint = repo.freshness?.intelligence_fingerprint ?? repo.intelligence_fingerprint
+  if (['failed', 'unavailable'].includes(repo.intelligence_status || '')) return 'error'
+  if (state === 'stale' || ['stale', 'not_ready'].includes(repo.intelligence_status || '')
+    || repo.intelligence_current === false || repo.intelligence_ready === false) return 'warning'
+  if (repo.intelligence_status === 'current' && repo.intelligence_ready === true && exactSource) return 'ready'
   if (state === 'current' || repo.intelligence_current === true) return 'ready'
-  if (state === 'stale' || repo.intelligence_current === false) return 'warning'
   if (repo.intelligence_ready && fingerprint && fingerprint === repo.fingerprint) return 'ready'
   return repo.intelligence_ready ? 'readonly' : 'warning'
 }
 
 function freshnessLabel(
   repo: RepositorySummary,
-  domain: 'snapshot' | 'memory' | 'intelligence',
+  domain: 'snapshot' | 'memory' | 'intelligence' | 'index',
 ): string {
   const status = freshnessStatus(repo, domain)
   if (status === 'ready') return 'Current'
   if (status === 'error') return 'Unavailable'
   if (status === 'warning') return repo.rehydrated ? 'Refresh required' : 'Attention'
-  return 'Registered'
+  return domain === 'index' ? 'Unverified' : 'Registered'
 }
 
 function repositoryReadiness(repo: RepositorySummary): string {
   if (repo.rehydrated) return 'warning'
   if (repo.memory_status === 'unavailable') return 'error'
-  if (repo.pipeline_status === 'setup_incomplete' || repo.repair_required) return 'warning'
+  if (repo.pipeline_status === 'setup_incomplete' || repo.repair_required
+    || (repo.qa_status && repo.qa_status !== 'current') || (repo.council_status && repo.council_status !== 'current')) return 'warning'
+  if (freshnessStatus(repo, 'index') === 'error') return 'error'
   if (
     freshnessStatus(repo, 'snapshot') === 'ready'
     && freshnessStatus(repo, 'memory') === 'ready'
     && freshnessStatus(repo, 'intelligence') === 'ready'
+    && freshnessStatus(repo, 'index') === 'ready'
   ) {
     return 'ready'
   }
@@ -124,7 +142,7 @@ export function RepositoriesPage() {
     [state.repositories],
   )
   const registeredCount = state.repositories.length
-  const fullyCurrentCount = useMemo(
+  const verifiedIndexedCount = useMemo(
     () => state.repositories.filter((repo) => repositoryReadiness(repo) === 'ready').length,
     [state.repositories],
   )
@@ -145,7 +163,7 @@ export function RepositoriesPage() {
             <div>
               <h2 className="hive-page-title">Repository overview</h2>
               <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-                Current repository release evidence, governed snapshots, Repository Memory and Intelligence.
+                Current release evidence is separate from verified indexed snapshots, Repository Memory and Intelligence.
                 Refresh, QA, Council, repair and deployment work is owned by backend automation and repository CI.
               </p>
             </div>
@@ -166,8 +184,10 @@ export function RepositoriesPage() {
               <p className="mt-1 break-words text-lg font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${registeredCount}/${GOVERNED_REPOSITORIES.length}`}</p>
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium text-hive-muted">Fully current</p>
-              <p className="mt-1 break-words text-lg font-semibold tabular-nums text-white">{loading ? 'Loading…' : error ? 'Unavailable' : `${fullyCurrentCount}/${GOVERNED_REPOSITORIES.length}`}</p>
+              <p className="text-xs font-medium text-hive-muted">Verified indexed snapshots</p>
+              <p className="mt-1 break-words text-lg font-semibold tabular-nums text-white">
+                {loading ? 'Loading…' : error ? 'Unavailable' : `${verifiedIndexedCount}/${GOVERNED_REPOSITORIES.length}`}
+              </p>
             </div>
             <div className="min-w-0">
               <p className="text-xs font-medium text-hive-muted">Indexed files</p>
@@ -192,37 +212,47 @@ export function RepositoriesPage() {
         <EcosystemProductionPanel repositoryNeedsAttention={(repositoryId) => {
           const repo = summariesById.get(repositoryId)
           return loading || Boolean(error) || !repo || repositoryReadiness(repo) !== 'ready'
-        }} renderRepositoryDetails={(repositoryId) => {
+        }} renderRepositoryDetails={(repositoryId, latestObservedRevision) => {
           const repo = summariesById.get(repositoryId)
           const readiness = repo ? repositoryReadiness(repo) : 'unknown'
+          const indexedRevision = /^[a-f0-9]{40}$/.test(repo?.source_commit_sha || '') ? repo?.source_commit_sha : undefined
+          const revisionComparison = indexedRevision && latestObservedRevision
+            ? (indexedRevision === latestObservedRevision ? 'Indexed revision matches latest observed revision'
+              : 'Indexed revision differs from latest observed revision; snapshots follow their scheduled cadence')
+            : 'Latest revision comparison unavailable'
           return (
             <div className="mt-3 space-y-2 border-t border-white/8 pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>Governed snapshot</span>
+                <span>Stored snapshot evidence</span>
                 <StatusBadge status={loading || error ? 'unknown' : readiness === 'readonly' ? 'warning' : readiness}
-                  label={loading || error ? 'Unknown' : repo ? (readiness === 'ready' ? 'Current' : 'Attention') : 'Missing'} compact />
+                  label={loading || error ? 'Unknown' : repo ? (readiness === 'ready' ? 'Verified' : 'Attention') : 'Missing'} compact />
               </div>
               {!loading && !error && !repo && <p className="leading-5 text-amber-200">No governed snapshot registered for this repository.</p>}
               {!loading && !error && repo && (
-                <details>
-                  <summary className="cursor-pointer text-slate-300">Snapshot, memory and intelligence</summary>
+                <div>
+                  <p className="text-xs text-slate-400">{revisionComparison}</p>
+                  <details>
+                  <summary className="cursor-pointer text-slate-300">Indexed snapshot, memory, intelligence and index</summary>
                   <p className="mt-2 break-words">{repo.source_filename ?? 'Source filename unavailable'}</p>
                   <div className="hive-console-grid mt-2">
-                    {(['snapshot', 'memory', 'intelligence'] as const).map((domain) => (
+                    {(['snapshot', 'memory', 'intelligence', 'index'] as const).map((domain) => (
                       <div key={domain} className="min-w-0 rounded-lg border border-white/8 p-2">
-                        <p className="break-words capitalize">{domain}</p>
+                        <p className="break-words capitalize">{domain === 'index' ? 'AI Search index' : domain}</p>
                         <StatusBadge status={freshnessStatus(repo, domain)} label={freshnessLabel(repo, domain)} compact />
                       </div>
                     ))}
                   </div>
                   <p className="mt-2">{repo.file_count.toLocaleString()} files · {formatBytes(repo.total_bytes)} · index v{repo.indexed_version}</p>
-                  <p>Updated {formatUnixDate(repo.updated_at)}</p>
-                  {repo.source_commit_sha && <p className="break-all font-mono">SHA {repo.source_commit_sha}</p>}
-                </details>
+                  <p>Indexed {formatUnixDate(repo.updated_at)}</p>
+                  {indexedRevision && <p className="break-all font-mono">Indexed SHA {indexedRevision}</p>}
+                  {latestObservedRevision && <p className="break-all font-mono">Latest observed SHA {latestObservedRevision}</p>}
+                  </details>
+                </div>
               )}
             </div>
           )
         }} key={selectedRepository} initialQuery={selectedRepository} />
+        <SageRepositoryObserver />
         <details className="ui-disclosure mt-4" open={selectedRepository ? true : undefined}>
           <summary>Pull request evidence</summary>
           <div className="ui-disclosure-body">

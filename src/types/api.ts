@@ -758,6 +758,12 @@ export interface RepositorySummary {
   memory_populated_fields?: string[]
   source?: string | null
   source_commit_sha?: string | null
+  /** Exact manifest identity used by the current backend's readiness joins. */
+  source_fingerprint?: string | null
+  intelligence_status?: string
+  ai_search_status?: string
+  qa_status?: string
+  council_status?: string
   last_refresh_at?: string | null
   snapshot_status?: RepositoryFreshnessState
   snapshot_current?: boolean

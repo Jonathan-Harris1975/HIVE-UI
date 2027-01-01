@@ -181,6 +181,7 @@ export function OpsPage() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [scheduledEvidence, setScheduledEvidence] = useState<RepoHealthResponse | null>(null)
   const [opsEvents, setOpsEvents] = useState<OpsEventsResponse | null>(null)
+  const opsInboxRevision = useRef(0)
   const [lifecycleReport, setLifecycleReport] = useState<WeeklyLifecycleReportCurrentResponse | null>(null)
   const [weeklyReportOpenError, setWeeklyReportOpenError] = useState<string | null>(null)
   const [repositoryReportState, setRepositoryReportState] = useState<{ href: string; error?: string } | null>(null)
@@ -279,6 +280,9 @@ export function OpsPage() {
       }
       // Prioritise actionable evidence, not the historical ledger. A failed
       // optional read is explicitly unavailable and never certifies a zero.
+      // A successful explicit inbox deletion supersedes any earlier
+      // inbox read, even if other snapshot lanes are still completing.
+      const inboxReadRevision = opsInboxRevision.current
       const [opsEventsResult, lifecycleReviewsResult] = await Promise.all([
         read<OpsEventsResponse>('/v1/system/ops-events?limit=30').catch(
           (caught): OpsEventsResponse => ({
@@ -299,8 +303,12 @@ export function OpsPage() {
       const receivedAt = Date.now()
       setHealth(healthResult)
       setScheduledEvidence(schedulerResult)
-      setOpsEvents(opsEventsResult.ok === true && Array.isArray(opsEventsResult.items)
-        ? opsEventsResult : { ok: false, error: 'Stored operational alerts could not be verified.' })
+      const inboxReadCurrent = inboxReadRevision === opsInboxRevision.current
+      const inboxReadVerified = opsEventsResult.ok === true && Array.isArray(opsEventsResult.items)
+      if (inboxReadCurrent) {
+        setOpsEvents(inboxReadVerified
+          ? opsEventsResult : { ok: false, error: 'Stored operational alerts could not be verified.' })
+      }
       const reviewSnapshot = verifiedReviewSnapshot(lifecycleReviewsResult, Date.now())
       const historyVerified = lifecycleResult?.available !== true || isHistoricalLifecycleReport(lifecycleResult, Date.now())
       setLifecycleReport(historyVerified ? lifecycleResult : null)
@@ -308,7 +316,7 @@ export function OpsPage() {
       setUnverifiedReviews(reviewSnapshot.unverified)
       setReviewSourceObservedAt(reviewSnapshot.observedAt)
       const actionableFailures = [
-        opsEventsResult.ok === true && Array.isArray(opsEventsResult.items) ? null : 'operational alerts',
+        !inboxReadCurrent || inboxReadVerified ? null : 'operational alerts',
         reviewSnapshot.status === 'verified' ? null : 'current human-review verification',
         historyVerified ? null : 'weekly historical report provenance',
       ].filter((value): value is string => value !== null)
@@ -377,6 +385,7 @@ export function OpsPage() {
         : `?event_id=${encodeURIComponent(opsEventDeleteTarget.eventId || '')}`
       const result = await apiFetch<{ ok: boolean }>(`/v1/system/ops-events${query}`, { method: 'DELETE' })
       if (result.ok !== true) throw new Error('Operational alerts were not deleted. Refresh and retry.')
+      opsInboxRevision.current += 1
       const deletedId = opsEventDeleteTarget.eventId
       setOpsEvents((current) => {
         if (!current) return current
