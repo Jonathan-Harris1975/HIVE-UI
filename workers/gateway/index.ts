@@ -50,8 +50,8 @@ import { validGrowthMonth } from '../../shared/growth-intelligence'
 import { readGrowthIntelligence } from './growth-intelligence'
 import { restrictedCapabilityPath } from '../../shared/restricted-workspace'
 import { readRestrictedStatus } from './restricted-workspace'
-import { redactedGatewayBase } from '../../shared/redacted-analysis'
-import { handleRedactedAnalysis } from './redacted-analysis'
+import { redactedGatewayBase, redactedFreeChatPath } from '../../shared/redacted-analysis'
+import { handleRedactedAnalysis, handleRedactedFreeChat } from './redacted-analysis'
 import { handlePublicWebSearch } from './public-web-search'
 import { webSearchPath } from '../../shared/public-web-search'
 import { decodeFixtureBody, fixtureRoot } from './browser-control-custody'
@@ -69,6 +69,7 @@ interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGa
   HIVE_WEB_SEARCH_ENABLED?: string
   HIVE_PRIVATE_BROWSER_TEST_ENABLED?: string
   PRIVATE_BROWSER_TEST?: DurableObjectNamespace
+  HIVE_SECURE_CF_CHAT_ENABLED?: string
   HIVE_REDACTED_ANALYSIS_ENABLED?: string
   HIVE_REDACTED_ANALYSIS_PAID_ENABLED?: string
   AIMS_API_BASE_URL?: string
@@ -1143,6 +1144,22 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     }
     const ingress = hiveIngress(env)
     const response = await handlePublicWebSearch(request, isStatus, env.HIVE_WEB_SEARCH_ENABLED, ingress.base, env.HIVE_ADMIN_TOKEN, ingress.fetcher)
+    return new Response(response.body, { status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId) })
+  }
+  if (restrictedNamespace === redactedFreeChatPath.slice(1)) {
+    const url = new URL(request.url)
+    const status = path === redactedFreeChatPath.slice(1) + '/status'
+    if (decodedPath !== path || url.search || (!status && path !== redactedFreeChatPath.slice(1))) {
+      return errorResponse('redacted_chat_path_denied', 'Unknown redacted Chat route.', 404, requestId)
+    }
+    const method = status ? 'GET' : 'POST'
+    if (request.method !== method) return errorResponse('method_not_allowed', 'Unsupported redacted Chat method.', 405, requestId, { allow: method })
+    if (!status && request.headers.get('origin') !== url.origin) {
+      return errorResponse('cross_origin_denied', 'Same-origin Chat is required.', 403, requestId)
+    }
+    const ingress = hiveIngress(env)
+    const enabled = env.HIVE_SAGE_INGRESS_ENABLED === 'true' ? env.HIVE_SECURE_CF_CHAT_ENABLED : undefined
+    const response = await handleRedactedFreeChat(request, status, enabled, ingress.base, env.HIVE_ADMIN_TOKEN, ingress.fetcher)
     return new Response(response.body, { status: response.status, headers: hardenHeaders(new Headers(response.headers), requestId) })
   }
   if (restrictedNamespace === redactedGatewayBase.slice(1)) {

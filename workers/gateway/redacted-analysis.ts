@@ -1,6 +1,7 @@
 import {
   paidRedactedAnalysePath, paidRedactedMode, redactedFailure, redactedGatewayBase, redactedInput, redactedMaxJsonBytes, redactedResult, redactedSchema,
   redactedTextIssue, verifiedRedactedReadiness, type RedactedReason,
+  redactedFreeChatPath, redactedFreeChatEnabled, redactedFreeChatInput, redactedFreeChatReply, redactedFreeChatModel,
 } from '../../shared/redacted-analysis'
 
 import type { HiveUpstreamFetch } from './hive-sage-ingress'
@@ -143,5 +144,53 @@ export async function handleRedactedAnalysis(
     if (response.status === 400 && (reason === 'invalid' || reason === 'secret_detected')) return failure(reason, 400)
     if (response.status === 503 && (reason === 'disabled' || reason === 'unverified')) return failure(reason, 503)
     return failure('processor_unavailable', 503)
+  })
+}
+
+// Separate stateless Chat projection. Original analysis and paid relay are unchanged.
+export async function handleRedactedFreeChat(
+  request: Request, status: boolean, enabled: string | undefined,
+  backend: string | undefined, adminToken: string | undefined, fetcher: HiveUpstreamFetch = fetch,
+): Promise<Response> {
+  const reply = (value: Record<string, unknown>, code = 200) =>
+    new Response(JSON.stringify(value), { status: code, headers })
+  const denied = (reason: string, code: number) => reply({ ok: false, reason }, code)
+  const target = enabled === 'true' ? hiveTarget(request, backend, adminToken) : null
+  if (!target) return status ? reply({ enabled: false }) : denied('disabled', 503)
+  if (status) {
+    const ready = await bounded(5000, false, async signal => {
+      const response = await fetcher(new URL(redactedFreeChatPath + '/status', target.base).href, {
+        method: 'GET', headers: { Accept: 'application/json', Authorization: `Bearer ${target.bearer}` },
+        redirect: 'manual', signal, cache: 'no-store',
+      })
+      if (response.status !== 200) { void response.body?.cancel().catch(() => undefined); return false }
+      return redactedFreeChatEnabled(await readSmallJson(response, 1024, signal))
+    })
+    return reply({ enabled: ready })
+  }
+  const body = await bounded<unknown>(3000, null, signal => readSmallJson(request, redactedMaxJsonBytes, signal, true))
+  const text = redactedFreeChatInput(body)
+  if (text === null) return denied('invalid', 400)
+  return bounded(25000, denied('processor_unavailable', 503), async signal => {
+    const response = await fetcher(new URL(redactedFreeChatPath, target.base).href, {
+      method: 'POST', redirect: 'manual', signal, cache: 'no-store',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${target.bearer}` },
+      body: JSON.stringify({ text, acknowledged: true }),
+    })
+    const code = response.status
+    if (![200, 400, 429, 503].includes(code)) {
+      void response.body?.cancel().catch(() => undefined)
+      return denied('processor_unavailable', 503)
+    }
+    const value = await readSmallJson(response, redactedMaxJsonBytes, signal)
+    if (code === 200) {
+      const result = redactedFreeChatReply(value)
+      return result === null ? denied('processor_unavailable', 503) : reply({ ok: true, reply: result, model: redactedFreeChatModel })
+    }
+    const reason = value && typeof value === 'object' ? (value as Record<string, unknown>).reason : null
+    if (code === 429 && (reason === 'quota_exhausted' || reason === 'busy')) return denied(reason, 429)
+    if (code === 400 && (reason === 'invalid' || reason === 'secret_detected')) return denied(reason, 400)
+    if (code === 503 && (reason === 'disabled' || reason === 'unverified')) return denied(reason, 503)
+    return denied('processor_unavailable', 503)
   })
 }
