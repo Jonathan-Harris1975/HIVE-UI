@@ -82,6 +82,13 @@ entrypoint = "PrivateBrowserBinding"
 binding = "HIVE_SAGE_INGRESS"
 service = "sage-edge"
 
+# AIMS operator evidence and signed OTP travel directly through the separate
+# route-less service binding, never HIVE backend ingress. The server-only
+# AIMS_SAGE_INGRESS_ENABLED selection and distinct binding token are operator-controlled.
+[[services]]
+binding = "AIMS_SAGE"
+service = "aims-sage"
+
 # Separate route-less owner-only Vault wake lane; activation stays outside committed vars.
 [[services]]
 binding = "VAULT_SAGE_WAKE"

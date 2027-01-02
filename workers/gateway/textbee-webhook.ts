@@ -1,8 +1,6 @@
-interface TextBeeWebhookEnv {
-  AIMS_API_BASE_URL?: string
-  AIMS_ADMIN_TOKEN?: string
-  TEXTBEE_WEBHOOK_SECRET?: string
-}
+import { aimsSageIngress, type AimsSageIngressEnv } from './aims-sage-ingress'
+
+type TextBeeWebhookEnv = AimsSageIngressEnv
 
 const MAX_WEBHOOK_BYTES = 16_384
 const UPSTREAM_TIMEOUT_MS = 10_000
@@ -170,14 +168,16 @@ export async function handleTextBeeKdpOtpWebhook(request: Request, env: TextBeeW
     return webhookResponse(400, { ok: false, code: 'invalid_message_event' }, requestId)
   }
 
-  const aimsOrigin = cleanAimsOrigin(env.AIMS_API_BASE_URL)
+  const ingress = aimsSageIngress(env)
+  const aimsOrigin = ingress.selected ? (ingress.base ? new URL(ingress.base) : null) : cleanAimsOrigin(env.AIMS_API_BASE_URL)
   const aimsToken = env.AIMS_ADMIN_TOKEN?.trim() ?? ''
   if (!aimsOrigin || !aimsToken) {
     return webhookResponse(503, { ok: false, code: 'aims_kdp_forward_not_configured' }, requestId)
   }
 
   try {
-    const upstream = await fetch(new URL('/kdp/otp/textbee', aimsOrigin), {
+    const fetcher = ingress.selected ? ingress.fetcher : fetch
+    const upstream = await fetcher(new URL('/kdp/otp/textbee', aimsOrigin), {
       method: 'POST',
       headers: {
         authorization: `Bearer ${aimsToken}`,

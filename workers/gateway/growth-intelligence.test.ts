@@ -132,3 +132,59 @@ test('monthly earned economics stays visible when only independent cash or disco
     economics: { surplusMinor: 500, breakEvenRevenueMinor: 500, costRecoveryBps: 20_000 },
   } })
 })
+
+test('selected AIMS SAGE role serves both exact growth paths without HIVE or public AIMS egress', async () => {
+  const token = 'q'.repeat(43)
+  const direct = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Direct transport prohibited'))
+  const bound = vi.fn(async (request: Request) => {
+    const u = new URL(request.url)
+    expect(request.method).toBe('GET')
+    expect(request.redirect).toBe('manual')
+    expect(request.headers.get('authorization')).toBe(`Bearer ${env.AIMS_ADMIN_TOKEN}`)
+    expect(request.headers.get('x-sage-aims-hive-ui-binding-token')).toBe(token)
+    expect(request.headers.has('cookie')).toBe(false)
+    expect(request.headers.has('x-sage-aims-ui-binding-token')).toBe(false)
+    return u.pathname.includes('commercial-intelligence')
+      ? Response.json({ ok: true, report: { month: '2026-11', currency: 'GBP', status: 'partial', coverage: {} } })
+      : Response.json({ schemaVersion: 1, month: '2026-11', status: 'partial', brands: [], raw: 'private-canary' })
+  })
+  const selected = { ...env, AIMS_SAGE_INGRESS_ENABLED: 'true', AIMS_SAGE: { fetch: bound } as unknown as Fetcher,
+    AIMS_HIVE_UI_SAGE_BINDING_TOKEN: token, AIMS_API_BASE_URL: 'https://legacy.example' }
+  for (const kind of ['brand', 'commercial']) {
+    const request = new Request(`${url}/${kind}?month=2026-11`, await authenticated({ headers: {
+      authorization: 'browser-canary', 'x-sage-aims-hive-ui-binding-token': 'browser-canary',
+    } }))
+    const response = await gateway.fetch(request, selected)
+    expect(response.status).toBe(200)
+    const body = await response.text()
+    expect(body).not.toContain(token)
+    expect(body).not.toContain('private-canary')
+  }
+  expect(bound.mock.calls.map(([request]) => request.url)).toEqual([
+    'https://aims.sage.binding.internal/ingress/aims/hive-ui/audits/brand-social-council/intelligence?month=2026-11',
+    'https://aims.sage.binding.internal/ingress/aims/hive-ui/ops/commercial-intelligence/monthly?month=2026-11',
+  ])
+  expect(direct).not.toHaveBeenCalled()
+})
+
+test('selected AIMS SAGE fails closed on configuration, auth, redirect or invalid caller without direct fallback', async () => {
+  const direct = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Direct transport prohibited'))
+  const bound = vi.fn(async () => new Response(null, { status: 302, headers: { location: 'https://legacy.example' } }))
+  const selected = { ...env, AIMS_SAGE_INGRESS_ENABLED: 'true', AIMS_SAGE: { fetch: bound } as unknown as Fetcher,
+    AIMS_HIVE_UI_SAGE_BINDING_TOKEN: 'q'.repeat(43) }
+  expect((await gateway.fetch(new Request(`${url}/brand?month=2026-11`), selected)).status).toBe(401)
+  expect((await gateway.fetch(new Request(`${url}/brand?month=2026-11`, await authenticated()), { ...selected, HIVE_COMMS_ROLE: 'read_only' })).status).toBe(403)
+  expect(bound).not.toHaveBeenCalled()
+  for (const changed of [
+    { ...selected, AIMS_SAGE: undefined },
+    { ...selected, AIMS_HIVE_UI_SAGE_BINDING_TOKEN: 'invalid' },
+    { ...selected, AIMS_ADMIN_TOKEN: selected.AIMS_HIVE_UI_SAGE_BINDING_TOKEN },
+    { ...selected, AIMS_SAGE_INGRESS_ENABLED: 'TRUE' },
+  ]) {
+    expect((await gateway.fetch(new Request(`${url}/brand?month=2026-11`, await authenticated()), changed)).status).toBe(503)
+  }
+  expect(bound).not.toHaveBeenCalled()
+  expect((await gateway.fetch(new Request(`${url}/brand?month=2026-11`, await authenticated()), selected)).status).toBe(503)
+  expect(bound).toHaveBeenCalledTimes(1)
+  expect(direct).not.toHaveBeenCalled()
+})
