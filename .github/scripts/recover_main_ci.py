@@ -262,8 +262,18 @@ def missing_downstream(sha, inventory):
     latest = [max(rows, key=lambda row: row["id"]) for rows in inventory.values()]
     if any(row.get("status") != "completed" or row.get("conclusion") != "success" for row in latest):
         return False
-    if recorded_runs(workflow, sha, downstream=True):
-        return False
+    downstream = recorded_runs(workflow, sha, downstream=True)
+    if downstream:
+        if not all(row.get("status") == "completed" and row.get("conclusion") == "skipped"
+                   and row.get("event") == "workflow_run" for row in downstream):
+            return False
+        # Only the already-reviewed passive direct verification consumers may
+        # recover a native workflow_run that never executed. Never retry a
+        # manual skip, failure or a verification that can wake HIVE.
+        passive = {"Jonathan-Harris1975/IRS", "Jonathan-Harris1975/MAST", "Jonathan-Harris1975/RAMS"}
+        if REPO not in passive or DIRECT_VERIFICATION.get(REPO) != workflow:
+            print(f"Main {sha}: skipped-only downstream evidence missing; automatic recovery held")
+            return False
     # Give the native workflow_run consumer time to appear. Existing schedules
     # reconcile later; no polling loop or fresh schedule is introduced.
     for row in latest:
