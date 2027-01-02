@@ -17,6 +17,8 @@
     "trivy_status",
     "codecov_status",
     "dast_status",
+    "security_coverage_status",
+    "private_api_security",
     "kilo_triggered",
     "kilo_trigger_reason",
     "repair_provider",
@@ -100,6 +102,110 @@
     },
     "dast_status": {
       "$ref": "#/$defs/status"
+    },
+    "security_coverage_status": {
+      "$ref": "#/$defs/status"
+    },
+    "private_api_security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "boundary",
+        "isolatedFullScan",
+        "evidenceRunId",
+        "scope"
+      ],
+      "properties": {
+        "boundary": {
+          "$ref": "#/$defs/status"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "isolated fixture; not live ingress evidence",
+            "not collected"
+          ]
+        },
+        "isolatedFullScan": {
+          "$ref": "#/$defs/status"
+        },
+        "evidenceRunId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "boundary",
+              "isolatedFullScan"
+            ],
+            "properties": {
+              "boundary": {
+                "const": "pass"
+              },
+              "isolatedFullScan": {
+                "const": "pass"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidenceRunId": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9]+$"
+              },
+              "scope": {
+                "const": "isolated fixture; not live ingress evidence"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "scope"
+            ],
+            "properties": {
+              "scope": {
+                "const": "not collected"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidenceRunId": {
+                "const": null
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "scope"
+            ],
+            "properties": {
+              "scope": {
+                "const": "isolated fixture; not live ingress evidence"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidenceRunId": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9]+$"
+              }
+            }
+          }
+        }
+      ]
     },
     "kilo_triggered": {
       "type": [
@@ -245,6 +351,10 @@
           "minLength": 1
         },
         "dast_status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "security_coverage_status": {
           "type": "string",
           "minLength": 1
         },
