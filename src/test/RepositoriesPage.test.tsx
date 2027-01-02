@@ -21,7 +21,7 @@ afterEach(() => { vi.clearAllMocks(); observed.revision = undefined })
 function summary(overrides: Record<string, unknown> = {}) {
   return {
     repository_id: 'HIVE', source_filename: 'HIVE-main.zip', fingerprint: 'exact-fingerprint',
-    source_fingerprint: 'exact-fingerprint', source_commit_sha: 'a'.repeat(40), file_count: 20, total_bytes: 100,
+    source_fingerprint: 'exact-fingerprint', source_commit_sha: 'a'.repeat(40), source_commit_verified: true, file_count: 20, total_bytes: 100,
     created_at: 1, updated_at: 2, indexed_version: 1, rehydrated: false,
     snapshot_status: 'current', memory_status: 'ready', memory_ready: true,
     intelligence_status: 'current', intelligence_ready: true, ai_search_status: 'ready',
@@ -95,4 +95,18 @@ test('explicit failed intelligence cannot render a Current detail lamp even with
   const field = screen.getByText('intelligence').parentElement!
   expect(field).toHaveTextContent('Unavailable')
   expect(field).not.toHaveTextContent('Current')
+})
+
+test.each([
+  { source_commit_verified: false },
+  { source_commit_verified: undefined },
+  { source_commit_verified: true, source_commit_sha: 'a'.repeat(7) },
+  { source_commit_verified: true, source_commit_sha: 'not-a-sha' },
+])('never compares unverified or abbreviated archive provenance: %j', async overrides => {
+  observed.revision = 'a'.repeat(40)
+  await show(overrides)
+  expect(screen.getByText('Latest revision comparison unavailable')).toBeInTheDocument()
+  expect(screen.queryByText(/Indexed revision matches/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/Indexed SHA/)).not.toBeInTheDocument()
+  expect(screen.getByText('Snapshot current')).toBeInTheDocument()
 })

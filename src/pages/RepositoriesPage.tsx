@@ -215,7 +215,8 @@ export function RepositoriesPage() {
         }} renderRepositoryDetails={(repositoryId, latestObservedRevision) => {
           const repo = summariesById.get(repositoryId)
           const readiness = repo ? repositoryReadiness(repo) : 'unknown'
-          const indexedRevision = /^[a-f0-9]{40}$/.test(repo?.source_commit_sha || '') ? repo?.source_commit_sha : undefined
+          const indexedRevision = repo?.source_commit_verified === true && /^[a-f0-9]{40}$/.test(repo.source_commit_sha || '')
+            ? repo.source_commit_sha : undefined
           const revisionComparison = indexedRevision && latestObservedRevision
             ? (indexedRevision === latestObservedRevision ? 'Indexed revision matches latest observed revision'
               : 'Indexed revision differs from latest observed revision; snapshots follow their scheduled cadence')
