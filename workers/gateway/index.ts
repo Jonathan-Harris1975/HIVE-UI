@@ -48,6 +48,7 @@ import {
 import { handleTextBeeKdpOtpWebhook } from './textbee-webhook'
 import { validGrowthMonth } from '../../shared/growth-intelligence'
 import { readGrowthIntelligence } from './growth-intelligence'
+import type { AimsSageIngressEnv } from './aims-sage-ingress'
 import { restrictedCapabilityPath } from '../../shared/restricted-workspace'
 import { readRestrictedStatus } from './restricted-workspace'
 import { redactedGatewayBase, redactedFreeChatPath } from '../../shared/redacted-analysis'
@@ -60,7 +61,7 @@ import { fixtureInternalRevoke, fixtureOrigin } from './browser-control-live-fix
 export { PrivateBrowserTest } from './browser-control-live-fixture'
 export { NotificationPushHub } from './background-push'
 
-interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv, SessionCustodyEnv, VaultRuntimeEnv, GithubOwnerVaultEnv {
+interface Env extends AimsSageIngressEnv, VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGatewayEnv, HiveSageIngressEnv, SessionCustodyEnv, VaultRuntimeEnv, GithubOwnerVaultEnv {
   HIVE_VAULT_IDENTITY_CONTINUATION_SECRET?: string
   ASSETS: Fetcher
   HIVE_UI_BUILD_SHA?: string
@@ -72,9 +73,6 @@ interface Env extends VaultOwnerBrowserEnv, VaultOwnerEntryEnv, PrivateBrowserGa
   HIVE_SECURE_CF_CHAT_ENABLED?: string
   HIVE_REDACTED_ANALYSIS_ENABLED?: string
   HIVE_REDACTED_ANALYSIS_PAID_ENABLED?: string
-  AIMS_API_BASE_URL?: string
-  AIMS_ADMIN_TOKEN?: string
-  TEXTBEE_WEBHOOK_SECRET?: string
   HIVE_ADMIN_TOKEN: string
   HIVE_UI_ACCESS_KEY?: string
   HIVE_UI_SESSION_SECRET?: string
@@ -1218,7 +1216,7 @@ async function handleApi(request: Request, env: Env, path: string): Promise<Resp
     if (!validGrowthMonth(month) || [...url.searchParams].length !== 1) {
       return errorResponse('growth_month_invalid', 'Supply one reporting month in YYYY-MM format.', 400, requestId)
     }
-    const report = await readGrowthIntelligence(kind, month, env.AIMS_API_BASE_URL, env.AIMS_ADMIN_TOKEN, url.origin)
+    const report = await readGrowthIntelligence(kind, month, env, url.origin)
     if (!report) return errorResponse('growth_evidence_unavailable', 'Dated aggregate evidence is unavailable.', 503, requestId)
     return jsonResponse({ ok: true, kind, report }, 200, requestId)
   }

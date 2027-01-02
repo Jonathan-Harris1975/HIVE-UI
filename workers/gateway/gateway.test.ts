@@ -1203,3 +1203,56 @@ test('private-only HIVE gateway denies signed-in reads and login if ingress is d
   expect(binding).not.toHaveBeenCalled()
   expect(publicFetch).not.toHaveBeenCalled()
 })
+
+test('TextBee SAGE selection preserves the exact signed raw bytes, suite bearer and idempotency without direct egress', async () => {
+  const direct = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Direct transport prohibited'))
+  const roleToken = 'q'.repeat(43)
+  const raw = '  ' + textBeePayload + '\n'
+  const signature = await textBeeSignature(raw)
+  const binding = vi.fn(async (request: Request) => {
+    expect(request.url).toBe('https://aims.sage.binding.internal/ingress/aims/hive-ui/kdp/otp/textbee')
+    expect(request.method).toBe('POST')
+    expect(request.redirect).toBe('manual')
+    expect(request.headers.get('authorization')).toBe('Bearer test-only-aims-token')
+    expect(request.headers.get('x-idempotency-key')).toBe('delivery-test-1')
+    expect(request.headers.get('x-request-id')).toBe('fixture-request-1')
+    expect(request.headers.get('x-sage-aims-hive-ui-binding-token')).toBe(roleToken)
+    expect(request.headers.has('x-signature')).toBe(false)
+    expect(await request.text()).toBe(raw)
+    return Response.json({ ok: true, accepted: true }, { status: 202 })
+  })
+  const env = { AIMS_SAGE_INGRESS_ENABLED: 'true', AIMS_SAGE: { fetch: binding } as unknown as Fetcher,
+    AIMS_HIVE_UI_SAGE_BINDING_TOKEN: roleToken, AIMS_ADMIN_TOKEN: 'test-only-aims-token', TEXTBEE_WEBHOOK_SECRET: TEXTBEE_SECRET,
+    AIMS_API_BASE_URL: 'https://legacy.example' } as Parameters<typeof gateway.fetch>[1]
+  const req = (sig: string) => new Request('https://hive.example/webhooks/textbee/kdp-otp', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sig,
+      'x-request-id': 'fixture-request-1', 'x-sage-aims-hive-ui-binding-token': 'caller-canary' }, body: raw,
+  })
+  expect((await gateway.fetch(req('0'.repeat(64)), env)).status).toBe(401)
+  expect(binding).not.toHaveBeenCalled()
+  const response = await gateway.fetch(req(signature), env)
+  expect(response.status).toBe(202)
+  expect(await response.json()).toEqual({ ok: true, accepted: true })
+  expect(binding).toHaveBeenCalledTimes(1)
+  expect(direct).not.toHaveBeenCalled()
+})
+
+test('TextBee selected SAGE missing binding or denied response preserves safe retryable behavior with no fallback', async () => {
+  const direct = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Direct transport prohibited'))
+  const binding = vi.fn(async () => new Response('private-canary', { status: 403 }))
+  const signature = await textBeeSignature(textBeePayload)
+  const env = { AIMS_SAGE_INGRESS_ENABLED: 'true', AIMS_SAGE: { fetch: binding } as unknown as Fetcher,
+    AIMS_HIVE_UI_SAGE_BINDING_TOKEN: 'q'.repeat(43), AIMS_ADMIN_TOKEN: 'test-only-aims-token',
+    TEXTBEE_WEBHOOK_SECRET: TEXTBEE_SECRET, AIMS_API_BASE_URL: 'https://legacy.example' } as Parameters<typeof gateway.fetch>[1]
+  const req = () => new Request('https://hive.example/webhooks/textbee/kdp-otp', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': signature }, body: textBeePayload,
+  })
+  const absent = await gateway.fetch(req(), { ...env, AIMS_SAGE: undefined })
+  expect(absent.status).toBe(503)
+  expect(binding).not.toHaveBeenCalled()
+  const denied = await gateway.fetch(req(), env)
+  expect(denied.status).toBe(503)
+  expect(await denied.json()).toEqual({ ok: false, code: 'aims_kdp_forward_unauthorized' })
+  expect(binding).toHaveBeenCalledTimes(1)
+  expect(direct).not.toHaveBeenCalled()
+})
