@@ -1,5 +1,6 @@
 import { projectBrandReport, projectCommercialReport, type GrowthKind } from '../../shared/growth-intelligence'
 import { validateBackendBaseUrl } from './upstream'
+import { aimsSageIngress, type AimsSageIngressEnv } from './aims-sage-ingress'
 
 const endpoints: Record<GrowthKind, string> = {
   brand: '/audits/brand-social-council/intelligence',
@@ -33,16 +34,19 @@ async function readAggregate(response: Response) {
 }
 
 export async function readGrowthIntelligence(
-  kind: GrowthKind, month: string, backend: string | undefined, token: string | undefined, requestOrigin: string,
+  kind: GrowthKind, month: string, env: AimsSageIngressEnv, requestOrigin: string,
 ) {
-  const base = validateBackendBaseUrl(backend?.trim())
-  if (!base || base.origin === requestOrigin || !token?.trim()) return null
+  const ingress = aimsSageIngress(env)
+  const base = ingress.selected ? (ingress.base ? new URL(ingress.base) : null) : validateBackendBaseUrl(env.AIMS_API_BASE_URL?.trim())
+  const token = env.AIMS_ADMIN_TOKEN?.trim()
+  if (!base || base.origin === requestOrigin || !token) return null
+  const fetcher = ingress.selected ? ingress.fetcher : fetch
   const url = new URL(endpoints[kind], base)
   url.searchParams.set('month', month)
   try {
-    const response = await fetch(url, {
+    const response = await fetcher(url, {
       method: 'GET',
-      headers: { accept: 'application/json', authorization: `Bearer ${token.trim()}` },
+      headers: { accept: 'application/json', authorization: `Bearer ${token}` },
       redirect: 'error',
       signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
     })

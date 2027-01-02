@@ -27,7 +27,10 @@ Add these under **Settings → Variables and Secrets** for the Production enviro
 HIVE_SAGE_INGRESS_ENABLED     variable: true only after private route acceptance
 HIVE_SAGE_INGRESS_TOKEN       secret: dedicated SAGE ingress credential
 HIVE_SAGE_WAKE_TOKEN          secret: distinct wake-only credential
-AIMS_API_BASE_URL             variable: live AIMS Koyeb HTTPS origin
+AIMS_API_BASE_URL             variable: legacy AIMS origin during staging only
+AIMS_SAGE_INGRESS_ENABLED     variable: unset/false until private ingress acceptance, then true
+AIMS_SAGE                     service binding: aims-sage
+AIMS_HIVE_UI_SAGE_BINDING_TOKEN secret: distinct server-only HIVE-UI AIMS ingress authority
 HIVE_UI_SESSION_TTL_SECONDS   variable: 43200
 HIVE_UI_IDLE_TIMEOUT_SECONDS  variable: 1800
 HIVE_SAGE_WAKE_ENABLED        variable: true only after scoped wake acceptance
@@ -71,8 +74,10 @@ Configure a TextBee webhook with the public HTTPS delivery URL
 `https://hive.jonathan-harris.online/webhooks/textbee/kdp-otp`, event
 `MESSAGE_RECEIVED`, and a signing secret of at least 20 characters. Store that
 same signing secret in the production Worker as `TEXTBEE_WEBHOOK_SECRET`.
-`AIMS_ADMIN_TOKEN` must match the AIMS `AIMS_API_KEY`, and
-`AIMS_API_BASE_URL` must point to the HTTPS AIMS Koyeb origin. The Worker
+`AIMS_ADMIN_TOKEN` must match the AIMS `AIMS_API_KEY`. With
+`AIMS_SAGE_INGRESS_ENABLED=true`, the Worker uses the route-less `AIMS_SAGE`
+service binding and its distinct `AIMS_HIVE_UI_SAGE_BINDING_TOKEN`; no direct
+origin fallback is permitted. Unset/false is the legacy HTTPS staging mode. The Worker
 verifies `X-Signature` against the unmodified body before forwarding the event
 to AIMS. A `MESSAGE_RECEIVED` delivery is acknowledged only if AIMS confirms it
 was accepted. For a 503, check the response `code` in the TextBee delivery log
