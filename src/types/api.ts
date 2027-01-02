@@ -737,6 +737,8 @@ export interface RepositoryFreshness {
   indexed_version?: number | null
   refreshed_at?: string | null
   source_commit_sha?: string | null
+  /** Authoritative full SHA validated by the ordinary SAGE archive receipt; absent is unverified. */
+  source_commit_verified?: boolean
 }
 
 export interface RepositorySummary {
@@ -758,6 +760,8 @@ export interface RepositorySummary {
   memory_populated_fields?: string[]
   source?: string | null
   source_commit_sha?: string | null
+  /** Authoritative full SHA validated by the ordinary SAGE archive receipt; absent is unverified. */
+  source_commit_verified?: boolean
   /** Exact manifest identity used by the current backend's readiness joins. */
   source_fingerprint?: string | null
   intelligence_status?: string
