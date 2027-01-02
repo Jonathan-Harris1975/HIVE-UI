@@ -1,6 +1,7 @@
 import runpy
 import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
+from schema_contract import schema_errors
 SCRIPT=Path(__file__).with_name("emit_lifecycle_evidence.py")
 class EvidenceTests(unittest.TestCase):
  def test_private_scan_requires_boundary_and_full_scan(self):
@@ -49,4 +50,31 @@ class EvidenceTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    result=subprocess.run([sys.executable,str(SCRIPT),"--repository","Example","--head-sha","bad","--output",str(Path(d)/"e.json")],capture_output=True,text=True)
    self.assertNotEqual(result.returncode,0)
+ def test_private_evidence_normalizes_non_pass_and_missing_run_id(self):
+  helpers=runpy.run_path(str(SCRIPT))
+  for boundary,scan,run_id in (("pass","unknown",53124678343),("fail","fail","123"),("unknown","unknown","456"),("pass","pass",None)):
+   evidence=helpers["private_api_security_status"](boundary,scan,run_id)
+   self.assertEqual(evidence["evidenceRunId"],None)
+   self.assertEqual(evidence["scope"],"not collected")
+  complete=helpers["private_api_security_status"]("pass","pass","53125020189")
+  self.assertEqual((complete["evidenceRunId"],complete["scope"]),("53125020189","isolated fixture; not live ingress evidence"))
+  no_run=helpers["private_api_security_status"]("pass","pass",None)
+  self.assertEqual(helpers["security_coverage_status"]("RAMS",False,"unknown",no_run),"unknown")
+ def test_lifecycle_schema_contract_rejects_fixture_cosplay(self):
+  schema=json.loads((SCRIPT.parent.parent/"schemas"/"lifecycle-evidence.schema.json").read_text())
+  with tempfile.TemporaryDirectory() as d:
+   out=Path(d)/"evidence.json"
+   subprocess.run([sys.executable,str(SCRIPT),"--repository","Example","--head-sha","a"*40,"--trigger-actor","bot","--output",str(out)],check=True,capture_output=True,text=True)
+   row=json.loads(out.read_text())
+  self.assertEqual(schema_errors(row,schema),[])
+  def replace(private):
+   copy=json.loads(json.dumps(row)); copy["private_api_security"]=private; return copy
+  cosplay=replace({"boundary":"fail","isolatedFullScan":"fail","evidenceRunId":"12345","scope":"isolated fixture; not live ingress evidence"})
+  self.assertTrue(schema_errors(cosplay,schema))
+  clean=replace({"boundary":"fail","isolatedFullScan":"fail","evidenceRunId":None,"scope":"not collected"})
+  self.assertEqual(schema_errors(clean,schema),[])
+  complete=replace({"boundary":"pass","isolatedFullScan":"pass","evidenceRunId":"53125020189","scope":"isolated fixture; not live ingress evidence"})
+  self.assertEqual(schema_errors(complete,schema),[])
+  no_run=replace({"boundary":"pass","isolatedFullScan":"pass","evidenceRunId":None,"scope":"not collected"})
+  self.assertTrue(schema_errors(no_run,schema))
 if __name__=="__main__": unittest.main()

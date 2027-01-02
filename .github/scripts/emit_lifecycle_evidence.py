@@ -64,12 +64,17 @@ def combine_statuses(values):
 
 def private_api_security_status(boundary, full_scan, evidence_run_id=None):
     """Represent exact-SHA private fixture evidence without implying live coverage."""
+    boundary = boundary if boundary in STATUSES else "unknown"
+    full_scan = full_scan if full_scan in STATUSES else "unknown"
+    run_id = str(evidence_run_id) if evidence_run_id is not None else None
+    complete = (boundary == "pass" and full_scan == "pass"
+                and bool(run_id and re.fullmatch(r"[0-9]+", run_id)))
     return {
-        "boundary": boundary if boundary in STATUSES else "unknown",
-        "isolatedFullScan": full_scan if full_scan in STATUSES else "unknown",
-        "evidenceRunId": str(evidence_run_id) if evidence_run_id is not None else None,
+        "boundary": boundary,
+        "isolatedFullScan": full_scan,
+        "evidenceRunId": run_id if complete else None,
         "scope": ("isolated fixture; not live ingress evidence"
-                  if evidence_run_id is not None else "not collected"),
+                  if complete else "not collected"),
     }
 
 
