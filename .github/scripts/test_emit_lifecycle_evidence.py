@@ -52,10 +52,12 @@ class EvidenceTests(unittest.TestCase):
    self.assertNotEqual(result.returncode,0)
  def test_private_evidence_normalizes_non_pass_and_missing_run_id(self):
   helpers=runpy.run_path(str(SCRIPT))
-  for boundary,scan,run_id in (("pass","unknown",53124678343),("fail","fail","123"),("unknown","unknown","456"),("pass","pass",None)):
+  for boundary,scan,run_id in (("pass","unknown",53124678343),("fail","fail","123"),("unknown","unknown","456"),("pass","pass",None),("pass","pass","invalid"),("pass","pass","")):
    evidence=helpers["private_api_security_status"](boundary,scan,run_id)
    self.assertEqual(evidence["evidenceRunId"],None)
    self.assertEqual(evidence["scope"],"not collected")
+   if boundary == "pass" and scan == "pass":
+    self.assertEqual(evidence["isolatedFullScan"],"unknown")
   complete=helpers["private_api_security_status"]("pass","pass","53125020189")
   self.assertEqual((complete["evidenceRunId"],complete["scope"]),("53125020189","isolated fixture; not live ingress evidence"))
   no_run=helpers["private_api_security_status"]("pass","pass",None)
@@ -77,4 +79,10 @@ class EvidenceTests(unittest.TestCase):
   self.assertEqual(schema_errors(complete,schema),[])
   no_run=replace({"boundary":"pass","isolatedFullScan":"pass","evidenceRunId":None,"scope":"not collected"})
   self.assertTrue(schema_errors(no_run,schema))
+  helpers=runpy.run_path(str(SCRIPT))
+  for boundary in helpers["STATUSES"]:
+   for scan in helpers["STATUSES"]:
+    for run_id in (None,"invalid","12345"):
+     emitted=replace(helpers["private_api_security_status"](boundary,scan,run_id))
+     self.assertEqual(schema_errors(emitted,schema),[],(boundary,scan,run_id))
 if __name__=="__main__": unittest.main()

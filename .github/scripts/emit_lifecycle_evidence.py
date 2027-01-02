@@ -69,6 +69,8 @@ def private_api_security_status(boundary, full_scan, evidence_run_id=None):
     run_id = str(evidence_run_id) if evidence_run_id is not None else None
     complete = (boundary == "pass" and full_scan == "pass"
                 and bool(run_id and re.fullmatch(r"[0-9]+", run_id)))
+    if boundary == "pass" and full_scan == "pass" and not complete:
+        full_scan = "unknown"
     return {
         "boundary": boundary,
         "isolatedFullScan": full_scan,
